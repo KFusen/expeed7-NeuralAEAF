@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -u
 cd "$(dirname "$0")" || exit 1
-SRC=stage_rel0463_p1/src
-OUT=/tmp/rel0463_relsize
+SRC=stage_rel0464_np2k/src
+OUT=/tmp/rel0464_relsize
 mkdir -p "$OUT"
 CF=(
   -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector

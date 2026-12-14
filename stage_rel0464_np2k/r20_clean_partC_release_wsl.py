@@ -101,12 +101,12 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0463-p1" / "MANIFEST.json"
+MANIFEST = ROOT / "dist-probe-0464-np2k" / "MANIFEST.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.63.00"
+IDENTITY = "04.64.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -848,6 +848,76 @@ def call_hook_site(g, hook_va: int, resume_va: int, regs: dict, sp: int):
         g.rsp(f"P21={saved_cpsr_hex}")
 
 
+NP2K_CTX_VA = 0xA03BD1DE8
+NP2K_STREAM_VA = 0xA03BD4340
+NP2K_DSPS_A_VA = 0xA02E7FA00
+NP2K_DSPS_B_VA = 0xA02C925A0
+NP2K_DMA_VA = 0xA101D8000
+
+
+def inject_np2k(g):
+    """Populate the real 04.64.00 NP2K DDR addresses with a synthetic but
+    structurally valid 0x1F/0x20 output snapshot, then zero the probe's
+    persistent state.  The firmware reads these addresses with validated
+    DDR-only loads; no MMIO or opaque structure is touched."""
+    ctx = NP2K_CTX_VA
+    qtest_write_bytes(g, ctx + 0x1D50, b"\x01")
+    qtest_write_bytes(g, ctx, struct.pack("<Q", ctx + 0x800))
+    hdr = bytearray(0x48)
+    struct.pack_into("<I", hdr, 0x00, 0x10800)
+    struct.pack_into("<Q", hdr, 0x08, ctx + 0x1000)
+    struct.pack_into("<Q", hdr, 0x10, 0x1000)
+    struct.pack_into("<Q", hdr, 0x18, ctx + 0x1010)
+    struct.pack_into("<Q", hdr, 0x20, 0x2000)
+    struct.pack_into("<Q", hdr, 0x28, ctx + 0x1020)
+    struct.pack_into("<Q", hdr, 0x30, 0x384D00)
+    qtest_write_bytes(g, ctx + 0x800, bytes(hdr))
+    for off, ptr, pat in ((0x488, ctx + 0x1000, 0x10),
+                          (0x590, ctx + 0x1200, 0x50),
+                          (0x650, ctx + 0x1400, 0x90),
+                          (0x758, ctx + 0x1600, 0xD0)):
+        win = bytearray((pat + i) & 0xFF for i in range(32))
+        struct.pack_into("<Q", win, 8, ptr)
+        qtest_write_bytes(g, ctx + off, bytes(win))
+    qtest_write_bytes(g, ctx + 0x780, struct.pack("<Q", ctx + 0x1800))
+    qtest_write_bytes(g, ctx + 0x1880, struct.pack("<Q", ctx + 0x1900))
+    qtest_write_bytes(g, ctx + 0x7D0,
+                      struct.pack("<HHHH", 7, 9, 11, 13))
+    qtest_write_bytes(g, ctx + 0x1000,
+                      bytes((i * 7 + 1) & 0xFF for i in range(192)))
+    qtest_write_bytes(g, ctx + 0x1400,
+                      bytes((i * 11 + 3) & 0xFF for i in range(192)))
+    qtest_write_bytes(g, ctx + 0x1200,
+                      bytes((i * 3 + 5) & 0xFF for i in range(32)))
+    qtest_write_bytes(g, ctx + 0x1600,
+                      bytes((i * 5 + 7) & 0xFF for i in range(32)))
+    qtest_write_bytes(g, ctx + 0x1800,
+                      bytes((i + 0x21) & 0xFF for i in range(0x28)))
+    qtest_write_bytes(g, ctx + 0x1900,
+                      bytes((i * 13 + 9) & 0xFF for i in range(32)))
+    for i, off in enumerate((0x1A00, 0x1B00, 0x1C00)):
+        qtest_write_bytes(g, ctx + off,
+                          bytes(((0x80 + i * 0x10) + j) & 0xFF
+                                for j in range(16)))
+    slot = NP2K_STREAM_VA + 2 * 0x1A0 + 0x120
+    qtest_write_bytes(g, slot + 0x36, struct.pack("<HH", 384, 256))
+    qtest_write_bytes(g, slot + 0x50,
+                      struct.pack("<QQQ", ctx + 0x1A00, ctx + 0x1B00,
+                                  ctx + 0x1C00))
+    qtest_write_bytes(g, NP2K_DSPS_A_VA, bytes(range(0x10)))
+    qtest_write_bytes(g, NP2K_DSPS_B_VA, bytes(range(0x10, 0x20)))
+    qtest_write_bytes(g, NP2K_DMA_VA + 0x6F80, bytes(0x58))
+
+
+def bump_np2k(g):
+    """Change one byte of the 0x1F raw descriptor window so the probe records
+    a real change interval (change_cnt == 2, min_dt > 0) and writes."""
+    va = NP2K_CTX_VA + 0x488
+    cur = bytearray(g.read_bytes(va, 4))
+    cur[0] ^= 0x5A
+    qtest_write_bytes(g, va, bytes(cur))
+
+
 def inject_b2(g, symbols: dict, ctl: dict):
     """Reset only the probe's private B2 state and drive four real taps."""
     if ctl.get("b2_ready") != 1:
@@ -1369,7 +1439,7 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0463-p1" / "Z_8_0463.bin")
+                    default=ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin")
     ap.add_argument("--card", type=pathlib.Path, required=True)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
@@ -1389,11 +1459,11 @@ def main() -> int:
         encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0463.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0464.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0463.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0464.bin"]["sha256"]))
 
     stock_seed = None
     if args.fresh_card:
@@ -1474,6 +1544,14 @@ def main() -> int:
             int(symbols["z8p_read_cv"]["va"], 16),
             injection["result_va_int"])
         b2_injection = inject_b2(g, symbols, ctl)
+        # 04.64.00 NP2K: seed the real DDR snapshot, let CPU1 latch the first
+        # non-zero sample, then change one raw byte so the next sample records
+        # a real interval and the one-shot writer emits Z8BRNPK.BIN.
+        inject_np2k(g)
+        g.qmp.command("cont")
+        time.sleep(1.5)
+        g.qmp.command("stop")
+        bump_np2k(g)
         ctl = control_dict(g.read_bytes(CONTROL_VA, 0x4000))
         # Resume the real RTOS so CPU1 publishes, the Gear engine polls and
         # the B2 taps run.  No file wait: the release worker never writes.
@@ -1555,11 +1633,16 @@ def main() -> int:
     z8br = [p for p in entries
             if pathlib.PurePosixPath(p).name.upper().startswith("Z8BR")]
     ppl_name = "Z8BRPPL.BIN"
+    np2k_name = "Z8BRNP2K.BIN"
     ppl_files = [p for p in z8br
                  if pathlib.PurePosixPath(p).name.upper() == ppl_name]
-    legacy_z8br = [p for p in z8br if p not in ppl_files]
+    np2k_files = [p for p in z8br
+                  if pathlib.PurePosixPath(p).name.upper() == np2k_name]
+    legacy_z8br = [p for p in z8br
+                   if p not in ppl_files and p not in np2k_files]
     allow = {"NIKON001.DSC", "DCIM", "DCIM/100NZ8",
-             "DCIM/100NZ8/_DSC0001.JPG", "NIKON", "NIKON/Z_8", ppl_name}
+             "DCIM/100NZ8/_DSC0001.JPG", "NIKON", "NIKON/Z_8", ppl_name,
+             np2k_name}
     unexpected = sorted(set(entries) - allow)
     # The dedicated 4 KiB portrait probe is the ONE allowed Z8BR file.
     ppl_ok = False
@@ -1570,11 +1653,24 @@ def main() -> int:
             ppl_bytes = (out / ppl_name).read_bytes()
             ppl_ok = (len(ppl_bytes) == 4096 and
                       ppl_bytes[:8] == b"Z8PPL001" and
-                      ppl_bytes[0x10:0x18] == b"04.63.00" and
+                      ppl_bytes[0x10:0x18] == b"04.64.00" and
                       int.from_bytes(ppl_bytes[0xFFC:0x1000], "little") ==
                       (binascii.crc32(ppl_bytes[:0xFFC]) & 0xFFFFFFFF))
         except Exception:  # noqa: BLE001
             ppl_ok = False
+    np2k_ok = False
+    np2k_bytes = b""
+    if np2k_files:
+        try:
+            fat32.extract(card, np2k_name, out / np2k_name)
+            np2k_bytes = (out / np2k_name).read_bytes()
+            np2k_ok = (len(np2k_bytes) == 1024 and
+                       np2k_bytes[:4] == b"NP2K" and
+                       int.from_bytes(np2k_bytes[4:6], "little") == 1 and
+                       int.from_bytes(np2k_bytes[0x3FC:0x400], "little") ==
+                       (binascii.crc32(np2k_bytes[:0x3FC]) & 0xFFFFFFFF))
+        except Exception:  # noqa: BLE001
+            np2k_ok = False
     # Raw byte scan: no LEGACY Z8BR telemetry name may survive even in an
     # orphaned cluster.  Z8BRPPL.BIN is the sole allowed probe name.
     legacy_bytes = (b"Z8BRBOT.BIN", b"Z8BRAF.BIN", b"Z8BRL2.BIN",
@@ -1632,6 +1728,18 @@ def main() -> int:
         "zero_z8br_card_bytes": not z8br_bytes,
         "ppl_probe_file_ok": (not ppl_files) or ppl_ok,
         "ppl_probe_single": len(ppl_files) <= 1,
+        "np2k_probe_file_ok": bool(np2k_files) and np2k_ok,
+        "np2k_probe_single": len(np2k_files) <= 1,
+        "np2k_probe_live_flags": (len(np2k_bytes) == 1024 and
+                                  int.from_bytes(np2k_bytes[0x0C:0x10],
+                                                 "little") & 1),
+        "np2k_probe_ani_192": (len(np2k_bytes) == 1024 and
+                               int.from_bytes(np2k_bytes[0x148:0x14C],
+                                              "little") == 192),
+        "np2k_probe_stream_384x256": (
+            len(np2k_bytes) == 1024 and
+            int.from_bytes(np2k_bytes[0x378:0x37C], "little") == 384 and
+            int.from_bytes(np2k_bytes[0x37C:0x380], "little") == 256),
         "card_only_stock_nikon": not unexpected,
         "fsck_exit_0": fsck["fsck_exit"] == 0,
         "fsck_no_errors": fsck["fsck_exit"] == 0,
@@ -1674,9 +1782,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0463-p1-partC/v1",
+        "schema": "z8-probe-0464-p1-partC/v1",
         "status": status,
-        "stage": "REL0463_P1_PEOPLE_EYE",
+        "stage": "REL0464_P1_PEOPLE_EYE",
         "part": "C",
         "firmware": {"path": str(args.firmware), "bytes": args.firmware.stat().st_size,
                      "sha256": firmware_sha, "identity": IDENTITY},

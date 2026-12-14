@@ -1,21 +1,21 @@
 import pathlib
 
-p = pathlib.Path("stage_rel0463_p1/pack_r20_clean.py")
+p = pathlib.Path("stage_rel0464_np2k/pack_r20_clean.py")
 t = p.read_text(encoding="utf-8")
-start = t.index('    notes = f"""# Z8 04.63.00')
+start = t.index('    notes = f"""# Z8 04.64.00')
 end_marker = '\n    (args.out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")'
 end = t.index(end_marker, start)
 
-new = '''    notes = f"""# Z8 04.63.00 People 20 fps Native-Eye Yield — 发布说明
+new = '''    notes = f"""# Z8 04.64.00 People 20 fps Native-Eye Yield — 发布说明
 
 > 版本标识：`{IDENTITY}`（运行时 + 包尾部双重身份）
-> 公开展示版本：`C 4.63`
+> 公开展示版本：`C 4.64`
 > EG 模块名：`{EG_NAME}`
 > 包大小：**{len(new_raw):,} 字节**
 > 包 SHA-256：`{sha(new_raw)}`
 > 探针：{len(probe):,} 字节，SHA-256 `{sha(probe)}`
 > 构建基线：`selftrain/rel_0462_p1/`（04.62.00），
-> 全新隔离克隆到 `selftrain/rel_0463_p1/stage_rel0463_p1/`
+> 全新隔离克隆到 `selftrain/rel_0464_np2k/stage_rel0464_np2k/`
 
 ## 1. 本版定位：Native-Eye Yield
 
@@ -52,7 +52,7 @@ new = '''    notes = f"""# Z8 04.63.00 People 20 fps Native-Eye Yield — 发布
 `r20hr` 均保持原样。`cls == 6`（idle background）与
 `mode == 1, cls == 2`（Animal）由 `cls == 1` 排除。
 
-`Z8BRPPL.BIN` 仍为精确 4,096 B；文件头 `fw_tag = "04.63.00"`。
+`Z8BRPPL.BIN` 仍为精确 4,096 B；文件头 `fw_tag = "04.64.00"`。
 
 ## 2. 第一 128 KiB cave 预算
 
@@ -96,8 +96,8 @@ new = '''    notes = f"""# Z8 04.63.00 People 20 fps Native-Eye Yield — 发布
 ## 5. 发布物
 
 ```
-dist-probe-0463-p1/
-  Z_8_0463.bin
+dist-probe-0464-np2k/
+  Z_8_0464.bin
   SHA256SUMS.txt
   MANIFEST.json
   packer_audit.json

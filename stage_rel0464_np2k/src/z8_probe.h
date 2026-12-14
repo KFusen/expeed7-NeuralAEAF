@@ -248,7 +248,7 @@ static inline uint64_t z8p_skew_ticks(uint64_t f)
  * tripping the 25 ms shutter/burst backoff. */
 #define Z8P_ACTIVE_SLEEP_MS      1u
 #define Z8P_ACTIVE_SLOW_SLEEP_MS 25u
-/* 04.63.00 Native-Eye Yield #3: People cadence.  A People frame for which
+/* 04.64.00 Native-Eye Yield #3: People cadence.  A People frame for which
  * SYNTH_P4 land5 ACTUALLY ran gets a fast 2 ms rescue cadence (and backs off
  * to 25 ms when last_infer_us > 18 ms, exactly like Bird).  When Nikon
  * already has an active native P4/P3 eye, or b2_g2_publish alone updated the
@@ -856,6 +856,9 @@ void z8p_worker_once(void);
  * AF/UI/image buffer; it only reads the resolved NV12 crop and writes our
  * own A:/B: Z8BR_CR<n>.BIN container. */
 int z8p_card_write(const char *path, const uint8_t *buf, uint32_t len);
+/* 04.64.00 dedicated-probe A:/B: emitter (PPL + NP2K only). */
+int z8p_card_emit(const char *pa, const char *pb, uint8_t *buf,
+                  uint32_t len);
 void z8p_clean_invalidate(const void *buf, uint32_t len);
 int z8p_crop_capture(uint32_t crop_no);
 z8p_control_t *z8p_get_control(void);

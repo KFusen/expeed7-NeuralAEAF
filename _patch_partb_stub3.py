@@ -1,6 +1,6 @@
 import pathlib
 
-p = pathlib.Path("stage_rel0463_p1/r20_clean_partB_el1_stub.c")
+p = pathlib.Path("stage_rel0464_np2k/r20_clean_partB_el1_stub.c")
 t = p.read_text(encoding="utf-8")
 old = '''        zero_bytes((void *)(uintptr_t)(RESULT_VA + 0x10u + 0x20u +
                                        4u * 0x14u), 0x14u);

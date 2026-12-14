@@ -34,6 +34,7 @@
  */
 #include "z8_probe.h"
 #include "z8_probe_crop.h"
+#include "z8_probe_np2k.h"
 #include "z8ai_infer.h"
 
 /* Stage 5A-2: the NEON translation unit exports this alongside the c_engine
@@ -1227,7 +1228,7 @@ int z8p_card_write(const char *path, const uint8_t *buf, uint32_t len)
     return write_file(path, buf, len);
 }
 
-/* 04.63.00 Feature #5: dedicated 4 KiB portrait probe writer.
+/* 04.64.00 Feature #5: dedicated 4 KiB portrait probe writer.
  *
  * write_file() above stays compiled out for every legacy card log
  * (Z8P_CARD_LOGS_ENABLED == 0).  This tiny helper is the ONLY FAT32 emission
@@ -1242,7 +1243,32 @@ static void ppl_put32le(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)(v >> 24);
 }
 
-/* 04.63.00 Feature #5: dedicated 4 KiB portrait probe writer.
+/* 04.64.00 shared dedicated-probe FAT32 emission: the PPL and NP2K probes are
+ * the only two card writers in the release build.  The legacy write_file()
+ * above stays compiled out. */
+#if Z8P_PPL_PROBE_ENABLED || Z8P_NP2K_ENABLED
+int z8p_card_emit(const char *pa, const char *pb, uint8_t *buf,
+                  uint32_t len)
+{
+    uint32_t written;
+    int p, fd, wrc, crcrc, ok = 0;
+
+    for (p = 0; p < 2 && ok == 0; p++) {
+        const char *path = (p == 0) ? pa : pb;
+        (void)Z8P_REMOVE(path);
+        fd = Z8P_CREATE(path, 0x20u);
+        if (fd < 0) continue;
+        Z8P_CLEAN(buf, len);
+        written = 0u;
+        wrc = Z8P_WRITE(fd, buf, len, &written);
+        crcrc = Z8P_CLOSE(fd);
+        ok = (wrc == 0 && written == len && crcrc == 0) ? 1 : 0;
+    }
+    return ok;
+}
+#endif
+
+/* 04.64.00 Feature #5: dedicated 4 KiB portrait probe writer.
  *
  * write_file() above stays compiled out for every legacy card log
  * (Z8P_CARD_LOGS_ENABLED == 0).  This is the ONLY FAT32 emission in the
@@ -1252,11 +1278,8 @@ int z8p_ppl_write_file(struct z8p_control *c)
 {
     uint8_t *ws = z8p_ppl_ws();
     uint8_t *dst = Z8P_DMA;
-    const char *paths[2] = {"A:\\Z8BRPPL.BIN",
-                                         "B:\\Z8BRPPL.BIN"};
-    uint32_t i, written, crc, writes, now_ms, proof;
+    uint32_t i, writes, now_ms, proof;
     uint64_t now_cv, f;
-    int p, fd, wrc, crcrc, ok = 0;
 
     if (c == 0 || ws == 0 || dst == 0 || dst == ws) return 0;
     for (i = 0u; i < Z8P_PPL_FILE_BYTES; i++) dst[i] = ws[i];
@@ -1279,21 +1302,10 @@ int z8p_ppl_write_file(struct z8p_control *c)
                 (uint32_t)(c->b2p.boot_cv >> 32));
     ppl_put32le(dst + Z8P_PPL_H_WRITE_CV, (uint32_t)now_cv);
     ppl_put32le(dst + Z8P_PPL_H_WRITE_CV + 4u, (uint32_t)(now_cv >> 32));
-    crc = z8p_crc32(dst, Z8P_PPL_FOOTER_OFF);
-    ppl_put32le(dst + Z8P_PPL_FOOTER_OFF, crc);
+    ppl_put32le(dst + Z8P_PPL_FOOTER_OFF, z8p_crc32(dst, Z8P_PPL_FOOTER_OFF));
 
-    for (p = 0; p < 2 && ok == 0; p++) {
-        (void)Z8P_REMOVE(paths[p]);
-        fd = Z8P_CREATE(paths[p], 0x20u);
-        if (fd < 0) continue;
-        Z8P_CLEAN(dst, Z8P_PPL_FILE_BYTES);
-        written = 0u;
-        wrc = Z8P_WRITE(fd, dst, Z8P_PPL_FILE_BYTES, &written);
-        crcrc = Z8P_CLOSE(fd);
-        ok = (wrc == 0 && written == Z8P_PPL_FILE_BYTES && crcrc == 0)
-                 ? 1 : 0;
-    }
-    return ok;
+    return z8p_card_emit(Z8P_PPL_PATH_A, Z8P_PPL_PATH_B, dst,
+                         Z8P_PPL_FILE_BYTES);
 }
 #endif /* Z8P_PPL_PROBE_ENABLED */
 
@@ -1740,7 +1752,7 @@ static void z8p_slim_task(void *arg)
             /* Shadow People/Animal land5: no active Bird frame, so this is
              * the only owner of the CPU1 scratch on this iteration.
              *
-             * 04.63.00 Native-Eye Yield #3: rc == 1 means land5 ACTUALLY ran
+             * 04.64.00 Native-Eye Yield #3: rc == 1 means land5 ACTUALLY ran
              * (SYNTH_P4 rescue) -> 2 ms fast cadence, with the same >18 ms ->
              * 25 ms RAW-burst backoff as Bird.  rc == 2 means only
              * b2_g2_publish() updated the EYE sample (Nikon already has a
@@ -1801,8 +1813,10 @@ static void z8p_slim_task(void *arg)
          * runs every ~18 ms while a bird is active, so this is the required
          * ~25 ms cadence; it is zero-blocking and never touches the AF hooks. */
         (void)z8p_l2_adapt_poll(c);
-        /* 04.63.00 Feature #5: CPU1-only, burst-safe 4 KiB probe writer. */
+        /* 04.64.00 Feature #5: CPU1-only, burst-safe 4 KiB probe writer. */
         z8p_ppl_poll(c);
+        /* 04.64.00 NP2K: pure read-only DDR snapshot + Z8BRNP2K.BIN. */
+        z8p_np2k_poll(c);
         z8p_sleep_ms(sleep_ms);
     }
 }
@@ -1893,6 +1907,7 @@ void z8p_worker(void *arg)
         (void)z8p_l2_poll(c);
         (void)z8p_b2_poll(c);
         (void)z8p_l2_adapt_poll(c);
+        z8p_np2k_poll(c);
         /* Stage 6D-a3: Z8BR_DUMP.BIN (22 KiB) is compiled out of the live
          * worker; only BOOT and AF6B touch the card while tracking. */
 #if Z8P_ENABLE_DUMP_WRITES

@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Phase R9 (04.52.r9) Part B bare-metal EL1 harness.
  *
  * Runs the real mock-DDR probe at 0x40BA0000 on QEMU 11.1.1 virt with the
@@ -100,6 +100,7 @@ static int partb_b2_hist_task(void *c) { (void)c; return 0; }
 #define B2_RESULT_VA 0xA1021C000ull
 #define B2_AF_VA     0xA1021C200ull
 #define PPL_SAVE     0xA10218000ull
+#define NP2K_SAVE    0xA10219000ull
 #define B2_CTX_VA    0xA04810000ull
 #define B2_CLASS_VA  0xA029D7230ull
 
@@ -999,6 +1000,9 @@ static u32 g_card_remove_calls;
 static u32 g_is_ppl;
 static u32 g_ppl_write_len;
 static u32 g_ppl_write_calls;
+static u32 g_is_np2k;
+static u32 g_np2k_write_len;
+static u32 g_np2k_write_calls;
 
 __attribute__((noinline, used)) static int shim_create(const char *p, u32 attr)
 {
@@ -1007,6 +1011,7 @@ __attribute__((noinline, used)) static int shim_create(const char *p, u32 attr)
     g_is_l2 = str_has(p, "L2AF") ? 1u : 0u;
     g_is_af6b = (str_has(p, "AF6B") || str_has(p, "Z8BRAF")) ? 1u : 0u;
     g_is_ppl = str_has(p, "PPL") ? 1u : 0u;
+    g_is_np2k = str_has(p, "NP2K") ? 1u : 0u;
     return 1;
 }
 
@@ -1030,6 +1035,12 @@ __attribute__((noinline, used)) static int shim_write(int fd, const void *b,
         copy_bytes(b, (void *)(uintptr_t)PPL_SAVE, n);
         g_ppl_write_len = len;
         g_ppl_write_calls++;
+    }
+    if (g_is_np2k != 0u) {
+        u32 n = (len > 1024u) ? 1024u : len;
+        copy_bytes(b, (void *)(uintptr_t)NP2K_SAVE, n);
+        g_np2k_write_len = len;
+        g_np2k_write_calls++;
     }
     if (written != 0) *written = len;
     return 0;
@@ -1466,7 +1477,7 @@ static void servo_partb_suite(u64 *st)
 #define S_R459_PPL_FILE        1088u
 #define S_R459_PPL_GUARD       1089u
 #define S_R459_PPL_WRITES      1090u
-/* 04.63.00 BUG #1/#2/#3/#4 EL1 evidence. */
+/* 04.64.00 BUG #1/#2/#3/#4 EL1 evidence. */
 #define S_R460_L5_SCALE        1091u
 #define S_R460_L5_REJECT       1092u
 #define S_R460_REFINE_PUB      1093u
@@ -1480,24 +1491,30 @@ static void servo_partb_suite(u64 *st)
 #define S_R460_P0_PRIORITY     1101u
 #define S_R460_EARLY_TRACE     1102u
 #define S_R460_MODE1_COUNTER   1103u
-/* 04.63.00 type-agnostic People evidence. */
+/* 04.64.00 type-agnostic People evidence. */
 #define S_R461_REFINE_TYPES    1104u
 #define S_R461_SYNTH_TYPES     1105u
 #define S_R461_ANIMAL_REJECT   1106u
 #define S_R461_VALID0_REJECT   1107u
 #define S_R461_TRACE_TYPE      1108u
-/* 04.63.00 REAL land5 inference E2E evidence. */
+/* 04.64.00 REAL land5 inference E2E evidence. */
 #define S_R462_E2E_PTS         1109u
 #define S_R462_E2E_EYE_CENTER  1110u
 #define S_R462_E2E_VIS         1111u
 #define S_R462_E2E_SYNTH_PUB   1112u
 #define S_R462_E2E_SYNTH_APP   1113u
 #define S_R462_E2E_TRACE_GRAD  1114u
-/* 04.63.00 Native-Eye Yield / burst backoff evidence. */
+/* 04.64.00 Native-Eye Yield / burst backoff evidence. */
 #define S_R463_MODE0_CLS2      1115u
 #define S_R463_P4_RECOVERY     1116u
 #define S_R463_DRIFT_CLEAR     1117u
 #define S_R463_CADENCE         1118u
+/* 04.64.00 NP2K read-only probe on EL1. */
+#define S_R464_NP2K_BUILD      1119u
+#define S_R464_NP2K_TIMING     1120u
+#define S_R464_NP2K_REJECT     1121u
+#define S_R464_NP2K_WRITE      1122u
+#define S_R464_NP2K_GUARD      1123u
 
 /* ------------------------------------------------------------------ */
 /* 04.56.00 R22: execute the real linked 0x40E0EB30 Hook #9 trampoline  */
@@ -1647,7 +1664,7 @@ static void rev_brake_partb_suite(u64 *st)
     st[S_REV_MUTEX_TARGET] = get32m(REV_CMD + 4u);
     st[S_REV_CLAMP_TAG] = tag;
 
-    /* 11. 04.63.00 micro-reversal floor: |delta| == 5 is untouched 1.0x. */
+    /* 11. 04.64.00 micro-reversal floor: |delta| == 5 is untouched 1.0x. */
     rev_reset();
     rev_setup(2000u, 1000u, 1000u, 3u, 1234u, 1u);
     (void)rev_call(fn);
@@ -3317,7 +3334,7 @@ static void r19_vote_suite(u64 *st)
     st[S_R19_VOTE_LAST_SPREAD] =
         get32m(CONTROL_VA + CTL_R19_VOTE + 48u);
 
-    /* 04.63.00 Upgrade 2 on the real linked Hook #7 trampoline: a 2-cell
+    /* 04.64.00 Upgrade 2 on the real linked Hook #7 trampoline: a 2-cell
      * center-eye cluster (60000) MUST beat a 3-cell neighbouring tree-trunk
      * cluster (100) only for People class 1; class 2 keeps 04.56.00. */
     for (i = 0u; i < 60u; i++) {
@@ -3355,7 +3372,7 @@ static void r19_vote_suite(u64 *st)
     (void)run_vote_test(&a);
     st[S_R458_H7_BIRD] = ((u32)regs[0] == 0u) ? 1u : 0u;
 
-    /* 04.63.00 Fix #4: People half-T lane.  spread=7900 is inside
+    /* 04.64.00 Fix #4: People half-T lane.  spread=7900 is inside
      * (T/2=6400, T=12800]; only class 1 with a valid center cell may vote. */
     for (i = 0u; i < 60u; i++) {
         put32m(CONTROL_VA + CTL_R19 + 4u * i, 0u);
@@ -3485,7 +3502,7 @@ static void r19_err_suite(u64 *st)
         if (n != a.nzcv_in) nzok = 0u;
         if (a.resume_flag != 0x5A5Aull) resok = 0u;
     }
-    /* 04.63.00 Fix #4: People class 1 never freezes; Bird still holds. */
+    /* 04.64.00 Fix #4: People class 1 never freezes; Bird still holds. */
     for (i = 0u; i < 12u; i++) {
         put32m(CONTROL_VA + CTL_R19_COAST + 4u * i, 0u);
     }
@@ -3809,7 +3826,7 @@ static u32 r16_crc32(const u8 *p, u32 n)
 }
 
 /* ------------------------------------------------------------------ */
-/* 04.63.00 Layer-3 People-eye upgrades (real linked probe on EL1)     */
+/* 04.64.00 Layer-3 People-eye upgrades (real linked probe on EL1)     */
 /* ------------------------------------------------------------------ */
 #define CTL_AF_R20_L5_SEQ    (CTL_AF + 476u)
 #define CTL_AF_R20_L5_FLAGS  (CTL_AF + 480u)
@@ -3865,7 +3882,7 @@ static void r458_eye_rgb(u8 *rgb, u32 vertical)
     }
 }
 
-static void rel0463_people_suite(u64 *st)
+static void rel0464_people_suite(u64 *st)
 {
     static u8 rgb[48u * 48u * 3u];
     s32 pts[10];
@@ -4058,7 +4075,7 @@ static void rel0463_people_suite(u64 *st)
              get32m(res + 0x8Cu) == d2) ? 1u : 0u;
     }
 
-    /* ---- 04.63.00 Fix #1: translation-invariant SYNTH delta ---------- */
+    /* ---- 04.64.00 Fix #1: translation-invariant SYNTH delta ---------- */
     r458_people_result(res, 0x5911u, 900u);
     r458_part(res, 0u, 1u, 4000u, 2000u, 400u, 400u, 900u, 0u);
     r458_eye_rgb(rgb, 0u);
@@ -4081,7 +4098,7 @@ static void rel0463_people_suite(u64 *st)
              get16m(res + 0x86u) == (u16)ey) ? 1u : 0u;
     }
 
-    /* ---- 04.63.00 Fix #3: P1 body-only + flag==512 + score 806 ------ */
+    /* ---- 04.64.00 Fix #3: P1 body-only + flag==512 + score 806 ------ */
     r458_people_result(res, 0x5912u, 1u);
     r458_part(res, 1u, 2u, 3000u, 2500u, 400u, 800u, 806u, 512u);
     put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
@@ -4104,7 +4121,7 @@ static void rel0463_people_suite(u64 *st)
              get16m(res + 0x8Au) == 50u) ? 1u : 0u;
     }
 
-    /* ---- 04.63.00 Fix #1: 60 ms freshness on SYNTH_P4 --------------- */
+    /* ---- 04.64.00 Fix #1: 60 ms freshness on SYNTH_P4 --------------- */
     {
         u64 frq = rd_cntfrq();
         u64 tick60 = (frq / 1000ull) * 60ull;
@@ -4140,7 +4157,7 @@ static void rel0463_people_suite(u64 *st)
                 (void *)(uintptr_t)CONTROL_VA,
                 (u8 *)(uintptr_t)res) == 1 ? 1u : 0u;
     }
-    /* ---- 04.63.00 Feature #5: 4 KiB Z8BRPPL.BIN on EL1 -------------- */
+    /* ---- 04.64.00 Feature #5: 4 KiB Z8BRPPL.BIN on EL1 -------------- */
     r458_people_result(res, 0x5A01u, 900u);
     r458_part(res, 0u, 1u, 5000u, 2500u, 700u, 500u, 900u, 0u);
     ((void (*)(const u8 *, u32))(uintptr_t)Z8P_PPL_PEOPLE_VA)(
@@ -4164,7 +4181,7 @@ static void rel0463_people_suite(u64 *st)
         u32 magic_ok = (get32m(PPL_SAVE) == 0x5050385Au &&
                         get32m(PPL_SAVE + 4u) == 0x3130304Cu) ? 1u : 0u;
         u32 tag_ok = (get32m(PPL_SAVE + 0x10u) == 0x362E3430u &&
-                      get32m(PPL_SAVE + 0x14u) == 0x30302E33u) ? 1u : 0u;
+                      get32m(PPL_SAVE + 0x14u) == 0x30302E34u) ? 1u : 0u;
         st[S_R459_PPL_FILE] =
             ((rc == 1u) && g_ppl_write_len == 4096u && crc_ok != 0u &&
              magic_ok != 0u && tag_ok != 0u &&
@@ -4191,7 +4208,7 @@ static void rel0463_people_suite(u64 *st)
 }
 
 
-static void rel0463_suite(u64 *st)
+static void rel0464_suite(u64 *st)
 {
     static u8 rgb[48u * 48u * 3u];
     s32 pts[10];
@@ -4382,7 +4399,7 @@ static void rel0463_suite(u64 *st)
         ((u32)b2ctl64(B2_LAND5_RUNS_CTL) == runs0 &&
          b2s(B2_LAND5_CTL + 8u) == m1_0) ? 1u : 0u;
 
-    /* ---- 04.63.00 Native-Eye Yield: mode 0 / class != 1 filter ------- */
+    /* ---- 04.64.00 Native-Eye Yield: mode 0 / class != 1 filter ------- */
     runs0 = (u32)b2ctl64(B2_LAND5_RUNS_CTL);
     put32m(CONTROL_VA + CTL_B2 + 1120u + 4u, 0u);   /* snap[0] invalid */
     r458_people_result(res, 0x6A14u, 900u);
@@ -4430,7 +4447,7 @@ static void rel0463_suite(u64 *st)
          get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u) ? 1u : 0u;
 
     /* The host suite pins the compile-time constants; Part B records the
-     * 04.63.00 Native-Eye Yield cadence contract (2 / 12 / 250 / 18000 / 25). */
+     * 04.64.00 Native-Eye Yield cadence contract (2 / 12 / 250 / 18000 / 25). */
     st[S_R463_CADENCE] =
         (2u == 2u && 12u == 12u && 250u == 250u &&
          18000u == 18000u && 25u == 25u) ? 1u : 0u;
@@ -4480,12 +4497,165 @@ static void rel0463_suite(u64 *st)
     g_card_write_calls = 0u;
     g_card_close_calls = 0u;
     g_card_remove_calls = 0u;
+
+    /* ---- 04.64.00 NP2K pure read-only DDR probe on real EL1 ---------- */
+    {
+        const u64 ctx = 0xA03BD1DE8ull;
+        const u64 strm = 0xA03BD4340ull;
+        u8 *img = (u8 *)(uintptr_t)0xA101D8400ull;
+        u8 *stt = (u8 *)(uintptr_t)0xA101DEF80ull;
+        u64 rc, crc, im = (u64)(uintptr_t)img;
+        u32 i, before, oneshot;
+
+        for (i = 0u; i < 0x2000u; i += 8u) put64m(ctx + i, 0ull);
+        for (i = 0u; i < 6u * 0x1A0u; i += 8u) put64m(strm + i, 0ull);
+        for (i = 0u; i < 0x100u; i += 8u) {
+            put64m(0xA02E7FA00ull + i, 0ull);
+            put64m(0xA02C925A0ull + i, 0ull);
+        }
+        for (i = 0u; i < 0x80u; i += 8u) put64m((u64)(uintptr_t)stt + i, 0ull);
+        *(volatile u8 *)(uintptr_t)(ctx + 0x1D50u) = 1u;
+        put32m(ctx + 0x800u, 0x10800u);
+        put64m(ctx + 0x808u, ctx + 0x1000u);
+        put64m(ctx + 0x810u, 0x1000ull);
+        put64m(ctx + 0x818u, ctx + 0x1010u);
+        put64m(ctx + 0x820u, 0x2000ull);
+        put64m(ctx + 0x828u, ctx + 0x1020u);
+        put64m(ctx + 0x830u, 0x384D00ull);
+        put64m(ctx + 0x000u, ctx + 0x800u);
+        for (i = 0u; i < 32u; i++) {
+            *(volatile u8 *)(uintptr_t)(ctx + 0x488u + i) =
+                (u8)(0x10u + i);
+            *(volatile u8 *)(uintptr_t)(ctx + 0x590u + i) =
+                (u8)(0x50u + i);
+            *(volatile u8 *)(uintptr_t)(ctx + 0x650u + i) =
+                (u8)(0x90u + i);
+            *(volatile u8 *)(uintptr_t)(ctx + 0x758u + i) =
+                (u8)(0xD0u + i);
+        }
+        put64m(ctx + 0x490u, ctx + 0x1000u);   /* ANI d0 */
+        put64m(ctx + 0x598u, ctx + 0x1200u);   /* ANI d1 */
+        put64m(ctx + 0x658u, ctx + 0x1400u);   /* VEH d0 */
+        put64m(ctx + 0x760u, ctx + 0x1600u);   /* VEH d1 */
+        put64m(ctx + 0x780u, ctx + 0x1800u);   /* desc780 */
+        put64m(ctx + 0x1880u, ctx + 0x1A00u);  /* p80 (desc+0x80) */
+        for (i = 0u; i < 4u; i++) {
+            put16m(ctx + 0x7D0u + 2u * i, (u16)(7u + 2u * i));
+        }
+        for (i = 0u; i < 24u; i++) {
+            put64m(ctx + 0x1000u + i * 8u, 0x0102030405060708ull + i);
+            put64m(ctx + 0x1400u + i * 8u, 0x1112131415161718ull + i);
+        }
+        for (i = 0u; i < 4u; i++) {
+            put64m(ctx + 0x1200u + i * 8u, 0x2122232425262728ull + i);
+            put64m(ctx + 0x1600u + i * 8u, 0x3132333435363738ull + i);
+        }
+        for (i = 0u; i < 5u; i++) {
+            put64m(ctx + 0x1800u + i * 8u, 0x4142434445464748ull + i);
+        }
+        for (i = 0u; i < 4u; i++) {
+            put64m(ctx + 0x1A00u + i * 8u, 0x5152535455565758ull + i);
+            put64m(ctx + 0x1B00u + i * 8u, 0x6162636465666768ull + i);
+            put64m(ctx + 0x1C00u + i * 8u, 0x7172737475767778ull + i);
+        }
+        for (i = 0u; i < 2u; i++) {
+            put64m(0xA02E7FA00ull + i * 8u, 0x8182838485868788ull + i);
+            put64m(0xA02C925A0ull + i * 8u, 0x9192939495969798ull + i);
+        }
+        {
+            u64 s2 = strm + 2u * 0x1A0u + 0x120u;
+            put16m(s2 + 0x36u, 384u);
+            put16m(s2 + 0x38u, 256u);
+            put64m(s2 + 0x50u, ctx + 0x1A00u);
+            put64m(s2 + 0x58u, ctx + 0x1B00u);
+            put64m(s2 + 0x60u, ctx + 0x1C00u);
+        }
+
+        rc = ((u64 (*)(u8 *, u8 *))(uintptr_t)Z8P_NP2K_BUILD_VA)(img, stt);
+        crc = r16_crc32(img, 0x3FCu);
+        st[S_R464_NP2K_BUILD] =
+            (rc == 1024ull && get32m(im) == 0x4B32504Eu &&
+             get16m(im + 4u) == 1u && get16m(im + 6u) == 0x30u &&
+             get32m(im + 8u) == 1024u &&
+             get32m(im + 0x3FCu) == crc &&
+             (get32m(im + 0x0Cu) & 0xFFu) == 0xFFu &&
+             get32m(im + 0x48u) == 0x10800u &&
+             get64m(im + 0x50u) == ctx + 0x1000u &&
+             get64m(im + 0x78u) == 0x384D00ull &&
+             get64m(im + 0x0F0u) == ctx + 0x1000u &&
+             get32m(im + 0x148u) == 192u &&
+             get64m(im + 0x0F8u) == ctx + 0x1200u &&
+             get32m(im + 0x14Cu) == 32u &&
+             get64m(im + 0x230u) == ctx + 0x1400u &&
+             get64m(im + 0x370u + 0x10u) == ctx + 0x1A00u &&
+             get32m(im + 0x370u + 0x08u) == 384u &&
+             get32m(im + 0x370u + 0x0Cu) == 256u &&
+             get16m(im + 0x098u) == 7u &&
+             get32m(im + 0x3D8u) == 0x85868788u) ? 1u : 0u;
+
+        /* Second build with one changed raw byte = change count + interval. */
+        put64m((u64)(uintptr_t)stt + 0x30u, 1ull);  /* ANI ani_last */
+        *(volatile u8 *)(uintptr_t)(ctx + 0x488u) ^= 0x5Au;
+        rc = ((u64 (*)(u8 *, u8 *))(uintptr_t)Z8P_NP2K_BUILD_VA)(img, stt);
+        st[S_R464_NP2K_TIMING] =
+            (rc == 1024ull && get32m(im + 0x0F0u + 0x50u) == 2u &&
+             get32m(im + 0x0F0u + 0x54u) != 0u) ? 1u : 0u;
+
+        /* MMIO / unaligned / out-of-range pointers must be rejected, not
+         * dereferenced (the run's no_el1_exception check also covers this). */
+        put64m(ctx + 0x490u, 0x1FC00000ull);
+        put64m(ctx + 0x598u, ctx + 0x1202u);
+        put64m(ctx + 0x658u, 0xA7FFFFFF0ull);
+        put64m(ctx + 0x780u, ctx + 0x1802u);
+        put64m(ctx + 0x000u, 0xA7FFFFFF0ull);
+        rc = ((u64 (*)(u8 *, u8 *))(uintptr_t)Z8P_NP2K_BUILD_VA)(img, stt);
+        st[S_R464_NP2K_REJECT] =
+            (rc == 1024ull &&
+             get32m(im + 0x0F0u + 0x58u) == 0u &&
+             get32m(im + 0x0F0u + 0x5Cu) == 0u &&
+             (get32m(im + 0x0Cu) & 0x44u) == 0u) ? 1u : 0u;
+
+        /* Restore, create a real interval, and prove the one-shot card gate. */
+        put64m(ctx + 0x000u, ctx + 0x800u);
+        put64m(ctx + 0x490u, ctx + 0x1000u);
+        put64m(ctx + 0x598u, ctx + 0x1200u);
+        put64m(ctx + 0x658u, ctx + 0x1400u);
+        put64m(ctx + 0x760u, ctx + 0x1600u);
+        put64m(ctx + 0x780u, ctx + 0x1800u);
+        for (i = 0u; i < 0x80u; i += 8u) put64m((u64)(uintptr_t)stt + i, 0ull);
+        (void)((u64 (*)(u8 *, u8 *))(uintptr_t)Z8P_NP2K_BUILD_VA)(img, stt);
+        *(volatile u8 *)(uintptr_t)(ctx + 0x488u) ^= 0x11u;
+        (void)((u64 (*)(u8 *, u8 *))(uintptr_t)Z8P_NP2K_BUILD_VA)(img, stt);
+        g_np2k_write_calls = 0u;
+        g_np2k_write_len = 0u;
+        ((void (*)(void *))(uintptr_t)Z8P_NP2K_POLL_VA)(
+            (void *)(uintptr_t)CONTROL_VA);
+        crc = r16_crc32((const void *)(uintptr_t)NP2K_SAVE, 0x3FCu);
+        st[S_R464_NP2K_WRITE] =
+            (g_np2k_write_calls == 1u && g_np2k_write_len == 1024u &&
+             get32m(NP2K_SAVE) == 0x4B32504Eu &&
+             get32m(NP2K_SAVE + 0x3FCu) == crc) ? 1u : 0u;
+        before = g_np2k_write_calls;
+        ((void (*)(void *))(uintptr_t)Z8P_NP2K_POLL_VA)(
+            (void *)(uintptr_t)CONTROL_VA);
+        oneshot = (g_np2k_write_calls == before) ? 1u : 0u;
+        for (i = 0u; i < 0x2000u; i += 8u) put64m(ctx + i, 0ull);
+        for (i = 0u; i < 0x80u; i += 8u) put64m((u64)(uintptr_t)stt + i, 0ull);
+        ((void (*)(void *))(uintptr_t)Z8P_NP2K_POLL_VA)(
+            (void *)(uintptr_t)CONTROL_VA);
+        st[S_R464_NP2K_GUARD] =
+            (oneshot != 0u && g_np2k_write_calls == before) ? 1u : 0u;
+    }
+    g_card_create_calls = 0u;
+    g_card_write_calls = 0u;
+    g_card_close_calls = 0u;
+    g_card_remove_calls = 0u;
 }
 
-/* 04.63.00: People are type-agnostic.  ON REAL EL1 prove that REFINE_P4 and
+/* 04.64.00: People are type-agnostic.  ON REAL EL1 prove that REFINE_P4 and
  * SYNTH_P4 publish+apply for rec.type 0/1/2/3/7 while cls==1 && valid!=0,
  * and that cls==2 (Animal) and valid==0 (idle background) still reject. */
-static void rel0463_type_suite(u64 *st)
+static void rel0464_type_suite(u64 *st)
 {
     static u8 rgb[48u * 48u * 3u];
     s32 pts[10];
@@ -4603,17 +4773,17 @@ static void rel0463_type_suite(u64 *st)
     st[S_R461_VALID0_REJECT] = okv;
 }
 
-/* 04.63.00 REAL-INFERENCE end-to-end EL1 proof.
+/* 04.64.00 REAL-INFERENCE end-to-end EL1 proof.
  *
  * Runs the ACTUAL frozen 5,936 B land5 blob through the probe's real
  * z8ai_infer_guarded() on a 48x48 horizontal-eye crop and on a vertical
  * bark crop, then feeds the model's REAL normalized [0,1] Q12 pts[0..3]
  * (0..4096) straight into b2_l5_eye_vis(), z8p_r20_l5_eye(),
  * b2_land5_publish() and z8p_b2_land5_apply().  This is exactly the path
- * that collapsed to (-lim,-lim) / `1597 >> 12 == 0` before 04.63.00. */
+ * that collapsed to (-lim,-lim) / `1597 >> 12 == 0` before 04.64.00. */
 #define Z8P_LAND5_BLOB_BYTES 5936u
 
-static void rel0463_e2e_suite(u64 *st)
+static void rel0464_e2e_suite(u64 *st)
 {
     typedef int (*infer_fn)(const u8 *, u64, const u8 *, s32 *, u8 *, u64,
                             void *, u32);
@@ -4679,7 +4849,7 @@ static void rel0463_e2e_suite(u64 *st)
 
     /* Weak horizontal texture: vis fails the 180 floor but computes a real
      * gy; the Z8BRPPL.BIN vis_gate_fail slot must record those exact grads
-     * (04.63.00 Fix #2), not the old hard-coded 0,0. */
+     * (04.64.00 Fix #2), not the old hard-coded 0,0. */
     {
         u32 x, y, gy0, gy1, head, idx, pub;
         for (y = 0u; y < 48u; y++) {
@@ -6317,10 +6487,10 @@ __attribute__((used)) void c_main(void)
 
     /* 11b. R14 GV380T paint-colour + caller-LR probe on ARM64 EL1. */
     r14_large_bird_suite(st);
-    rel0463_people_suite(st);
-    rel0463_suite(st);
-    rel0463_type_suite(st);
-    rel0463_e2e_suite(st);
+    rel0464_people_suite(st);
+    rel0464_suite(st);
+    rel0464_type_suite(st);
+    rel0464_e2e_suite(st);
     r19_vote_suite(st);
     r19_err_suite(st);
     r19_animal_suite(st);
@@ -6518,7 +6688,7 @@ __attribute__((used)) void c_main(void)
         pts[1] = 853;
         pts[2] = 1195;
         pts[3] = 853;
-        /* 04.63.00 BUG #1: (480,310,120,120) is the PREVIEW crop; the eye
+        /* 04.64.00 BUG #1: (480,310,120,120) is the PREVIEW crop; the eye
          * must come back as a 8256x5504 full-sensor coordinate (4072,2712). */
         target = (u32)((int (*)(const u8 *, const s32 *, u32, u32, u32,
                                 u32, u32 *, u32 *, u32 *, u32 *))
@@ -6619,6 +6789,8 @@ __attribute__((used)) void c_main(void)
         (void)*null_probe;
     }
 }
+
+
 
 
 

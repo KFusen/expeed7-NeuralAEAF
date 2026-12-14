@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""04.63.00 Part B runner: probe stats, status map and check labels."""
+"""04.64.00 Part B runner: probe stats, status map and check labels."""
 import pathlib
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-P = HERE / "stage_rel0463_p1" / "r20_clean_partB_el1_wsl_direct.py"
+P = HERE / "stage_rel0464_np2k" / "r20_clean_partB_el1_wsl_direct.py"
 text = P.read_text(encoding="utf-8")
 
 

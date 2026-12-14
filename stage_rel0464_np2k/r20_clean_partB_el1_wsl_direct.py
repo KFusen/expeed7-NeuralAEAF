@@ -82,24 +82,24 @@ HOOK6_SRC = HERE / "r20_clean_partB_hook7.S"
 START_SRC = HERE / "r20_clean_partB_start.S"
 SERVO_SRC = HERE / "src" / "stage_r21_servo.S"
 REV_SRC = HERE / "src" / "stage_r22_rev.S"
-MOCK_BIN = HERE.parent / "build_rel0463_p1" / "mock" / "z8_probe_linked.bin"
-MOCK_LINK = HERE.parent / "build_rel0463_p1" / "mock" / "z8_probe_link.json"
+MOCK_BIN = HERE.parent / "build_rel0464_np2k" / "mock" / "z8_probe_linked.bin"
+MOCK_LINK = HERE.parent / "build_rel0464_np2k" / "mock" / "z8_probe_link.json"
 L2_PARSER = HERE / "src" / "parse_l2af.py"
 AF_PARSER = HERE / "src" / "parse_z8br_af6b.py"
 B2_PARSER = HERE / "parse_b2p.py"
 CR1_SRC = HERE.parent / "real_z8_capture_04_crop_c4" / "Z8BR_CR1.BIN"
 CROP_X0 = 494
 CROP_Y0 = 288
-FIRMWARE = ROOT / "dist-probe-0463-p1" / "Z_8_0463.bin"
-MANIFEST = ROOT / "dist-probe-0463-p1" / "MANIFEST.json"
+FIRMWARE = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
+MANIFEST = ROOT / "dist-probe-0464-np2k" / "MANIFEST.json"
 FW_BYTES = 99_051_117
 FW_SHA = ""   # validated against MANIFEST.json at run time
 PROBE_BYTES = 0
 PROBE_SHA = ""
 # Production (non-mock) release probe pinned by pack_r20_clean.py.
-PROD_PROBE_BYTES = 129_608
-PROD_PROBE_SHA = "2b95e73d2c9c6c47cff18bef3e16aa44acf3f5db2ca66f6be0f6a814508a407a"
-PROD_PROBE_INSNS = 14_716
+PROD_PROBE_BYTES = 130_936
+PROD_PROBE_SHA = "7043d38a4484cd6fab856d9baa8960691a641da5cc9845624eb6fc0d44edaec8"
+PROD_PROBE_INSNS = 15_037
 
 CONTROL_VA = 0xA101D4000
 STATUS_VA = 0xA1021A800
@@ -215,6 +215,9 @@ S = {
     "r462_e2e_synth_app": 1113, "r462_e2e_trace_grad": 1114,
     "r463_mode0_cls2": 1115, "r463_p4_recovery": 1116,
     "r463_drift_clear": 1117, "r463_cadence": 1118,
+    "r464_np2k_build": 1119, "r464_np2k_timing": 1120,
+    "r464_np2k_reject": 1121, "r464_np2k_write": 1122,
+    "r464_np2k_guard": 1123,
     "p0_tcb_50": 911, "p0_tcb_live": 912, "p0_tcb_dead": 913,
     "p0_hb_live": 914, "p0_hb_frozen_dead": 915,
     "p0_lv_t9_keep": 918, "p0_lv_adapt_writes": 919,
@@ -607,6 +610,8 @@ def build_page_table() -> bytes:
     put(0x3000, 0x1C, 0x46400000 | 0x70D)
     put(0x3000, 0x17, 0x46100000 | 0x70D)
     put(0x3000, 0x19, 0x46200000 | 0x70D)
+    # 04.64.00 NP2K: 0xA02C925A0 (DSPS2 B) needs its own 2 MiB block.
+    put(0x3000, 0x16, 0x46400000 | 0x70D)
     put(0x3000, 0x1D, 0x46200000 | 0x70D)
     put(0x3000, 0x24, 0x46600000 | 0x70D)   # 0xA04851C84 / pool
     # 04.53.01 P0: 0xA05000000 mock TCB page.
@@ -711,6 +716,8 @@ def build_stub(out: pathlib.Path, symbols: dict):
         "Z8P_PPL_INFER_VA": sym("z8p_ppl_infer"),
         "Z8P_PPL_POLL_VA": sym("z8p_ppl_poll"),
         "Z8P_PPL_WRITE_FILE_VA": sym("z8p_ppl_write_file"),
+        "Z8P_NP2K_BUILD_VA": sym("z8p_np2k_build"),
+        "Z8P_NP2K_POLL_VA": sym("z8p_np2k_poll"),
     "Z8P_R19_ANIMAL_ACTIVE_VA": sym("z8p_r19_animal_is_active"),
     "Z8P_R19_ANIMAL_APPLY_VA": sym("z8p_r19_animal_try_apply"),
     "Z8P_R19_ANIMAL_CPU0_VA": sym("z8p_r19_animal_cpu0"),
@@ -839,8 +846,8 @@ def main() -> int:
     fw = FIRMWARE.read_bytes()
     if (len(fw) != FW_BYTES or
             sha(fw) != manifest["package"]["sha256"] or
-            manifest.get("identity") != "04.63.00"):
-        raise SystemExit("04.63.00 firmware identity mismatch")
+            manifest.get("identity") != "04.64.00"):
+        raise SystemExit("04.64.00 firmware identity mismatch")
     link = json.loads(MOCK_LINK.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     probe = MOCK_BIN.read_bytes()
@@ -883,8 +890,8 @@ def main() -> int:
     ]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True)
-    report = {"schema": "z8-probe-0463-p1-partB/v1",
-              "status": "FAIL", "stage": "REL0463_P1_PEOPLE_EYE", "part": "B"}
+    report = {"schema": "z8-probe-0464-p1-partB/v1",
+              "status": "FAIL", "stage": "REL0464_P1_PEOPLE_EYE", "part": "B"}
     guard = {"tripped": None}
     stop_guard = threading.Event()
     qlog = out / "qemu-debug.log"
@@ -1570,7 +1577,7 @@ def main() -> int:
                         "z8_probe_elf.disasm.txt")
         disasm_hits = []
         disasm_present = 0
-        build_dir = HERE.parent / "build_rel0463_p1"
+        build_dir = HERE.parent / "build_rel0464_np2k"
         for name in disasm_names:
             p = build_dir / name
             if p.exists() and p.stat().st_size > 4_000:
@@ -1911,6 +1918,11 @@ def main() -> int:
             int(st["r463_drift_clear"]) == 1)
         checks["r463_people_cadence_2_12_18_25"] = (
             int(st["r463_cadence"]) == 1)
+        checks["r464_np2k_build"] = int(st["r464_np2k_build"]) == 1
+        checks["r464_np2k_timing"] = int(st["r464_np2k_timing"]) == 1
+        checks["r464_np2k_reject"] = int(st["r464_np2k_reject"]) == 1
+        checks["r464_np2k_write"] = int(st["r464_np2k_write"]) == 1
+        checks["r464_np2k_guard"] = int(st["r464_np2k_guard"]) == 1
         checks["r20_highres_track"] = int(st["r20_track"]) == 1
         checks["r20_highres_prev_synth"] = int(st["r20_synth"]) == 3
         checks["r20_highres_step_ran"] = (int(st["r20_step"]) & 2) == 2

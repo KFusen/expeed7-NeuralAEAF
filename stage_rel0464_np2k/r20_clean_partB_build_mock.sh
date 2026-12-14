@@ -12,7 +12,7 @@
 set -eu
 cd "$(dirname "$0")"
 SRC=src
-OUT=../build_rel0463_p1/mock
+OUT=../build_rel0464_np2k/mock
 mkdir -p "$OUT"
 
 CF=(
@@ -80,7 +80,7 @@ EOF
 for f in z8_probe.c z8_probe_crop.c z8_probe_af.c z8_probe_l2af.c \
          z8_probe_b2p.c z8_probe_blobs.c z8_probe_r19.c \
          z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c \
-         z8_probe_rev.c z8_probe_ppl.c; do
+         z8_probe_rev.c z8_probe_ppl.c z8_probe_np2k.c; do
   echo "== $f =="
   case "$f" in
     z8_probe_b2p.c)  tu="$OUT/z8_probe_b2p_partb.c"
@@ -129,6 +129,7 @@ aarch64-linux-gnu-ld -r --gc-sections "${ROOTARGS[@]}" \
   "$OUT/z8_probe_l2af.o" "$OUT/z8_probe_b2p.o" "$OUT/z8_probe_r19.o" \
   "$OUT/z8_probe_r19_animal.o" "$OUT/z8_probe_r20.o" \
   "$OUT/z8_probe_static_af.o" "$OUT/z8_probe_rev.o" "$OUT/z8_probe_ppl.o" \
+  "$OUT/z8_probe_np2k.o" \
   "$OUT/z8ai_infer_neon.o"
 python3 "$SRC/stage4b_link.py" "$OUT/z8_probe_combined.o" \
   --bin "$OUT/z8_probe_linked.bin" --json "$OUT/z8_probe_link.json" \
@@ -190,3 +191,4 @@ print(f"mock_probe_bytes={d['size']} room_to_0x40be0000={0x40000 - d['size']}")
 if d["size"] > 0x40000:
     raise SystemExit("mock probe exceeds the 256 KiB mapped test window")
 PY
+

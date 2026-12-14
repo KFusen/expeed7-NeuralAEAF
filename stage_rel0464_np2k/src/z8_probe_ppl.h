@@ -1,4 +1,4 @@
-/* 04.63.00 Feature #5: ultra-lightweight 4 KiB portrait / 20 fps burst
+/* 04.64.00 Feature #5: ultra-lightweight 4 KiB portrait / 20 fps burst
  * verification probe (`Z8BRPPL.BIN`).
  *
  * Z8P_CARD_LOGS_ENABLED stays 0, so BOOT/DUMP/AF/L2/B2P remain compiled out.
@@ -43,13 +43,13 @@
 #define Z8P_PPL_WS_BYTES     4096u
 #define Z8P_PPL_MAGIC        "Z8PPL001"
 #define Z8P_PPL_VERSION      1u
-#define Z8P_PPL_FW_TAG       "04.63.00"
+#define Z8P_PPL_FW_TAG       "04.64.00"
 
 /* ---- header offsets (0x000..0x100) ------------------------------- */
 #define Z8P_PPL_H_MAGIC      0x000u   /* 8 B  "Z8PPL001"                */
 #define Z8P_PPL_H_VERSION    0x008u   /* u32                            */
 #define Z8P_PPL_H_HDR_BYTES  0x00Cu   /* u32 0x100                      */
-#define Z8P_PPL_H_FW_TAG     0x010u   /* 8 B  "04.63.00"                */
+#define Z8P_PPL_H_FW_TAG     0x010u   /* 8 B  "04.64.00"                */
 #define Z8P_PPL_H_CNTFRQ     0x018u   /* u32                            */
 #define Z8P_PPL_H_MODE1PPL  0x01Cu   /* u32 mode==1 && cls==1 calls (was
                                       * `reserved`; same offset, same size,
@@ -145,8 +145,8 @@ enum {
 #define Z8P_PPLS_DY          0x2Cu   /* i32 */
 #define Z8P_PPLS_EYEX        0x30u
 #define Z8P_PPLS_EYEY        0x34u
-#define Z8P_PPLS_ACX         0x38u   /* 04.63.00: live rec.type (was 0)  */
-#define Z8P_PPLS_ACY         0x3Cu   /* 04.63.00: live rec.valid (was 0) */
+#define Z8P_PPLS_ACX         0x38u   /* 04.64.00: live rec.type (was 0)  */
+#define Z8P_PPLS_ACY         0x3Cu   /* 04.64.00: live rec.valid (was 0) */
 #define Z8P_PPLS_AW          0x40u
 #define Z8P_PPLS_AH          0x44u
 #define Z8P_PPLS_BOX         0x48u   /* raw P0/P1/P3/P4, 4 x 6 u16 */
@@ -165,7 +165,7 @@ enum {
 #define Z8P_PPL_A_DRIFT       8u
 #define Z8P_PPL_A_FLAG512     9u
 #define Z8P_PPL_A_P1          10u
-/* 04.63.00 BUG #4: early-rejection diagnostics.  Every land5 run now leaves
+/* 04.64.00 BUG #4: early-rejection diagnostics.  Every land5 run now leaves
  * at least one trace slot, so `trace_slots == 0` with `land5_runs > 0` can
  * never happen again for a real People frame. */
 #define Z8P_PPL_A_EARLY       11u  /* mode/cls/valid early gate            */

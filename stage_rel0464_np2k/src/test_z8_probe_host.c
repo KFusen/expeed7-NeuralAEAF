@@ -28,6 +28,7 @@
 #include "z8_probe_crop.h"
 #include "z8_probe_b2p.h"
 #include "z8_probe_r20.h"
+#include "z8_probe_np2k.h"
 #include "z8ai_infer.h"
 
 extern const unsigned char z8_probe_slim_blob[];
@@ -68,6 +69,50 @@ uint32_t z8p_test_civac_bytes;
 /* 04.53.01 P0: mock Nikon kernel TCB table for z8p_task_registered(). */
 uint64_t *z8p_test_tcb_array;
 uint32_t z8p_test_max_tsk;
+
+/* 04.64.00 NP2K pure-DDR probe: fake Nikon windows.  The firmware validates
+ * the real 40-bit VAs first; this resolver only backs the few addresses that
+ * pass that validation, so an MMIO/invalid pointer can never be dereferenced
+ * by the host test either. */
+_Alignas(16) static uint8_t g_np2k_ctx[0x2000];
+_Alignas(16) static uint8_t g_np2k_stream[6u * 0x1A0u];
+_Alignas(16) static uint8_t g_np2k_dsps_a[0x100];
+_Alignas(16) static uint8_t g_np2k_dsps_b[0x100];
+_Alignas(16) static uint8_t g_np2k_arena[0x1000];
+static uint64_t g_np2k_map_calls;
+static uint64_t g_np2k_bad_va;
+
+#define NP2K_CTX_VA_T   0xA03BD1DE8ull
+#define NP2K_STRM_VA_T  0xA03BD4340ull
+#define NP2K_DSPSA_VA_T 0xA02E7FA00ull
+#define NP2K_DSPSB_VA_T 0xA02C925A0ull
+#define NP2K_ARENA_VA_T 0xA01000000ull
+
+const uint8_t *z8p_test_np2k_map(uint64_t va)
+{
+    g_np2k_map_calls++;
+    if (va >= NP2K_CTX_VA_T && va < NP2K_CTX_VA_T + sizeof(g_np2k_ctx)) {
+        return g_np2k_ctx + (va - NP2K_CTX_VA_T);
+    }
+    if (va >= NP2K_STRM_VA_T && va < NP2K_STRM_VA_T + sizeof(g_np2k_stream)) {
+        return g_np2k_stream + (va - NP2K_STRM_VA_T);
+    }
+    if (va >= NP2K_DSPSA_VA_T &&
+        va < NP2K_DSPSA_VA_T + sizeof(g_np2k_dsps_a)) {
+        return g_np2k_dsps_a + (va - NP2K_DSPSA_VA_T);
+    }
+    if (va >= NP2K_DSPSB_VA_T &&
+        va < NP2K_DSPSB_VA_T + sizeof(g_np2k_dsps_b)) {
+        return g_np2k_dsps_b + (va - NP2K_DSPSB_VA_T);
+    }
+    if (va >= NP2K_ARENA_VA_T &&
+        va < NP2K_ARENA_VA_T + sizeof(g_np2k_arena)) {
+        return g_np2k_arena + (va - NP2K_ARENA_VA_T);
+    }
+    g_np2k_bad_va = va;
+    return NULL;
+}
+
 static uint8_t g_tcb_pool[4][0x80] __attribute__((aligned(8)));
 static uint64_t *g_tcb_slots[4];
 static void mock_tcb_set(uint32_t tid, uint64_t entry, int alive)
@@ -4671,7 +4716,7 @@ static void test_b2p_r10_land5_full_sensor(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* 04.63.00 Layer-3 People-eye upgrades                                */
+/* 04.64.00 Layer-3 People-eye upgrades                                */
 /* ------------------------------------------------------------------ */
 static void l5_set_part(uint8_t *rec, uint32_t slot, uint32_t id,
                         uint32_t cx, uint32_t cy, uint32_t w, uint32_t h,
@@ -4733,7 +4778,7 @@ static void l5_rgb_tree_bark(uint8_t *rgb)
     }
 }
 
-/* Independent double-precision reference for the 04.63.00 BUG #1
+/* Independent double-precision reference for the 04.64.00 BUG #1
  * 1024x680 preview -> 8256x5504 full-sensor projection (test-only). */
 static uint32_t l5_ref_x(uint32_t x0, uint32_t rw, int32_t qx)
 {
@@ -4749,7 +4794,7 @@ static uint32_t l5_ref_y(uint32_t y0, uint32_t rh, int32_t qy)
     return (uint32_t)(p * (5504.0 / 680.0) + 0.5);
 }
 
-static void test_rel0463_people_eye(void)
+static void test_rel0464_people_eye(void)
 {
     z8p_control_t *c = (z8p_control_t *)z8p_test_control;
     uint8_t *res;
@@ -4770,13 +4815,13 @@ static void test_rel0463_people_eye(void)
     pts[0] = 2048; pts[1] = 1707;
     gy = z8p_b2_test_l5_eye_vis(rgb, pts[0], pts[1], &ok);
     CHECK(ok == 1 && gy >= 180u,
-          "R0463 human-eye visibility rejected gy=%u ok=%d", gy, ok);
+          "R0464 human-eye visibility rejected gy=%u ok=%d", gy, ok);
     l5_rgb_tree_bark(rgb);
     (void)z8p_b2_test_l5_eye_vis(rgb, pts[0], pts[1], &ok);
-    CHECK(ok == 0, "R0463 vertical tree bark passed the eye gate");
+    CHECK(ok == 0, "R0464 vertical tree bark passed the eye gate");
     memset(rgb, 128, sizeof(rgb));
     (void)z8p_b2_test_l5_eye_vis(rgb, pts[0], pts[1], &ok);
-    CHECK(ok == 0, "R0463 flat blur passed the eye gate");
+    CHECK(ok == 0, "R0464 flat blur passed the eye gate");
 
     /* --- Native P4 active: no publish AND CPU0 never mutates P4 ----- */
     b2_setup();
@@ -4791,20 +4836,20 @@ static void test_rel0463_people_eye(void)
     for (i = 4u; i < 10u; i++) pts[i] = 0;
     CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 480u, 310u,
                                     120u, 120u, z8p_test_cv) == 0,
-          "R0463 native-P4 frame published a REFINE target");
+          "R0464 native-P4 frame published a REFINE target");
     CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
-          "R0463 native-P4 frame left flags=%u", c->af.r20.land5_flags);
+          "R0464 native-P4 frame left flags=%u", c->af.r20.land5_flags);
     memcpy(p4before, rec + 0x74u, sizeof(p4before));
     c->af.r20.land5_flags = Z8P_R20_L5_FLAG_SYNTH;
     c->af.r20.land5_cv = z8p_test_cv;
     CHECK(z8p_b2_land5_apply(c, res) == 0,
-          "R0463 synthetic apply ran on a live native P4");
+          "R0464 synthetic apply ran on a live native P4");
     CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
-          "R0463 live P4 did not clear the synth flag");
+          "R0464 live P4 did not clear the synth flag");
     CHECK(memcmp(p4before, rec + 0x74u, sizeof(p4before)) == 0,
-          "R0463 CPU0 mutated the native P4 descriptor");
+          "R0464 CPU0 mutated the native P4 descriptor");
     CHECK(c->af.r20.land5_applied == 0ull,
-          "R0463 land5_applied moved on a native P4");
+          "R0464 land5_applied moved on a native P4");
 
     /* --- Native P3 active (fallback eye): publish yields immediately -- */
     b2_setup();
@@ -4814,9 +4859,9 @@ static void test_rel0463_people_eye(void)
     l5_set_part(rec, 3u, 4u, 4000u, 2000u, 400u, 400u, 900u, 0u);
     CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 446u, 198u,
                                     100u, 100u, z8p_test_cv) == 0,
-          "R0463 native-P3 frame published a synthetic P4");
+          "R0464 native-P3 frame published a synthetic P4");
     CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
-          "R0463 native-P3 frame left flags=%u", c->af.r20.land5_flags);
+          "R0464 native-P3 frame left flags=%u", c->af.r20.land5_flags);
 
     /* --- P0 head-only, no P3/P4: real SYNTH_P4 publish + apply -------- */
     b2_setup();
@@ -4827,16 +4872,16 @@ static void test_rel0463_people_eye(void)
     l5_rgb_human_eye(rgb);
     CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 600u, 290u,
                                     100u, 100u, z8p_test_cv) == 1,
-          "R0463 P0 No-P4 synthesis not published");
+          "R0464 P0 No-P4 synthesis not published");
     CHECK(c->af.r20.land5_p4cx == 5000u && c->af.r20.land5_p4w == 700u,
-          "R0463 P0 anchor=%u,%u", c->af.r20.land5_p4cx,
+          "R0464 P0 anchor=%u,%u", c->af.r20.land5_p4cx,
           c->af.r20.land5_p4w);
     CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) ==
           Z8P_R20_L5_FLAG_SYNTH,
-          "R0463 P0 synth flags=%u", c->af.r20.land5_flags);
-    CHECK(z8p_b2_land5_apply(c, res) == 1, "R0463 P0 synth apply rejected");
+          "R0464 P0 synth flags=%u", c->af.r20.land5_flags);
+    CHECK(z8p_b2_land5_apply(c, res) == 1, "R0464 P0 synth apply rejected");
     CHECK((uint32_t)rec[0x78] == 700u / 6u,
-          "R0463 P0 eye w=%u", rec[0x78]);
+          "R0464 P0 eye w=%u", rec[0x78]);
 
     /* --- Immediate b2_vis_any refresh on a fresh P0-only frame -------- */
     b2_setup();
@@ -4846,14 +4891,14 @@ static void test_rel0463_people_eye(void)
     l5_set_part(rec, 0u, 1u, 5000u, 2500u, 700u, 500u, 900u, 0u);
     CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 600u, 290u,
                                     100u, 100u, z8p_test_cv) == 1,
-          "R0463 refresh publish failed");
+          "R0464 refresh publish failed");
     ex = c->af.r20.land5_eye_x;
     ey = c->af.r20.land5_eye_y;
     z8p_b2_people_tap(res, b2_ddr(0x0200u));
     z8p_r20_map_preview(ex, ey, &px, &py);
     CHECK(c->r19.vis.cx == px && c->r19.vis.cy == py &&
           c->r19.vis.vis_class == 1u,
-          "R0463 vis refresh=%u,%u cls=%u (want %u,%u)",
+          "R0464 vis refresh=%u,%u cls=%u (want %u,%u)",
           c->r19.vis.cx, c->r19.vis.cy, c->r19.vis.vis_class, px, py);
 
     /* Bark must NEVER publish a synthetic P4 (zero false eye boxes). */
@@ -4865,9 +4910,9 @@ static void test_rel0463_people_eye(void)
     l5_rgb_tree_bark(rgb);
     CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 600u, 290u,
                                     100u, 100u, z8p_test_cv) == 0,
-          "R0463 tree bark published a fake P4");
+          "R0464 tree bark published a fake P4");
     CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
-          "R0463 bark left a pending synth flag");
+          "R0464 bark left a pending synth flag");
 
     /* --- mode 1 / class 2 (Animal) is strictly untouched ------------ */
     b2_setup();
@@ -4880,16 +4925,16 @@ static void test_rel0463_people_eye(void)
     c->af.r20.land5_flags = Z8P_R20_L5_FLAG_SYNTH;
     c->af.r20.land5_cv = z8p_test_cv;
     CHECK(z8p_b2_land5_apply(c, res) == 0,
-          "R0463 mode1 Animal applied a land5 writeback");
-    CHECK(c->b2p.land5_mode1 == 0ull, "R0463 mode1 counter moved");
+          "R0464 mode1 Animal applied a land5 writeback");
+    CHECK(c->b2p.land5_mode1 == 0ull, "R0464 mode1 counter moved");
 
-    printf("R0463 People-eye PASS anti-bark gate, native P4/P3 yield, "
+    printf("R0464 People-eye PASS anti-bark gate, native P4/P3 yield, "
            "0-byte native-P4 mutation, P0 SYNTH apply, immediate vis "
            "refresh, mode1 Animal untouched\n");
 }
 
 
-/* 04.63.00 REAL-INFERENCE end-to-end proof.
+/* 04.64.00 REAL-INFERENCE end-to-end proof.
  *
  * This is not a synthetic-coordinate unit test: it runs the ACTUAL frozen
  * 5,936 B land5 blob through z8ai_infer_guarded() on two 48x48 RGB inputs,
@@ -4897,11 +4942,11 @@ static void test_rel0463_people_eye(void)
  * b2_l5_eye_vis() / z8p_r20_l5_eye() / b2_land5_publish() /
  * z8p_b2_land5_apply() path.
  *
- * Before 04.63.00 the model's normalized [0,1] Q12 coordinates (0..4096)
+ * Before 04.64.00 the model's normalized [0,1] Q12 coordinates (0..4096)
  * were divided by 48*4096, so every eye collapsed to the crop's top-left
  * corner (then to -lim,-lim) and every visibility index was `>> 12` == 0
  * (< 4), rejecting 100% of no-P4 frames. */
-static void test_rel0463_real_land5_e2e(void)
+static void test_rel0464_real_land5_e2e(void)
 {
     static uint8_t rgb[48u * 48u * 3u];
     static uint8_t scratch[Z8P_SCRATCH_BYTES];
@@ -4917,32 +4962,32 @@ static void test_rel0463_real_land5_e2e(void)
     rc = (uint32_t)z8ai_infer_guarded(z8_probe_land5_blob, Z8P_LAND5_BYTES,
                                       rgb, pts, scratch, sizeof(scratch),
                                       NULL, 0u);
-    CHECK(rc == 0u, "R0463 E2E human land5 inference rc=%u", rc);
+    CHECK(rc == 0u, "R0464 E2E human land5 inference rc=%u", rc);
     for (i = 0u; i < 4u; i++) {
         CHECK(pts[i] >= 0 && pts[i] <= 4096,
-              "R0463 E2E pts[%u]=%d outside normalized [0,4096]", i, pts[i]);
+              "R0464 E2E pts[%u]=%d outside normalized [0,4096]", i, pts[i]);
     }
     /* Frozen real-model output for this frozen input (the exact values the
      * real Z8 class emits: 1597/1571/2492/1594 family, far below 48*4096). */
     CHECK(pts[0] == 1536 && pts[1] == 1668 &&
           pts[2] == 2613 && pts[3] == 1681,
-          "R0463 E2E human pts=%d,%d,%d,%d want 1536,1668,2613,1681",
+          "R0464 E2E human pts=%d,%d,%d,%d want 1536,1668,2613,1681",
           pts[0], pts[1], pts[2], pts[3]);
     CHECK(pts[0] < 48 * 4096 && pts[2] < 48 * 4096,
-          "R0463 E2E pts are not normalized Q12");
+          "R0464 E2E pts are not normalized Q12");
 
     /* The normalized -> preview -> full-sensor map must land near the
      * CENTRE of the 400,300,100,100 crop, never at its top-left corner. */
     CHECK(z8p_r20_l5_eye(pts[0], pts[1], 400u, 300u, 100u, 100u,
-                         &ex, &ey) == 1, "R0463 E2E left eye rejected");
+                         &ex, &ey) == 1, "R0464 E2E left eye rejected");
     cx = ((400u + 50u) * 8256u) / 1024u;
     cy = ((300u + 50u) * 5504u + 340u) / 680u;
     CHECK(ex + 150u >= cx && ex <= cx + 150u &&
           ey + 150u >= cy && ey <= cy + 150u,
-          "R0463 E2E left eye=%u,%u not near crop centre %u,%u", ex, ey,
+          "R0464 E2E left eye=%u,%u not near crop centre %u,%u", ex, ey,
           cx, cy);
     CHECK(ex >= 3300u && ey >= 2500u,
-          "R0463 E2E left eye=%u,%u collapsed to the top-left corner",
+          "R0464 E2E left eye=%u,%u collapsed to the top-left corner",
           ex, ey);
 
     /* Visibility gate on the model's REAL eye coordinates: this is the
@@ -4950,30 +4995,30 @@ static void test_rel0463_real_land5_e2e(void)
      * frame of the real 04.61.00 Z8BRPPL.BIN. */
     gy = z8p_b2_test_l5_eye_vis(rgb, pts[0], pts[1], &ok);
     CHECK(ok == 1 && gy >= 180u,
-          "R0463 E2E human vis rejected gy=%u ok=%d", gy, ok);
+          "R0464 E2E human vis rejected gy=%u ok=%d", gy, ok);
     gy = z8p_b2_test_l5_eye_vis(rgb, pts[2], pts[3], &ok);
     CHECK(ok == 1 && gy >= 180u,
-          "R0463 E2E human right vis rejected gy=%u ok=%d", gy, ok);
+          "R0464 E2E human right vis rejected gy=%u ok=%d", gy, ok);
 
     /* ---- B. vertical tree-bark texture, REAL model inference ---------- */
     l5_rgb_tree_bark(rgb);
     rc = (uint32_t)z8ai_infer_guarded(z8_probe_land5_blob, Z8P_LAND5_BYTES,
                                       rgb, pts, scratch, sizeof(scratch),
                                       NULL, 0u);
-    CHECK(rc == 0u, "R0463 E2E bark land5 inference rc=%u", rc);
+    CHECK(rc == 0u, "R0464 E2E bark land5 inference rc=%u", rc);
     for (i = 0u; i < 4u; i++) {
         CHECK(pts[i] >= 0 && pts[i] <= 4096,
-              "R0463 E2E bark pts[%u]=%d outside normalized [0,4096]",
+              "R0464 E2E bark pts[%u]=%d outside normalized [0,4096]",
               i, pts[i]);
     }
     ok = 0;
     gy = z8p_b2_test_l5_eye_vis(rgb, pts[0], pts[1], &ok);
-    CHECK(ok == 0, "R0463 E2E vertical bark passed the eye gate gy=%u", gy);
-    CHECK(gy < 180u, "R0463 E2E bark grad_y=%u should stay below 180", gy);
+    CHECK(ok == 0, "R0464 E2E vertical bark passed the eye gate gy=%u", gy);
+    CHECK(gy < 180u, "R0464 E2E bark grad_y=%u should stay below 180", gy);
 
     /* Low-contrast horizontal texture: the 5x5 gate fails on the 180 floor
      * but the computed gy is real.  The published vis-gate-fail trace slot
-     * must record those exact gradients (04.63.00 Fix #2), never 0,0. */
+     * must record those exact gradients (04.64.00 Fix #2), never 0,0. */
     {
         uint32_t x, y, gy0, gy1, head, idx;
         uint8_t *ws;
@@ -4988,16 +5033,16 @@ static void test_rel0463_real_land5_e2e(void)
         ok = 0;
         gy0 = z8p_b2_test_l5_eye_vis(rgb, pts[0], pts[1], &ok);
         CHECK(ok == 0 && gy0 > 0u && gy0 < 180u,
-              "R0463 E2E weak-eye vis gy0=%u ok=%d", gy0, ok);
+              "R0464 E2E weak-eye vis gy0=%u ok=%d", gy0, ok);
         ok = 0;
         gy1 = z8p_b2_test_l5_eye_vis(rgb, pts[2], pts[3], &ok);
         CHECK(ok == 0 && gy1 > 0u && gy1 < 180u,
-              "R0463 E2E weak-eye vis gy1=%u ok=%d", gy1, ok);
+              "R0464 E2E weak-eye vis gy1=%u ok=%d", gy1, ok);
 
         memset(z8p_test_dma + Z8P_PPL_WS_OFF, 0, Z8P_PPL_WS_BYTES);
         z8p_ppl_init();
         ws = z8p_ppl_ws();
-        CHECK(ws != NULL, "R0463 E2E PPL workspace NULL");
+        CHECK(ws != NULL, "R0464 E2E PPL workspace NULL");
         b2_setup();
         res = b2_ddr(0x0000u);
         rec = res + 0x10u;
@@ -5005,7 +5050,7 @@ static void test_rel0463_real_land5_e2e(void)
         l5_set_part(rec, 0u, 1u, 4350u, 2745u, 700u, 500u, 900u, 0u);
         CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 480u, 310u,
                                         120u, 120u, z8p_test_cv) == 0,
-              "R0463 E2E weak texture published a fake P4");
+              "R0464 E2E weak texture published a fake P4");
         head = *(uint32_t *)(void *)(ws + Z8P_PPL_H_BUCKET +
                                      4u * Z8P_PPL_B_FAIL);
         idx = Z8P_PPL_B_FAIL * 8u + ((head - 1u) & 7u);
@@ -5013,14 +5058,14 @@ static void test_rel0463_real_land5_e2e(void)
               *(uint32_t *)(void *)(ws + Z8P_PPL_TRACE_OFF +
                                     (uint64_t)idx * Z8P_PPL_SLOT_BYTES +
                                     Z8P_PPLS_ACTION) == Z8P_PPL_A_VIS_FAIL,
-              "R0463 E2E vis-fail trace action missing (head=%u)", head);
+              "R0464 E2E vis-fail trace action missing (head=%u)", head);
         CHECK(*(uint32_t *)(void *)(ws + Z8P_PPL_TRACE_OFF +
                                     (uint64_t)idx * Z8P_PPL_SLOT_BYTES +
                                     Z8P_PPLS_GRADY0) == gy0 &&
               *(uint32_t *)(void *)(ws + Z8P_PPL_TRACE_OFF +
                                     (uint64_t)idx * Z8P_PPL_SLOT_BYTES +
                                     Z8P_PPLS_GRADY1) == gy1,
-              "R0463 E2E vis-fail trace grads not real");
+              "R0464 E2E vis-fail trace grads not real");
     }
 
     /* ---- C. SYNTH_P4 publish + apply with the REAL human pts --------- */
@@ -5028,7 +5073,7 @@ static void test_rel0463_real_land5_e2e(void)
     rc = (uint32_t)z8ai_infer_guarded(z8_probe_land5_blob, Z8P_LAND5_BYTES,
                                       rgb, pts, scratch, sizeof(scratch),
                                       NULL, 0u);
-    CHECK(rc == 0u, "R0463 E2E human re-inference rc=%u", rc);
+    CHECK(rc == 0u, "R0464 E2E human re-inference rc=%u", rc);
 
     /* P0 head anchor: eye must sit inside P0 near its centre. */
     b2_setup();
@@ -5038,26 +5083,26 @@ static void test_rel0463_real_land5_e2e(void)
     l5_set_part(rec, 0u, 1u, 4350u, 2745u, 700u, 500u, 900u, 0u);
     CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 480u, 310u,
                                     120u, 120u, z8p_test_cv) == 1,
-          "R0463 E2E P0 SYNTH publish rejected");
+          "R0464 E2E P0 SYNTH publish rejected");
     CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) ==
           Z8P_R20_L5_FLAG_SYNTH,
-          "R0463 E2E P0 SYNTH flags=%u", c->af.r20.land5_flags);
+          "R0464 E2E P0 SYNTH flags=%u", c->af.r20.land5_flags);
     ex = c->af.r20.land5_eye_x;
     ey = c->af.r20.land5_eye_y;
     CHECK(ex >= 4350u - 350u && ex <= 4350u + 350u &&
           ey >= 2745u - 250u && ey <= 2745u + 250u,
-          "R0463 E2E P0 eye=%u,%u outside the P0 head box", ex, ey);
+          "R0464 E2E P0 eye=%u,%u outside the P0 head box", ex, ey);
     CHECK(z8p_b2_land5_apply(c, res) == 1,
-          "R0463 E2E P0 SYNTH apply rejected");
+          "R0464 E2E P0 SYNTH apply rejected");
     phw = (uint32_t)(rec[0x78] | (rec[0x79] << 8));
     phh = (uint32_t)(rec[0x7A] | (rec[0x7B] << 8));
     CHECK((uint32_t)(rec[0x74] | (rec[0x75] << 8)) == ex &&
           (uint32_t)(rec[0x76] | (rec[0x77] << 8)) == ey,
-          "R0463 E2E P0 applied P4=%u,%u want %u,%u",
+          "R0464 E2E P0 applied P4=%u,%u want %u,%u",
           rec[0x74] | (rec[0x75] << 8), rec[0x76] | (rec[0x77] << 8),
           ex, ey);
     CHECK(phw == 700u / 6u && phh == 700u / 6u,
-          "R0463 E2E P0 P4 size=%u/%u want aw/6=116", phw, phh);
+          "R0464 E2E P0 P4 size=%u/%u want aw/6=116", phw, phh);
 
     /* P1 body anchor: eye must land in the upper-torso region. */
     b2_setup();
@@ -5067,38 +5112,38 @@ static void test_rel0463_real_land5_e2e(void)
     l5_set_part(rec, 1u, 2u, 4000u, 2750u, 1716u, 2232u, 806u, 512u);
     CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 440u, 180u,
                                     140u, 120u, z8p_test_cv) == 1,
-          "R0463 E2E P1 SYNTH publish rejected");
+          "R0464 E2E P1 SYNTH publish rejected");
     CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) ==
           Z8P_R20_L5_FLAG_SYNTH,
-          "R0463 E2E P1 SYNTH flags=%u", c->af.r20.land5_flags);
+          "R0464 E2E P1 SYNTH flags=%u", c->af.r20.land5_flags);
     ex = c->af.r20.land5_eye_x;
     ey = c->af.r20.land5_eye_y;
     CHECK(ex >= 4000u - 1716u / 2u && ex <= 4000u + 1716u / 2u &&
           ey >= 2750u - 2232u / 2u && ey <= 2750u,
-          "R0463 E2E P1 eye=%u,%u outside the upper P1 torso", ex, ey);
+          "R0464 E2E P1 eye=%u,%u outside the upper P1 torso", ex, ey);
     CHECK(z8p_b2_land5_apply(c, res) == 1,
-          "R0463 E2E P1 SYNTH apply rejected");
+          "R0464 E2E P1 SYNTH apply rejected");
     CHECK((uint32_t)(rec[0x74] | (rec[0x75] << 8)) == ex &&
           (uint32_t)(rec[0x76] | (rec[0x77] << 8)) == ey,
-          "R0463 E2E P1 applied P4=%u,%u want %u,%u",
+          "R0464 E2E P1 applied P4=%u,%u want %u,%u",
           rec[0x74] | (rec[0x75] << 8), rec[0x76] | (rec[0x77] << 8),
           ex, ey);
     CHECK((rec[0x78] | (rec[0x79] << 8)) == 1716u / 8u,
-          "R0463 E2E P1 P4 w=%u want aw/8=214",
+          "R0464 E2E P1 P4 w=%u want aw/8=214",
           rec[0x78] | (rec[0x79] << 8));
 
-    printf("R0463 REAL land5 E2E PASS actual z8ai_infer_guarded pts "
+    printf("R0464 REAL land5 E2E PASS actual z8ai_infer_guarded pts "
            "1536/1668/2613/1681 in [0,4096], centre map, vis pass/bark "
            "reject, P0/P1 SYNTH apply\n");
 }
 
-/* 04.63.00 Fix #1/#3: translation-invariant REFINE/SYNTH delta, body-only P1
+/* 04.64.00 Fix #1/#3: translation-invariant REFINE/SYNTH delta, body-only P1
  * anchor + flag==512 + anchor score gate, 60 ms freshness and the
  * px/py/pw/ph overwrite fix. */
-/* 04.63.00 Native-Eye Yield: SYNTH_P4 relative delta, body-only P1
+/* 04.64.00 Native-Eye Yield: SYNTH_P4 relative delta, body-only P1
  * anchor + flag==512 + anchor score gate, 60 ms freshness, and the
  * task-level proof that a native P4 yields with zero writeback. */
-static void test_rel0463_fixes(void)
+static void test_rel0464_fixes(void)
 {
     z8p_control_t *c = (z8p_control_t *)z8p_test_control;
     const uint32_t ylen = 1024u * 680u;
@@ -5122,14 +5167,14 @@ static void test_rel0463_fixes(void)
     l5_set_part(rec, 0u, 1u, 4000u, 2000u, 400u, 400u, 900u, 0u);
     CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 446u, 198u,
                                     100u, 100u, z8p_test_cv) == 1,
-          "R0463 delta synth publish");
+          "R0464 delta synth publish");
     ex = c->af.r20.land5_eye_x;
     ey = c->af.r20.land5_eye_y;
     l5_set_part(rec, 0u, 1u, 4200u, 2000u, 400u, 400u, 900u, 0u);
-    CHECK(z8p_b2_land5_apply(c, res) == 1, "R0463 delta synth apply");
+    CHECK(z8p_b2_land5_apply(c, res) == 1, "R0464 delta synth apply");
     CHECK((rec[0x74] | (rec[0x75] << 8)) == 4200u + (ex - 4000u) &&
           (rec[0x76] | (rec[0x77] << 8)) == ey,
-          "R0463 delta synth P4=%u,%u want %u,%u",
+          "R0464 delta synth P4=%u,%u want %u,%u",
           rec[0x74] | (rec[0x75] << 8), rec[0x76] | (rec[0x77] << 8),
           4200u + (ex - 4000u), ey);
 
@@ -5141,19 +5186,19 @@ static void test_rel0463_fixes(void)
     l5_set_part(rec, 1u, 2u, 3000u, 2500u, 400u, 800u, 806u, 512u);
     CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 340u, 260u,
                                     60u, 80u, z8p_test_cv) == 1,
-          "R0463 P1+flag512 body-only publish");
+          "R0464 P1+flag512 body-only publish");
     CHECK(c->af.r20.land5_p4cx == 3000u && c->af.r20.land5_p4cy == 2500u &&
           c->af.r20.land5_p4w == 400u && c->af.r20.land5_p4h == 800u,
-          "R0463 P1 anchor=%u,%u,%u,%u", c->af.r20.land5_p4cx,
+          "R0464 P1 anchor=%u,%u,%u,%u", c->af.r20.land5_p4cx,
           c->af.r20.land5_p4cy, c->af.r20.land5_p4w,
           c->af.r20.land5_p4h);
     CHECK(z8p_b2_land5_apply(c, res) == 1,
-          "R0463 P1 anchor score 806 rejected");
+          "R0464 P1 anchor score 806 rejected");
     ew = rec[0x78] | (rec[0x79] << 8);
     CHECK(ew == 50u && (rec[0x7A] | (rec[0x7B] << 8)) == 50u,
-          "R0463 P1 ew=%u want aw/8=50", ew);
+          "R0464 P1 ew=%u want aw/8=50", ew);
     CHECK((rec[0x7C] | (rec[0x7D] << 8)) >= 400u,
-          "R0463 P1 synth score too low");
+          "R0464 P1 synth score too low");
 
     /* The real tree-occluded proof uses flag==0 on P1 with rec score 1. */
     b2_setup();
@@ -5163,7 +5208,7 @@ static void test_rel0463_fixes(void)
     l5_set_part(rec, 1u, 2u, 3000u, 2500u, 400u, 800u, 806u, 0u);
     CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 340u, 260u,
                                     60u, 80u, z8p_test_cv) == 1,
-          "R0463 P1 flag0 body-only publish");
+          "R0464 P1 flag0 body-only publish");
 
     /* ---- freshness: >60 ms is stale, 59 ms is fresh ----------------- */
     b2_setup();
@@ -5181,7 +5226,7 @@ static void test_rel0463_fixes(void)
     c->af.r20.land5_cv = z8p_test_cv - 60000001ull;   /* 60 ms + 1 tick */
     CHECK(z8p_b2_land5_apply(c, res) == 0 &&
           (c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
-          "R0463 60ms freshness accepted a stale target");
+          "R0464 60ms freshness accepted a stale target");
     b2_setup();
     res = b2_ddr(0x0000u);
     rec = res + 0x10u;
@@ -5196,12 +5241,12 @@ static void test_rel0463_fixes(void)
     c->af.r20.land5_eye_y = 2500u;
     c->af.r20.land5_cv = z8p_test_cv - 59000000ull;   /* 59 ms */
     CHECK(z8p_b2_land5_apply(c, res) == 1,
-          "R0463 59ms fresh target rejected");
+          "R0464 59ms fresh target rejected");
 
     /* ---- Native P4 + P0: task yields, zero land5, 0-byte writeback -- */
     yb = (uint8_t *)aligned_alloc(64u, ylen);
     uvb = (uint8_t *)aligned_alloc(64u, uvlen);
-    CHECK(yb != NULL && uvb != NULL, "R0463 P0+P4 alloc");
+    CHECK(yb != NULL && uvb != NULL, "R0464 P0+P4 alloc");
     if (yb != NULL && uvb != NULL) {
         for (i = 0u; i < ylen; i++) yb[i] = (uint8_t)(40u + (i * 7u) % 170u);
         for (i = 0u; i < uvlen; i++) uvb[i] = (uint8_t)(80u + (i * 3u) % 90u);
@@ -5231,27 +5276,27 @@ static void test_rel0463_fixes(void)
         {
             int prc = z8p_b2_people_task(c, 0u);
 
-            CHECK(prc != 1, "R0463 native P4 still ran land5 (rc=%d)", prc);
+            CHECK(prc != 1, "R0464 native P4 still ran land5 (rc=%d)", prc);
         }
         CHECK(c->b2p.land5_runs == 0ull,
-              "R0463 native P4 land5_runs=%llu",
+              "R0464 native P4 land5_runs=%llu",
               (unsigned long long)c->b2p.land5_runs);
         CHECK(c->b2p.land5_rec_count == 0u,
-              "R0463 native P4 wrote a land5 record");
+              "R0464 native P4 wrote a land5 record");
         CHECK((uint32_t)(res[0x84] | (res[0x85] << 8)) == 3000u &&
               (uint32_t)(res[0x86] | (res[0x87] << 8)) == 1000u,
-              "R0463 CPU0 changed the native P4 to %u,%u",
+              "R0464 CPU0 changed the native P4 to %u,%u",
               res[0x84] | (res[0x85] << 8), res[0x86] | (res[0x87] << 8));
         free(yb);
         free(uvb);
     }
-    printf("R0463 fixes PASS SYNTH delta, P1+flag512+score806, 60ms "
+    printf("R0464 fixes PASS SYNTH delta, P1+flag512+score806, 60ms "
            "freshness, native P4 yields 0 land5 runs / 0-byte writeback\n");
 }
 
-/* 04.63.00 BUG #2/#3/#4: real mode-1 People land5 run + apply, Animal
+/* 04.64.00 BUG #2/#3/#4: real mode-1 People land5 run + apply, Animal
  * immunity, P0-over-P3 crop input and early-trace completeness. */
-static void test_rel0463_mode1_people_land5(void)
+static void test_rel0464_mode1_people_land5(void)
 {
     z8p_control_t *c = (z8p_control_t *)z8p_test_control;
     const uint32_t ylen = 1024u * 680u;
@@ -5266,7 +5311,7 @@ static void test_rel0463_mode1_people_land5(void)
     uint16_t face[4];
     uint32_t r, cix, i, ex, ey, ring0;
 
-    CHECK(yb != NULL && uvb != NULL, "R0463 mode1 alloc");
+    CHECK(yb != NULL && uvb != NULL, "R0464 mode1 alloc");
     if (yb == NULL || uvb == NULL) { free(yb); free(uvb); return; }
     for (r = 0u; r < 680u; r++) {
         for (cix = 0u; cix < 1024u; cix++) {
@@ -5302,18 +5347,18 @@ static void test_rel0463_mode1_people_land5(void)
     l5_set_part(res + 0x10u, 1u, 2u, 4000u, 2900u, 984u, 1800u, 800u, 0u);
     z8p_b2_people_tap(res, b2_ddr(0x0200u));
     CHECK(z8p_b2_people_task(c, 0u) == 1,
-          "R0463 mode1 class1 People land5 did no work");
+          "R0464 mode1 class1 People land5 did no work");
     CHECK(c->b2p.land5_runs == 1ull && c->b2p.land5_mode1 == 1ull,
-          "R0463 mode1 class1 runs=%llu mode1=%llu",
+          "R0464 mode1 class1 runs=%llu mode1=%llu",
           (unsigned long long)c->b2p.land5_runs,
           (unsigned long long)c->b2p.land5_mode1);
     CHECK(z8p_b2_test_land5_rec(c, 0u, &rec) == 1 && rec != NULL,
-          "R0463 mode1 land5 record missing");
+          "R0464 mode1 land5 record missing");
     if (rec != NULL) {
         CHECK(b2_r3_get32(rec + 0x00u) == 0x6101u &&
               b2_r3_get32(rec + 0x04u) == 1u &&
               b2_r3_get32(rec + 0x08u) == 1u,
-              "R0463 mode1 record seq/mode/cls=%u/%u/%u",
+              "R0464 mode1 record seq/mode/cls=%u/%u/%u",
               b2_r3_get32(rec + 0x00u), b2_r3_get32(rec + 0x04u),
               b2_r3_get32(rec + 0x08u));
         face[0] = (uint16_t)(rec[0x18] | (rec[0x19] << 8));
@@ -5323,11 +5368,11 @@ static void test_rel0463_mode1_people_land5(void)
         /* P0 head (882x750) is the only active face box. */
         CHECK(face[0] == 4128u && face[1] == 2752u &&
               face[2] == 882u && face[3] == 750u,
-              "R0463 land5 crop input=%u,%u,%u,%u want P0 4128,2752,882,750",
+              "R0464 land5 crop input=%u,%u,%u,%u want P0 4128,2752,882,750",
               face[0], face[1], face[2], face[3]);
         CHECK(b2_r3_get32(rec + 0x20u) < 1024u &&
               b2_r3_get32(rec + 0x28u) > 0u,
-              "R0463 mode1 expanded ROI outside the preview grid");
+              "R0464 mode1 expanded ROI outside the preview grid");
     }
 
     /* ---- mode 1 / class 1 People: published target applies via tap -- */
@@ -5347,26 +5392,26 @@ static void test_rel0463_mode1_people_land5(void)
     c->af.r20.land5_flags &= ~Z8P_R20_L5_FLAG_MASK;
     CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 480u, 310u,
                                     120u, 120u, z8p_test_cv) == 1,
-          "R0463 mode1 class1 publish rejected");
+          "R0464 mode1 class1 publish rejected");
     ex = c->af.r20.land5_eye_x;
     ey = c->af.r20.land5_eye_y;
     CHECK(ex == l5_ref_x(480u, 120u, pts[0]) &&
           ey == l5_ref_y(310u, 120u, pts[1]),
-          "R0463 mode1 eye=%u,%u ref=%u,%u", ex, ey,
+          "R0464 mode1 eye=%u,%u ref=%u,%u", ex, ey,
           l5_ref_x(480u, 120u, pts[0]), l5_ref_y(310u, 120u, pts[1]));
     z8p_b2_people_tap(res, b2_ddr(0x0200u));
     CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
-          "R0463 mode1 class1 target did not apply on the tap frame");
+          "R0464 mode1 class1 target did not apply on the tap frame");
     CHECK(c->af.r20.land5_applied >= 1ull,
-          "R0463 mode1 class1 land5_applied stayed 0");
+          "R0464 mode1 class1 land5_applied stayed 0");
     CHECK((uint32_t)(res[0x84] | (res[0x85] << 8)) == ex &&
           (uint32_t)(res[0x86] | (res[0x87] << 8)) == ey,
-          "R0463 mode1 P4=%u,%u want %u,%u",
+          "R0464 mode1 P4=%u,%u want %u,%u",
           res[0x84] | (res[0x85] << 8), res[0x86] | (res[0x87] << 8),
           ex, ey);
     CHECK(ex >= (480u * 129u) >> 4 && ex <= ((600u * 129u) + 15u) >> 4 &&
           ey >= (uint32_t)(((uint64_t)310u * 33154ull) >> 12),
-          "R0463 mode1 P4 eye outside the full-sensor crop");
+          "R0464 mode1 P4 eye outside the full-sensor crop");
 
     /* ---- mode 1 / class 2 Animal: zero runs, zero applies ----------- */
     b2_setup();
@@ -5390,7 +5435,7 @@ static void test_rel0463_mode1_people_land5(void)
     z8p_b2_people_tap(res, b2_ddr(0x0200u));
     (void)z8p_b2_people_task(c, 0u);
     CHECK(c->b2p.land5_runs == 0ull && c->b2p.land5_mode1 == 0ull,
-          "R0463 mode1 class2 Animal ran land5 (runs=%llu mode1=%llu)",
+          "R0464 mode1 class2 Animal ran land5 (runs=%llu mode1=%llu)",
           (unsigned long long)c->b2p.land5_runs,
           (unsigned long long)c->b2p.land5_mode1);
     c->af.r20.land5_flags = Z8P_R20_L5_FLAG_SYNTH;
@@ -5399,24 +5444,24 @@ static void test_rel0463_mode1_people_land5(void)
     res[0x86] = 0x22u; res[0x87] = 0x22u;
     CHECK(z8p_b2_land5_apply(c, res) == 0 &&
           res[0x84] == 0x11u && res[0x86] == 0x22u,
-          "R0463 mode1 class2 Animal applied a P4 writeback");
+          "R0464 mode1 class2 Animal applied a P4 writeback");
 
     /* ---- BUG #4: mode1 People counter + early-reject trace slot ----- */
     memset(z8p_test_dma + Z8P_PPL_WS_OFF, 0, Z8P_PPL_WS_BYTES);
     z8p_ppl_init();
     ws = z8p_ppl_ws();
-    CHECK(ws != NULL, "R0463 PPL workspace NULL");
+    CHECK(ws != NULL, "R0464 PPL workspace NULL");
     put32le(res + 0x24u, 1u);               /* class 1 */
     z8p_ppl_people(res, 1u);
     CHECK(*(uint32_t *)(void *)(ws + Z8P_PPL_H_MODE1PPL) == 1u,
-          "R0463 mode1_ppl_calls=%u want 1",
+          "R0464 mode1_ppl_calls=%u want 1",
           *(uint32_t *)(void *)(ws + Z8P_PPL_H_MODE1PPL));
     put32le(res + 0x24u, 2u);               /* Animal must not count */
     z8p_ppl_people(res, 1u);
     CHECK(*(uint32_t *)(void *)(ws + Z8P_PPL_H_MODE1PPL) == 1u,
-          "R0463 Animal frame counted as mode1 People");
+          "R0464 Animal frame counted as mode1 People");
     /* ---- type 7 People with valid==0: the ONLY remaining early reject.
-     * 04.63.00: rec.type no longer gates People, so this slot proves the
+     * 04.64.00: rec.type no longer gates People, so this slot proves the
      * class/valid rejection path still leaves one trace slot. */
     memset(res, 0, 0x110u);
     put32le(res + 0x00u, 0u);
@@ -5429,31 +5474,31 @@ static void test_rel0463_mode1_people_land5(void)
     c->af.r20.land5_flags = 0u;
     CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 480u, 310u,
                                     120u, 120u, z8p_test_cv) == 0,
-          "R0463 type7 valid0 People frame published");
+          "R0464 type7 valid0 People frame published");
     CHECK(*(uint32_t *)(void *)(ws + Z8P_PPL_H_RING_SEQ) == ring0 + 1u,
-          "R0463 early reject left trace_slots at %u",
+          "R0464 early reject left trace_slots at %u",
           *(uint32_t *)(void *)(ws + Z8P_PPL_H_RING_SEQ));
     CHECK(*(uint32_t *)(void *)(ws + Z8P_PPL_TRACE_OFF + 16u * 156u +
                                 Z8P_PPLS_ACTION) == Z8P_PPL_A_EARLY,
-          "R0463 early trace action=%u",
+          "R0464 early trace action=%u",
           *(uint32_t *)(void *)(ws + Z8P_PPL_TRACE_OFF + 16u * 156u +
                                 Z8P_PPLS_ACTION));
     CHECK(*(uint32_t *)(void *)(ws + Z8P_PPL_TRACE_OFF + 16u * 156u +
                                 Z8P_PPLS_ACX) == 7u &&
           *(uint32_t *)(void *)(ws + Z8P_PPL_TRACE_OFF + 16u * 156u +
                                 Z8P_PPLS_ACY) == 0u,
-          "R0463 trace type/valid not logged");
+          "R0464 trace type/valid not logged");
 
     free(yb);
     free(uvb);
-    printf("R0463 mode1 People PASS runs=1 P0-only crop/apply, Animal 0/0, "
+    printf("R0464 mode1 People PASS runs=1 P0-only crop/apply, Animal 0/0, "
            "mode1_ppl counter, early trace slot\n");
 }
 
-/* 04.63.00: People are type-agnostic.  REFINE_P4 and SYNTH_P4 must succeed for
+/* 04.64.00: People are type-agnostic.  REFINE_P4 and SYNTH_P4 must succeed for
  * every live rec.type value while cls == 1 && valid != 0, and must still reject
  * Animal (cls == 2) and idle background (valid == 0). */
-static void test_rel0463_type_agnostic_people(void)
+static void test_rel0464_type_agnostic_people(void)
 {
     static const uint32_t types[5] = {0u, 1u, 2u, 3u, 7u};
     z8p_control_t *c = (z8p_control_t *)z8p_test_control;
@@ -5483,19 +5528,19 @@ static void test_rel0463_type_agnostic_people(void)
         c->af.r20.land5_flags = 0u;
         CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 480u, 310u,
                                         120u, 120u, z8p_test_cv) == 0,
-              "R0463 native-P4 type=%u published", t);
+              "R0464 native-P4 type=%u published", t);
         CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
-              "R0463 native-P4 type=%u flags=%u", t,
+              "R0464 native-P4 type=%u flags=%u", t,
               c->af.r20.land5_flags);
         memcpy(p4before, rec + 0x74u, sizeof(p4before));
         c->af.r20.land5_flags = Z8P_R20_L5_FLAG_SYNTH;
         c->af.r20.land5_cv = z8p_test_cv;
         CHECK(z8p_b2_land5_apply(c, res) == 0,
-              "R0463 native-P4 type=%u apply wrote", t);
+              "R0464 native-P4 type=%u apply wrote", t);
         CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
-              "R0463 native-P4 type=%u did not clear flags", t);
+              "R0464 native-P4 type=%u did not clear flags", t);
         CHECK(memcmp(p4before, rec + 0x74u, sizeof(p4before)) == 0,
-              "R0463 native-P4 type=%u descriptor mutated", t);
+              "R0464 native-P4 type=%u descriptor mutated", t);
 
         /* ---- SYNTH_P4: no P4, P1 body anchor ------------------------- */
         b2_setup();
@@ -5507,19 +5552,19 @@ static void test_rel0463_type_agnostic_people(void)
         c->af.r20.land5_flags = 0u;
         CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 440u, 180u,
                                         140u, 120u, z8p_test_cv) == 1,
-              "R0463 SYNTH type=%u publish rejected", t);
+              "R0464 SYNTH type=%u publish rejected", t);
         CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) ==
               Z8P_R20_L5_FLAG_SYNTH,
-              "R0463 SYNTH type=%u flags=%u", t,
+              "R0464 SYNTH type=%u flags=%u", t,
               c->af.r20.land5_flags);
         ex = c->af.r20.land5_eye_x;
         ey = c->af.r20.land5_eye_y;
         c->af.r20.land5_cv = z8p_test_cv;
         CHECK(z8p_b2_land5_apply(c, res) == 1,
-              "R0463 SYNTH type=%u apply rejected", t);
+              "R0464 SYNTH type=%u apply rejected", t);
         CHECK((uint32_t)(res[0x84] | (res[0x85] << 8)) == ex &&
               (uint32_t)(res[0x86] | (res[0x87] << 8)) == ey,
-              "R0463 SYNTH type=%u P4=%u,%u want %u,%u", t,
+              "R0464 SYNTH type=%u P4=%u,%u want %u,%u", t,
               res[0x84] | (res[0x85] << 8), res[0x86] | (res[0x87] << 8),
               ex, ey);
     }
@@ -5541,9 +5586,9 @@ static void test_rel0463_type_agnostic_people(void)
         c->af.r20.land5_flags = 0u;
         CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 480u, 310u,
                                         120u, 120u, z8p_test_cv) == 0,
-              "R0463 cls=%u valid=%u REFINE published", cls, valid);
+              "R0464 cls=%u valid=%u REFINE published", cls, valid);
         CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
-              "R0463 cls=%u valid=%u REFINE left flags=%u", cls, valid,
+              "R0464 cls=%u valid=%u REFINE left flags=%u", cls, valid,
               c->af.r20.land5_flags);
 
         b2_setup();
@@ -5557,19 +5602,19 @@ static void test_rel0463_type_agnostic_people(void)
         c->af.r20.land5_flags = 0u;
         CHECK(z8p_b2_test_land5_publish(c, res, rgb, pts, 440u, 180u,
                                         140u, 120u, z8p_test_cv) == 0,
-              "R0463 cls=%u valid=%u SYNTH published", cls, valid);
+              "R0464 cls=%u valid=%u SYNTH published", cls, valid);
         CHECK((c->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
-              "R0463 cls=%u valid=%u SYNTH left flags=%u", cls, valid,
+              "R0464 cls=%u valid=%u SYNTH left flags=%u", cls, valid,
               c->af.r20.land5_flags);
     }
 
-    printf("R0463 type-agnostic People PASS native-P4 yield + SYNTH types "
+    printf("R0464 type-agnostic People PASS native-P4 yield + SYNTH types "
            "0/1/2/3/7, Animal and valid0 rejected\n");
 }
 
-/* 04.63.00 Feature #5: 4 KiB Z8BRPPL.BIN schema, CRC32 and CPU1 idle-write
+/* 04.64.00 Feature #5: 4 KiB Z8BRPPL.BIN schema, CRC32 and CPU1 idle-write
  * guard.  The host FAT32 mock writes the file under g_outdir. */
-static void test_rel0463_ppl_probe(void)
+static void test_rel0464_ppl_probe(void)
 {
     z8p_control_t *c = (z8p_control_t *)z8p_test_control;
     uint8_t *res;
@@ -5657,7 +5702,7 @@ static void test_rel0463_ppl_probe(void)
           "PPL magic");
     CHECK(*(uint32_t *)(void *)(file + Z8P_PPL_H_VERSION) == 1u,
           "PPL version");
-    CHECK(memcmp(file + Z8P_PPL_H_FW_TAG, "04.63.00", 8u) == 0,
+    CHECK(memcmp(file + Z8P_PPL_H_FW_TAG, "04.64.00", 8u) == 0,
           "PPL fw tag");
     CHECK(*(uint32_t *)(void *)(file + Z8P_PPL_H_CNTFRQ) == 1000000000u,
           "PPL cntfrq");
@@ -5722,13 +5767,13 @@ static void test_rel0463_ppl_probe(void)
 
     /* The legacy no-card-log proof must still see ZERO FS calls. */
     g_card_fs_calls = 0u;
-    printf("R0463 PPL probe PASS 4096 B magic/CRC32, 500 ms burst guard, "
+    printf("R0464 PPL probe PASS 4096 B magic/CRC32, 500 ms burst guard, "
            "8 s proof, 800 ms settle, 8 write cap\n");
 }
 
 /* Upper-P0 3-zone (center/left/right) peek-scan alternation on the real
  * CPU1 land5 crop path. */
-static void test_rel0463_p0_peek_scan(void)
+static void test_rel0464_p0_peek_scan(void)
 {
     z8p_control_t *c = (z8p_control_t *)z8p_test_control;
     const uint32_t ylen = 1024u * 680u;
@@ -5740,7 +5785,7 @@ static void test_rel0463_p0_peek_scan(void)
     uint16_t x0[3];
     const uint8_t *rec = NULL;
 
-    CHECK(yb != NULL && uvb != NULL, "R0463 peek-scan alloc");
+    CHECK(yb != NULL && uvb != NULL, "R0464 peek-scan alloc");
     if (yb == NULL || uvb == NULL) { free(yb); free(uvb); return; }
     for (r = 0u; r < 680u; r++) {
         for (cix = 0u; cix < 1024u; cix++) {
@@ -5782,22 +5827,22 @@ static void test_rel0463_p0_peek_scan(void)
         z8p_test_cv += 300000000ull;
         z8p_b2_people_tap(result, b2_ddr(0x0200u));
         CHECK(z8p_b2_people_task(c, 0u) == 1,
-              "R0463 peek-scan land5 run %u rejected", k);
+              "R0464 peek-scan land5 run %u rejected", k);
         CHECK(c->b2p.land5_rec_count == k + 1u &&
               z8p_b2_test_land5_rec(c, k, &rec) == 1 && rec != NULL,
-              "R0463 peek-scan record %u missing", k);
+              "R0464 peek-scan record %u missing", k);
         if (rec == NULL) { x0[k] = 0u; continue; }
         x0[k] = (uint16_t)(rec[0x20] | (rec[0x21] << 8));
     }
     CHECK(x0[0] != x0[1] && x0[1] != x0[2] && x0[0] != x0[2],
-          "R0463 peek-scan did not alternate: %u/%u/%u",
+          "R0464 peek-scan did not alternate: %u/%u/%u",
           x0[0], x0[1], x0[2]);
     CHECK(x0[1] < x0[0] && x0[0] < x0[2],
-          "R0463 peek-scan zones not left/center/right: %u/%u/%u",
+          "R0464 peek-scan zones not left/center/right: %u/%u/%u",
           x0[0], x0[1], x0[2]);
     free(yb);
     free(uvb);
-    printf("R0463 P0 peek-scan PASS left/center/right x0=%u/%u/%u\n",
+    printf("R0464 P0 peek-scan PASS left/center/right x0=%u/%u/%u\n",
            x0[1], x0[0], x0[2]);
 }
 
@@ -6127,8 +6172,8 @@ static void test_r14_upgrade2_eye(void)
 }
 
 
-/* 04.63.00 Native-Eye Yield #3: the CPU1 People cadence and burst backoff. */
-static void test_rel0463_people_cadence(void)
+/* 04.64.00 Native-Eye Yield #3: the CPU1 People cadence and burst backoff. */
+static void test_rel0464_people_cadence(void)
 {
     uint32_t last;
 
@@ -6156,7 +6201,7 @@ static void test_rel0463_people_cadence(void)
     CHECK(((last > Z8P_ACTIVE_SLOW_INFER_US)
                ? Z8P_ACTIVE_SLOW_SLEEP_MS : Z8P_PEOPLE_ACTIVE_SLEEP_MS)
           == 25u, "100.3 ms (real Z8 worst case) did not back off");
-    printf("R0463 People cadence PASS fast=2 ms warm=12 ms "
+    printf("R0464 People cadence PASS fast=2 ms warm=12 ms "
            "backoff=>18 ms->25 ms\n");
 }
 
@@ -6582,11 +6627,11 @@ static void test_r19_grid_vote(void)
            "anti-twig/exact-tie/shadow-T_split/vis-db0/reset\n");
 }
 
-/* 04.63.00 Upgrade 2: People center-eye x3 weight and -8 non-center
+/* 04.64.00 Upgrade 2: People center-eye x3 weight and -8 non-center
  * anti-tree-trunk penalty.  A 2-cell center-eye cluster (score 36) MUST beat
  * a 3-cell neighbouring tree-trunk cluster (score 20); Bird (class 2) keeps
  * the exact 04.56.00 28-vs-20 ordering. */
-static void test_rel0463_hook7_people_center(void)
+static void test_rel0464_hook7_people_center(void)
 {
     z8p_control_t *c = (z8p_control_t *)z8p_test_control;
     static uint8_t ctxbuf[0x76000];
@@ -6633,21 +6678,21 @@ static void test_rel0463_hook7_people_center(void)
     z8p_r20_vis_box(c, 40u, 80u, 1u);
     r16_vote_fill(&buf, 2u, keys, ids);
     r = z8p_r19_grid_vote(2u, (const uint8_t *)&buf, 0, ctxva, outerva);
-    CHECK(r == 1, "R0463 People center x3 returned %d (want 1)", r);
+    CHECK(r == 1, "R0464 People center x3 returned %d (want 1)", r);
 
     z8p_r19_reset(c);
     z8p_r20_vis_box(c, 40u, 80u, 2u);
     r16_vote_fill(&buf, 2u, keys, ids);
     r = z8p_r19_grid_vote(2u, (const uint8_t *)&buf, 0, ctxva, outerva);
-    CHECK(r == 0, "R0463 Bird class2 changed: returned %d (want 0)", r);
+    CHECK(r == 0, "R0464 Bird class2 changed: returned %d (want 0)", r);
 
     z8p_r19_reset(c);
     z8p_r20_vis_box(c, 40u, 80u, 0u);
     r16_vote_fill(&buf, 2u, keys, ids);
     r = z8p_r19_grid_vote(2u, (const uint8_t *)&buf, 0, ctxva, outerva);
-    CHECK(r == 0, "R0463 class0 got People weighting: %d", r);
+    CHECK(r == 0, "R0464 class0 got People weighting: %d", r);
 
-    /* 04.63.00 Fix #4: People-only half-T lane.  T=12800 -> t_ppl=6400;
+    /* 04.64.00 Fix #4: People-only half-T lane.  T=12800 -> t_ppl=6400;
      * spread=7900 lies strictly inside (t_ppl, T] so the old code passed
      * through to Nikon.  The exact center cell votes 8000 and overrides. */
     {
@@ -6679,10 +6724,10 @@ static void test_rel0463_hook7_people_center(void)
         z8p_r20_vis_box(c, 40u, 80u, 1u);
         r16_vote_fill(&buf, 2u, kh, ids);
         r = z8p_r19_grid_vote(2u, (const uint8_t *)&buf, 0, ctxva, outerva);
-        CHECK(r == 1, "R0463 People half-T lane returned %d (want 1)", r);
+        CHECK(r == 1, "R0464 People half-T lane returned %d (want 1)", r);
         CHECK(*(uint32_t *)(void *)(ws + Z8P_PPL_H_C_H7SPLIT) == split0 + 1u &&
               *(uint32_t *)(void *)(ws + Z8P_PPL_H_C_H7OVER) == over0 + 1u,
-              "R0463 half-T counters split/over=%u/%u",
+              "R0464 half-T counters split/over=%u/%u",
               *(uint32_t *)(void *)(ws + Z8P_PPL_H_C_H7SPLIT) - split0,
               *(uint32_t *)(void *)(ws + Z8P_PPL_H_C_H7OVER) - over0);
 
@@ -6691,12 +6736,12 @@ static void test_rel0463_hook7_people_center(void)
         z8p_r20_vis_box(c, 40u, 80u, 2u);
         r16_vote_fill(&buf, 2u, kh, ids);
         r = z8p_r19_grid_vote(2u, (const uint8_t *)&buf, 0, ctxva, outerva);
-        CHECK(r == 0, "R0463 Bird got the half-T lane: %d", r);
+        CHECK(r == 0, "R0464 Bird got the half-T lane: %d", r);
         CHECK(*(uint32_t *)(void *)(ws + Z8P_PPL_H_C_H7SPLIT) == split0 + 1u,
-              "R0463 Bird incremented the People half-T counter");
+              "R0464 Bird incremented the People half-T counter");
     }
 
-    printf("R0463 Hook7 People center PASS x3=1, Bird/class0=0\n");
+    printf("R0464 Hook7 People center PASS x3=1, Bird/class0=0\n");
 }
 
 /* Phase R19 Fix #2: Nikon 0x40E0DBE8 sorts ASCENDING (proven at stock
@@ -6896,7 +6941,7 @@ static void test_r19_err_coast(void)
     }
     c->flags &= ~Z8P_R19_DISABLE;
 
-    /* 04.63.00 Fix #4: People class 1 never freezes two frames. */
+    /* 04.64.00 Fix #4: People class 1 never freezes two frames. */
     z8p_r19_reset(c);
     z8p_r20_vis_box(c, 500u, 300u, 1u);
     z8p_r19_vis_gear_db(c, 56u, 100u);
@@ -6906,7 +6951,7 @@ static void test_r19_err_coast(void)
         uint32_t holds = c->r19.coast.holds;
         r = z8p_r19_err_coast(1000 + 0x3001, gva);
         CHECK(r == 1000 + 0x3001 && c->r19.coast.holds == holds,
-              "R0463 People coast froze a frame r=%d holds=%u", r,
+              "R0464 People coast froze a frame r=%d holds=%u", r,
               c->r19.coast.holds);
     }
     /* Bird class 2 still takes the identical two-frame hold. */
@@ -6916,7 +6961,7 @@ static void test_r19_err_coast(void)
     (void)z8p_r19_err_coast(1000, gva);
     r = z8p_r19_err_coast(1000 + 0x3001, gva);
     CHECK(r == 1000 && c->r19.coast.holds == 1u,
-          "R0463 Bird coast regression r=%d holds=%u", r,
+          "R0464 Bird coast regression r=%d holds=%u", r,
           c->r19.coast.holds);
 
     printf("R19 coast PASS seed/hold/release/moving/vis-miss/T-shift-clamp/"
@@ -7058,6 +7103,233 @@ static void test_r19_animal_apply(void)
 
 
 /* ------------------------------------------------------------------ */
+/* 04.64.00 NP2K pure read-only probe: schema, copies, timing, gates   */
+/* ------------------------------------------------------------------ */
+static void np2k_put64(uint8_t *p, uint64_t v)
+{
+    put32le(p, (uint32_t)v);
+    put32le(p + 4u, (uint32_t)(v >> 32));
+}
+
+static void np2k_setup(void)
+{
+    uint8_t *x = g_np2k_ctx;
+    uint8_t *s;
+    uint32_t i;
+
+    memset(g_np2k_ctx, 0, sizeof(g_np2k_ctx));
+    memset(g_np2k_stream, 0, sizeof(g_np2k_stream));
+    memset(g_np2k_arena, 0, sizeof(g_np2k_arena));
+    memset(g_np2k_dsps_a, 0, sizeof(g_np2k_dsps_a));
+    memset(g_np2k_dsps_b, 0, sizeof(g_np2k_dsps_b));
+    g_np2k_map_calls = 0u;
+    g_np2k_bad_va = 0u;
+
+    x[0x1D50] = 1u;
+    np2k_put64(x + 0x000u, NP2K_ARENA_VA_T);
+    /* The 0x1D header object lives at ctx[0]; build it at the arena base. */
+    put32le(g_np2k_arena + 0x00u, 0x10800u);
+    np2k_put64(g_np2k_arena + 0x08u, 0xA01001000ull);
+    np2k_put64(g_np2k_arena + 0x10u, 0x1000ull);
+    np2k_put64(g_np2k_arena + 0x18u, 0xA01002000ull);
+    np2k_put64(g_np2k_arena + 0x20u, 0x2000ull);
+    np2k_put64(g_np2k_arena + 0x28u, 0xA01003000ull);
+    np2k_put64(g_np2k_arena + 0x30u, 0x384D00ull);
+    /* Raw descriptor windows, then the pointers that sit inside them. */
+    for (i = 0u; i < 32u; i++) {
+        x[0x488u + i] = (uint8_t)(0x10u + i);
+        x[0x590u + i] = (uint8_t)(0x50u + i);
+        x[0x650u + i] = (uint8_t)(0x90u + i);
+        x[0x758u + i] = (uint8_t)(0xD0u + i);
+    }
+    np2k_put64(x + 0x490u, NP2K_ARENA_VA_T + 0x100u);  /* ANI d0 */
+    np2k_put64(x + 0x598u, NP2K_ARENA_VA_T + 0x200u);  /* ANI d1 */
+    np2k_put64(x + 0x658u, NP2K_ARENA_VA_T + 0x300u);  /* VEH d0 */
+    np2k_put64(x + 0x760u, NP2K_ARENA_VA_T + 0x400u);  /* VEH d1 */
+    np2k_put64(x + 0x780u, NP2K_ARENA_VA_T + 0x500u);  /* desc780 */
+    np2k_put64(g_np2k_arena + 0x580u, 0xA01000900ull); /* desc+0x80 */
+    for (i = 0u; i < 4u; i++) {
+        *(uint16_t *)(void *)(x + 0x7D0u + 2u * i) = (uint16_t)(7u + 2u * i);
+    }
+    for (i = 0u; i < 192u; i++) {
+        g_np2k_arena[0x100u + i] = (uint8_t)(i * 7u + 1u);
+        g_np2k_arena[0x300u + i] = (uint8_t)(i * 11u + 3u);
+    }
+    for (i = 0u; i < 32u; i++) {
+        g_np2k_arena[0x200u + i] = (uint8_t)(i * 3u + 5u);
+        g_np2k_arena[0x400u + i] = (uint8_t)(i * 5u + 7u);
+        g_np2k_arena[0x900u + i] = (uint8_t)(i * 13u + 9u);
+    }
+    for (i = 0u; i < 0x28u; i++) g_np2k_arena[0x500u + i] = (uint8_t)(i + 0x21);
+    for (i = 0u; i < 16u; i++) {
+        g_np2k_arena[0x600u + i] = (uint8_t)(0x80u + i);
+        g_np2k_arena[0x700u + i] = (uint8_t)(0x90u + i);
+        g_np2k_arena[0x800u + i] = (uint8_t)(0xA0u + i);
+        g_np2k_dsps_a[i] = (uint8_t)(0x40u + i);
+        g_np2k_dsps_b[i] = (uint8_t)(0x60u + i);
+    }
+    s = g_np2k_stream + 2u * 0x1A0u + 0x120u;
+    *(uint16_t *)(void *)(s + 0x36u) = 384u;
+    *(uint16_t *)(void *)(s + 0x38u) = 256u;
+    np2k_put64(s + 0x50u, NP2K_ARENA_VA_T + 0x600u);
+    np2k_put64(s + 0x58u, NP2K_ARENA_VA_T + 0x700u);
+    np2k_put64(s + 0x60u, NP2K_ARENA_VA_T + 0x800u);
+}
+
+static void test_rel0464_np2k_probe(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    uint8_t *img = z8p_test_dma + Z8P_NP2K_IMAGE_OFF;
+    z8p_np2k_file_t *f = (z8p_np2k_file_t *)(void *)img;
+    static uint8_t st[Z8P_NP2K_STATE_BYTES] __attribute__((aligned(16)));
+    z8p_np2k_state_t *s = (z8p_np2k_state_t *)(void *)st;
+    uint8_t file[Z8P_NP2K_FILE_BYTES];
+    char path[1200];
+    FILE *fh;
+    uint32_t calls0;
+    uint32_t fl;
+
+    b2_setup();
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    np2k_setup();
+    memset(st, 0, sizeof(st));
+
+    CHECK(z8p_np2k_build(img, st) == Z8P_NP2K_FILE_BYTES,
+          "NP2K build size");
+    CHECK(memcmp(img, "NP2K", 4u) == 0 && f->version == Z8P_NP2K_VERSION &&
+          f->hdr_bytes == 0x30u && f->total_bytes == Z8P_NP2K_FILE_BYTES,
+          "NP2K identity v=%u hdr=0x%x total=%u", f->version,
+          f->hdr_bytes, f->total_bytes);
+    CHECK(f->crc32 == z8p_crc32(img, 0x3FCu), "NP2K CRC32 trailer");
+    fl = f->flags;
+    CHECK((fl & (Z8P_NP2K_FL_LIVE | Z8P_NP2K_FL_INIT | Z8P_NP2K_FL_HDR |
+                 Z8P_NP2K_FL_ANI | Z8P_NP2K_FL_VEH | Z8P_NP2K_FL_STREAM |
+                 Z8P_NP2K_FL_DESC | Z8P_NP2K_FL_P80 |
+                 Z8P_NP2K_FL_ANI_CHG | Z8P_NP2K_FL_VEH_CHG)) == 0x3FFu,
+          "NP2K flags=0x%x", fl);
+    CHECK(f->init_flag == 1u && f->cntfrq == 1000000000u,
+          "NP2K init=%llu cntfrq=%u",
+          (unsigned long long)f->init_flag, f->cntfrq);
+    CHECK(f->hdr_ptr == 0xA01000000ull && *(uint32_t *)(void *)f->hdr == 0x10800u &&
+          *(uint64_t *)(void *)(f->hdr + 0x08u) == 0xA01001000ull &&
+          *(uint64_t *)(void *)(f->hdr + 0x10u) == 0x1000ull &&
+          *(uint64_t *)(void *)(f->hdr + 0x28u) == 0xA01003000ull &&
+          *(uint64_t *)(void *)(f->hdr + 0x30u) == 0x384D00ull, "NP2K 0x1D header copy");
+    CHECK(f->ani.d0 == 0xA01000100ull && f->ani.d0_len == 192u &&
+          f->ani.d1 == 0xA01000200ull && f->ani.d1_len == 32u &&
+          f->ani.b0[1] == (1u * 7u + 1u) && f->ani.b1[1] == (1u * 3u + 5u),
+          "NP2K ANI descriptors");
+    CHECK(f->veh.d0 == 0xA01000300ull && f->veh.d0_len == 192u &&
+          f->veh.d1 == 0xA01000400ull && f->veh.d1_len == 32u &&
+          f->veh.b0[1] == (1u * 11u + 3u),
+          "NP2K VEH descriptors");
+    CHECK(f->ani.chg == 1u && f->ani.min_ticks == 0u,
+          "NP2K first non-zero latch chg=%u", f->ani.chg);
+    CHECK(f->desc780 == 0xA01000500ull && f->u16_7d0[0] == 7u &&
+          f->u16_7d0[1] == 9u && f->u16_7d0[2] == 11u &&
+          f->u16_7d0[3] == 13u && f->desc780_buf[1] == 0x22u,
+          "NP2K summary");
+    CHECK(f->p80 == 0xA01000900ull && f->p80_buf[1] == (1u * 13u + 9u),
+          "NP2K p80");
+    CHECK(f->stream.slot == 2u && f->stream.w == 384u &&
+          f->stream.h == 256u &&
+          f->stream.p0 == 0xA01000600ull &&
+          f->stream.p1 == 0xA01000700ull &&
+          f->stream.p2 == 0xA01000800ull &&
+          (f->stream.flags & (Z8P_NP2K_TP0 | Z8P_NP2K_TP1 |
+                              Z8P_NP2K_TP2)) ==
+          (Z8P_NP2K_TP0 | Z8P_NP2K_TP1 | Z8P_NP2K_TP2) &&
+          f->stream.b0[1] == 0x81u && f->stream.b1[1] == 0x91u &&
+          f->stream.b2[1] == 0xA1u, "NP2K stream slot/W/H/planes");
+    CHECK(memcmp(f->dsps2_a, g_np2k_dsps_a, 16u) == 0 &&
+          memcmp(f->dsps2_b, g_np2k_dsps_b, 16u) == 0, "NP2K DSPS2 copy");
+
+    /* 2 ms later an output-window change latches change_cnt + min interval. */
+    z8p_test_cv += 2000000ull;
+    CHECK(z8p_np2k_build(img, st) == Z8P_NP2K_FILE_BYTES &&
+          f->ani.chg == 1u && f->ani.min_ticks == 0u,
+          "NP2K unchanged build chg=%u min=%u", f->ani.chg,
+          f->ani.min_ticks);
+    g_np2k_ctx[0x488] ^= 0x5Au;
+    z8p_test_cv += 2000000ull;
+    CHECK(z8p_np2k_build(img, st) == Z8P_NP2K_FILE_BYTES &&
+          f->ani.chg == 2u && f->ani.min_ticks == 4000000u,
+          "NP2K change chg=%u min=%u", f->ani.chg, f->ani.min_ticks);
+
+    /* Every dereferenced pointer is validated: an MMIO pointer, an unaligned
+     * pointer and a range that runs past 0xA80000000 must never reach the
+     * host DDR resolver. */
+    np2k_put64(g_np2k_ctx + 0x490u, 0x1FC00000ull);
+    np2k_put64(g_np2k_ctx + 0x598u, 0xA01000202ull);
+    np2k_put64(g_np2k_ctx + 0x658u, 0xA7FFFFFF0ull);
+    np2k_put64(g_np2k_ctx + 0x780u, 0xA00000002ull);
+    np2k_put64(g_np2k_ctx + 0x000u, 0xA7FFFFFF0ull);
+    g_np2k_bad_va = 0u;
+    (void)z8p_np2k_build(img, st);
+    CHECK(f->ani.d0_len == 0u && f->ani.d1_len == 0u &&
+          f->veh.d0_len == 0u && g_np2k_bad_va == 0u,
+          "NP2K invalid pointers rejected d0len=%u badva=0x%llx",
+          f->ani.d0_len, (unsigned long long)g_np2k_bad_va);
+    CHECK((f->flags & (Z8P_NP2K_FL_HDR | Z8P_NP2K_FL_DESC)) == 0u,
+          "NP2K invalid header/desc flags=0x%x", f->flags);
+
+    /* Restore, produce a real interval and prove the one-shot card gate. */
+    np2k_setup();
+    memset(st, 0, sizeof(st));
+    z8p_test_cv += 1000ull;
+    (void)z8p_np2k_build(img, st);
+    g_np2k_ctx[0x488] ^= 0x11u;
+    z8p_test_cv += 3000000ull;
+    (void)z8p_np2k_build(img, st);
+    CHECK(s->writes == 0u && s->ani_min == 3000000u,
+          "NP2K pre-write state writes=%u min=%u", s->writes, s->ani_min);
+    /* z8p_np2k_poll() owns the DMA state block; hand it the interval we just
+     * produced so the one-shot gate can be exercised. */
+    memcpy(z8p_test_dma + Z8P_NP2K_STATE_OFF, st, sizeof(st));
+    s = (z8p_np2k_state_t *)(void *)(z8p_test_dma + Z8P_NP2K_STATE_OFF);
+    calls0 = g_card_fs_calls;
+    z8p_np2k_poll(c);
+    CHECK(s->writes == 1u && g_card_fs_calls > calls0,
+          "NP2K poll did not write");
+    snprintf(path, sizeof(path), "%s/Z8BRNP2K.BIN", g_outdir);
+    fh = fopen(path, "rb");
+    CHECK(fh != NULL, "NP2K file missing: %s", path);
+    if (fh != NULL) {
+        CHECK(fread(file, 1, sizeof(file), fh) == sizeof(file) &&
+              fgetc(fh) == EOF, "NP2K file is not 1024 B");
+        fclose(fh);
+    } else {
+        memset(file, 0, sizeof(file));
+    }
+    CHECK(memcmp(file, "NP2K", 4u) == 0 &&
+          *(uint32_t *)(void *)(file + 0x3FC) ==
+          z8p_crc32(file, 0x3FCu), "NP2K file CRC32");
+    calls0 = g_card_fs_calls;
+    z8p_np2k_poll(c);
+    CHECK(s->writes == 1u && g_card_fs_calls == calls0,
+          "NP2K wrote more than once");
+
+    /* A zero context has no live NP2K data: the poll must stay silent. */
+    np2k_setup();
+    memset(g_np2k_ctx, 0, sizeof(g_np2k_ctx));
+    memset(st, 0, sizeof(st));
+    memset(z8p_test_dma + Z8P_NP2K_STATE_OFF, 0, Z8P_NP2K_STATE_BYTES);
+    s = (z8p_np2k_state_t *)(void *)(z8p_test_dma + Z8P_NP2K_STATE_OFF);
+    z8p_test_cv += 1000000ull;
+    calls0 = g_card_fs_calls;
+    z8p_np2k_poll(c);
+    CHECK(s->writes == 0u && g_card_fs_calls == calls0,
+          "NP2K wrote without live data");
+
+    printf("R0464 NP2K probe PASS 1024 B magic/CRC32, 0x1D header, "
+           "ANI/VEH 192/32 B, raw windows, stream YUV planes, DSPS2, "
+           "change timing, MMIO/unaligned rejection, one-shot gate\n");
+    /* The NP2K probe is an intentional card writer; restore the legacy
+     * zero-card counter like test_rel0464_ppl_probe() does. */
+    g_card_fs_calls = 0u;
+}
+
+/* ------------------------------------------------------------------ */
 /* Release 04.53.00: zero card FS emission, RAM logic unchanged        */
 /* ------------------------------------------------------------------ */
 #if !Z8P_CARD_LOGS_ENABLED
@@ -7118,14 +7390,15 @@ int main(int argc, char **argv)
      * must produce identical results with the card emitter compiled out. */
     test_blobs_and_parity();
     test_r19_grid_vote();
-    test_rel0463_hook7_people_center();
-    test_rel0463_people_eye();
-    test_rel0463_people_cadence();
-    test_rel0463_fixes();
-    test_rel0463_mode1_people_land5();
-    test_rel0463_type_agnostic_people();
-    test_rel0463_real_land5_e2e();
-    test_rel0463_ppl_probe();
+    test_rel0464_hook7_people_center();
+    test_rel0464_people_eye();
+    test_rel0464_people_cadence();
+    test_rel0464_fixes();
+    test_rel0464_mode1_people_land5();
+    test_rel0464_type_agnostic_people();
+    test_rel0464_real_land5_e2e();
+    test_rel0464_ppl_probe();
+    test_rel0464_np2k_probe();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();
@@ -7174,20 +7447,21 @@ int main(int argc, char **argv)
                        (argc >= 7) ? argv[6] : "stage_s2b/parse_b2p.py",
                        argv[3], argv[1]);
     test_b2p_r10_land5_full_sensor();
-    test_rel0463_p0_peek_scan();
+    test_rel0464_p0_peek_scan();
     test_b2p_r11_gear2_people();
     test_r14_upgrade2_eye();
     test_r14_roi_geom();
     test_b2p_r3_warm_boot();
     test_r19_grid_vote();
-    test_rel0463_hook7_people_center();
-    test_rel0463_people_eye();
-    test_rel0463_people_cadence();
-    test_rel0463_fixes();
-    test_rel0463_mode1_people_land5();
-    test_rel0463_type_agnostic_people();
-    test_rel0463_real_land5_e2e();
-    test_rel0463_ppl_probe();
+    test_rel0464_hook7_people_center();
+    test_rel0464_people_eye();
+    test_rel0464_people_cadence();
+    test_rel0464_fixes();
+    test_rel0464_mode1_people_land5();
+    test_rel0464_type_agnostic_people();
+    test_rel0464_real_land5_e2e();
+    test_rel0464_ppl_probe();
+    test_rel0464_np2k_probe();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();
@@ -7197,3 +7471,5 @@ int main(int argc, char **argv)
     return (g_failures == 0) ? 0 : 1;
 #endif
 }
+
+

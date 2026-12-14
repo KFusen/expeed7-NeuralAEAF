@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""04.63.00 Native-Eye Yield R20 land5 test surgery."""
+"""04.64.00 Native-Eye Yield R20 land5 test surgery."""
 import pathlib
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-P = HERE / "stage_rel0463_p1" / "src" / "test_z8_probe_r20.c"
+P = HERE / "stage_rel0464_np2k" / "src" / "test_z8_probe_r20.c"
 text = P.read_text(encoding="utf-8")
 
 
@@ -316,7 +316,7 @@ rep_range(
     CHECK(z8p_b2_land5_apply(ctl, g_res) == 0,
           "mode1 class2 Animal applied a land5 writeback");
 
-    printf("R0463 real fixtures PASS s=4 native P4/P3 yield, "
+    printf("R0464 real fixtures PASS s=4 native P4/P3 yield, "
            "P1 1716x2232 (fpw 213/215), s=6 SYNTH upper-torso P4, "
            "P0/P1-only SYNTH anchors, Animal untouched\\n");''')
 

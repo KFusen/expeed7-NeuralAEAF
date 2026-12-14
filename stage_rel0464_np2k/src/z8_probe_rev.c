@@ -37,7 +37,7 @@ extern uint8_t z8p_test_control[16384];
 
 #define RB_WINDOW_MS 350u
 #define RB_COUNT_MAX 8u
-/* 04.63.00 Fix #4: encoder counts.  A genuine far-to-near hunting overshoot
+/* 04.64.00 Fix #4: encoder counts.  A genuine far-to-near hunting overshoot
  * reverses by far more than 12 counts; a 1..11-count jitter reversal is lens
  * micro-noise, so it must never halve the step or wipe the op==3 predictor. */
 #define RB_MIN_DELTA 12
@@ -99,7 +99,7 @@ void z8p_rev_brake_hook(z8p_servo_out_arg_t *arg)
              (elapsed <= RB_WINDOW_MS);
 
     if (is_rev) {
-        /* 04.63.00 Fix #4 micro-reversal floor: |delta| < 12 encoder counts
+        /* 04.64.00 Fix #4 micro-reversal floor: |delta| < 12 encoder counts
          * is lens micro-noise, not a hunting overshoot.  Return the frame
          * byte-for-byte untouched (1.0x, op==3 cmd[0]/hist[0] preserved) and
          * only refresh the direction / timestamp history. */

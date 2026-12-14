@@ -77,7 +77,8 @@ NON_WORKER_OBJECTS = (
     "z8_probe.o", "z8_probe_crop.o", "z8_probe_af.o", "z8_probe_l2af.o",
     "z8_probe_b2p.o", "z8_probe_r19.o", "z8_probe_r19_animal.o",
     "z8_probe_r20.o", "z8_probe_static_af.o", "z8_probe_rev.o",
-    "z8_probe_blobs.o", "z8_probe_hooks.o",
+    "z8_probe_ppl.o", "z8_probe_np2k.o", "z8_probe_blobs.o",
+    "z8_probe_hooks.o",
 )
 HOOK_SYMBOLS = (
     "z8_probe_result_trampoline", "z8_probe_publish_trampoline",

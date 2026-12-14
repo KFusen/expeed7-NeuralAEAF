@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 ROOT=../..
-OUT=../build_rel0463_p1
+OUT=../build_rel0464_np2k
 mkdir -p "$OUT/host_out" "$OUT/r20_out"
 HOST_CF=(
   -O1 -g -std=c11 -D_POSIX_C_SOURCE=199309L -Wall -Wextra
@@ -26,11 +26,11 @@ case "${1:-host}" in
       "$ROOT/c_engine/z8ai_infer.c" \
       -DZ8AI_NEON_NAMESPACE src/z8ai_infer_neon.c
     cd ..
-    ASAN_OPTIONS=detect_leaks=0 build_rel0463_p1/test_z8_probe_host \
-      build_rel0463_p1/host_out stage_rel0463_p1/src/parse_z8br_dump.py \
-      python3 stage_rel0463_p1/src \
-      stage_rel0463_p1/src/parse_z8br_crop.py \
-      stage_rel0463_p1/parse_b2p.py ../artifacts
+    ASAN_OPTIONS=detect_leaks=0 build_rel0464_np2k/test_z8_probe_host \
+      build_rel0464_np2k/host_out stage_rel0464_np2k/src/parse_z8br_dump.py \
+      python3 stage_rel0464_np2k/src \
+      stage_rel0464_np2k/src/parse_z8br_crop.py \
+      stage_rel0464_np2k/parse_b2p.py ../artifacts
     ;;
   r20)
     gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_r20" \
@@ -38,6 +38,6 @@ case "${1:-host}" in
       "$ROOT/c_engine/z8ai_infer.c" \
       -DZ8AI_NEON_NAMESPACE src/z8ai_infer_neon.c
     cd ..
-    ASAN_OPTIONS=detect_leaks=1 build_rel0463_p1/test_z8_probe_r20
+    ASAN_OPTIONS=detect_leaks=1 build_rel0464_np2k/test_z8_probe_r20
     ;;
 esac

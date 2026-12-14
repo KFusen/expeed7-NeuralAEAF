@@ -72,16 +72,21 @@ def sha(b: bytes) -> str:
 
 PPL_PATH_A = b"A:\\Z8BRPPL.BIN"
 PPL_PATH_B = b"B:\\Z8BRPPL.BIN"
+NP2K_PATH_A = b"A:\\Z8BRNP2K.BIN"
+NP2K_PATH_B = b"B:\\Z8BRNP2K.BIN"
 
 
 def _no_legacy_card_paths(probe: bytes) -> bool:
-    """04.63.00: the ONLY card strings allowed are the dedicated 4 KiB
-    portrait probe paths.  Legacy Z8BR telemetry paths/magics stay absent."""
+    """04.64.00: the ONLY card strings allowed are the dedicated 4 KiB
+    portrait probe and the 1 KiB NP2K probe paths.  Legacy Z8BR telemetry
+    paths/magics stay absent."""
     if any(s in probe for s in CARD_FILE_STRINGS):
         return False
-    if probe.count(PPL_PATH_A) != 1 or probe.count(PPL_PATH_B) != 1:
-        return False
+    for a, b in ((PPL_PATH_A, PPL_PATH_B), (NP2K_PATH_A, NP2K_PATH_B)):
+        if probe.count(a) != 1 or probe.count(b) != 1:
+            return False
     residue = probe.replace(PPL_PATH_A, b"").replace(PPL_PATH_B, b"")
+    residue = residue.replace(NP2K_PATH_A, b"").replace(NP2K_PATH_B, b"")
     return (b".BIN" not in residue and b"A:\\" not in residue and
             b"B:\\" not in residue)
 
@@ -94,10 +99,10 @@ def blob(doc, data, name, n):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0463_p1" /
+                    default=HERE.parent / "build_rel0464_np2k" /
                     "z8_probe_linked.bin")
     ap.add_argument("--link", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0463_p1" /
+                    default=HERE.parent / "build_rel0464_np2k" /
                     "z8_probe_link.json")
     ap.add_argument("--base-bin", type=pathlib.Path,
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
@@ -106,7 +111,7 @@ def main() -> int:
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
                     "z8_probe_link.json")
     ap.add_argument("--offsets", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0463_p1" / "offsets.txt")
+                    default=HERE.parent / "build_rel0464_np2k" / "offsets.txt")
     ap.add_argument("--json", type=pathlib.Path, default=None)
     args = ap.parse_args()
 
@@ -137,7 +142,8 @@ def main() -> int:
                 "z8p_r20_vis_box", "z8p_r20_vis_class",
                 "z8p_r20_map_preview", "z8p_r20_l5_eye",
                 "z8p_static_af_decide", "z8p_static_af_damp",
-                "z8p_af_damp_gain", "z8p_rev_brake_hook")
+                "z8p_af_damp_gain", "z8p_rev_brake_hook",
+                "z8p_np2k_build", "z8p_np2k_poll")
     checks = {
         "size_is_link_size": len(probe) == link["size"],
         "sha_is_link_sha": sha(probe) == link["sha256"],
@@ -206,6 +212,7 @@ def main() -> int:
         "card_logs": "compiled out (Z8P_RELEASE_NO_CARD_LOGS=1)",
         "card_path_strings_in_probe": 0,
         "ppl_probe_paths": ["A:\\Z8BRPPL.BIN", "B:\\Z8BRPPL.BIN"],
+        "np2k_probe_paths": ["A:\\Z8BRNP2K.BIN", "B:\\Z8BRNP2K.BIN"],
     }
     if args.json is not None:
         args.json.parent.mkdir(parents=True, exist_ok=True)

@@ -3,7 +3,7 @@
 
 #include "z8_probe_r20.h"
 
-/* 04.63.00 BUG #1 (real-Z8 smoking gun): land5 emits NORMALIZED [0,1] Q12
+/* 04.64.00 BUG #1 (real-Z8 smoking gun): land5 emits NORMALIZED [0,1] Q12
  * landmarks (0..4096), NOT 48x48 pixel Q12 (0..196608).  The old 48x code
  * divided by 48x too much and returned the crop's top-left corner, which the
  * caller then clamped to (-lim,-lim): 100% of the user's 175 refine_publish
@@ -22,7 +22,7 @@ void z8p_r20_map_preview(uint32_t cx, uint32_t cy,
     if (py != 0) *py = y;
 }
 
-/* 04.63.00 BUG #1 fix: (x0,y0,rw,rh) are 1024x680 PREVIEW crop pixels (the
+/* 04.64.00 BUG #1 fix: (x0,y0,rw,rh) are 1024x680 PREVIEW crop pixels (the
  * exact coordinate space of the land5 48x48 sampler), while the returned eye
  * must be a FULL-SENSOR 8256x5504 coordinate for the P4 writeback.
  *

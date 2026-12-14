@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""04.63.00 Native-Eye Yield Part B EL1 stub surgery."""
+"""04.64.00 Native-Eye Yield Part B EL1 stub surgery."""
 import pathlib
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-P = HERE / "stage_rel0463_p1" / "r20_clean_partB_el1_stub.c"
+P = HERE / "stage_rel0464_np2k" / "r20_clean_partB_el1_stub.c"
 text = P.read_text(encoding="utf-8")
 
 
@@ -35,14 +35,14 @@ def rep_upto(start: str, end_marker: str, new: str) -> None:
 rep('''#define S_R462_E2E_TRACE_GRAD  1114u
 ''',
     '''#define S_R462_E2E_TRACE_GRAD  1114u
-/* 04.63.00 Native-Eye Yield / burst backoff evidence. */
+/* 04.64.00 Native-Eye Yield / burst backoff evidence. */
 #define S_R463_MODE0_CLS2      1115u
 #define S_R463_P4_RECOVERY     1116u
 #define S_R463_DRIFT_CLEAR     1117u
 #define S_R463_CADENCE         1118u
 ''')
 
-# Firmware tag bytes: "04.63.00" -> 0x30302E33 at 0x14.
+# Firmware tag bytes: "04.64.00" -> 0x30302E33 at 0x14.
 rep('''                      get32m(PPL_SAVE + 0x14u) == 0x30302E32u) ? 1u : 0u;''',
     '''                      get32m(PPL_SAVE + 0x14u) == 0x30302E33u) ? 1u : 0u;''')
 
@@ -184,7 +184,7 @@ rep('rgb, pts, 446u, 198u, 100u, 100u, 0ull) == 0 &&', 'rgb, pts, 600u, 290u, 10
 
 # --- delta REFINE -> native-P4 no-write ----------------------------------
 rep_range(
-    '''    /* ---- 04.63.00 Fix #1: translation-invariant REFINE delta --------- */''',
+    '''    /* ---- 04.64.00 Fix #1: translation-invariant REFINE delta --------- */''',
     '''== 980u) ? 1u : 0u;''',
     '''    /* ---- Native P4 + stale SYNTH: no delta write, flag cleared ----- */
     r458_people_result(res, 0x5910u, 900u);
@@ -221,9 +221,9 @@ rep('''        r458_part(res, 3u, 4u, 4200u, 2000u, 400u, 400u, 900u, 0u);''',
 
 # --- 60 ms freshness on a P1-only SYNTH target ---------------------------
 rep_upto(
-    '''    /* ---- 04.63.00 Fix #1: 60 ms freshness --------------------------- */''',
-    '''    /* ---- 04.63.00 Feature #5: 4 KiB Z8BRPPL.BIN on EL1 -------------- */''',
-    '''    /* ---- 04.63.00 Fix #1: 60 ms freshness on SYNTH_P4 --------------- */
+    '''    /* ---- 04.64.00 Fix #1: 60 ms freshness --------------------------- */''',
+    '''    /* ---- 04.64.00 Feature #5: 4 KiB Z8BRPPL.BIN on EL1 -------------- */''',
+    '''    /* ---- 04.64.00 Fix #1: 60 ms freshness on SYNTH_P4 --------------- */
     {
         u64 frq = rd_cntfrq();
         u64 tick60 = (frq / 1000ull) * 60ull;
@@ -271,7 +271,7 @@ rep('''        rgb, pts, 446u, 198u, 100u, 100u, 0ull);
     g_ppl_write_len = 0u;''')
 
 # ---------------------------------------------------------------------------
-# rel0463_suite: native P4/P3 yield, P0/P1 SYNTH anchors.
+# rel0464_suite: native P4/P3 yield, P0/P1 SYNTH anchors.
 # ---------------------------------------------------------------------------
 rep_upto(
     '''    /* ---- BUG #3: s=4 REFINE_P4 (rec score 1, P4 871, P0.fl 512) ----- */''',
@@ -365,7 +365,7 @@ rep_upto(
 
 # --- new mode0/cls2 + recovery + drift + cadence checks ------------------
 rep('''    /* ---- BUG #2/#4: mode1_ppl_calls counter + early trace slot ------ */''',
-    '''    /* ---- 04.63.00 Native-Eye Yield: mode 0 / class != 1 filter ------- */
+    '''    /* ---- 04.64.00 Native-Eye Yield: mode 0 / class != 1 filter ------- */
     runs0 = (u32)b2ctl64(B2_LAND5_RUNS_CTL);
     put32m(CONTROL_VA + CTL_B2 + 1120u + 4u, 0u);   /* snap[0] invalid */
     r458_people_result(res, 0x6A14u, 900u);

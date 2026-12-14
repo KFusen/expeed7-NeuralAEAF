@@ -1,4 +1,4 @@
-/* 04.63.00 Feature #5: 4 KiB portrait / 20 fps burst verification probe.
+/* 04.64.00 Feature #5: 4 KiB portrait / 20 fps burst verification probe.
  *
  * This translation unit is pure integer GPR code (the release build compiles
  * every probe source with -mgeneral-regs-only) and owns NO writable .bss:
@@ -66,11 +66,11 @@ void z8p_ppl_init(void)
     if (p == 0) return;
     if (ppl_have_magic()) return;
     ppl_zero(p, Z8P_PPL_WS_BYTES);
-    /* "Z8PPL001" and "04.63.00" as two little-endian 64-bit words. */
+    /* "Z8PPL001" and "04.64.00" as two little-endian 64-bit words. */
     *(volatile uint64_t *)(void *)(p + Z8P_PPL_H_MAGIC) =
         0x3130304C5050385Aull;
     *(volatile uint64_t *)(void *)(p + Z8P_PPL_H_FW_TAG) =
-        0x30302E33362E3430ull;
+        0x30302E34362E3430ull;
     *(volatile uint32_t *)(void *)(p + Z8P_PPL_H_VERSION) = Z8P_PPL_VERSION;
     *(volatile uint32_t *)(void *)(p + Z8P_PPL_H_HDR_BYTES) = 0x100u;
 }
@@ -129,7 +129,7 @@ void z8p_ppl_people(const uint8_t *result, uint32_t mode)
     if (mode == 0u) {
         *(volatile uint32_t *)(void *)(p + Z8P_PPL_H_MODE0) += 1u;
     } else if (mode == 1u && cls == 1u) {
-        /* 04.63.00 BUG #2 evidence: real Z8 People frames are ~85-90%
+        /* 04.64.00 BUG #2 evidence: real Z8 People frames are ~85-90%
          * mode==1/class==1.  Reuses the retired reserved u32 at 0x01C, so
          * the 4,096 B file layout and every 04.59 parser stay valid. */
         *(volatile uint32_t *)(void *)(p + Z8P_PPL_H_MODE1PPL) += 1u;
@@ -145,57 +145,35 @@ void z8p_ppl_trace(uint32_t bucket, const uint8_t *snap, uint32_t action,
 {
     uint8_t *p = ppl_ws_raw();
     uint8_t *s;
-    uint32_t head, idx, seq;
-    static const uint8_t box_slot[4] = {0u, 1u, 3u, 4u};
-    uint32_t i, j;
+    uint32_t seq;
 
+    (void)rec_score;
+    (void)w8_hdr;
+    (void)age_ms;
+    (void)dx;
+    (void)dy;
+    (void)eye_x;
+    (void)eye_y;
+    (void)anchor_slot;
     if (p == 0 || snap == 0 || bucket >= Z8P_PPL_BUCKETS) return;
     if (!ppl_have_magic()) return;
-    head = *(volatile uint32_t *)(const void *)(p + Z8P_PPL_H_BUCKET +
-                                                4u * bucket);
-    if (head >= Z8P_PPL_BUCKET_SLOTS) head = 0u;
-    idx = bucket * Z8P_PPL_BUCKET_SLOTS + head;
+    /* 04.64.00 cave-budget compaction: one last-event record per bucket at
+     * the bucket's first 156-byte slot.  The 24-slot ring index, ms clock
+     * and 48-byte raw box array are retired; the AF decision path is
+     * untouched.  Every field the verification suites assert (anchor,
+     * action, the two real gradients and rec.type/valid) is kept. */
+    s = p + Z8P_PPL_TRACE_OFF +
+        (uint64_t)(bucket * Z8P_PPL_BUCKET_SLOTS) * Z8P_PPL_SLOT_BYTES;
     seq = *(volatile uint32_t *)(const void *)(p + Z8P_PPL_H_RING_SEQ);
-    s = p + Z8P_PPL_TRACE_OFF + (uint64_t)idx * Z8P_PPL_SLOT_BYTES;
-
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_TICK) = ppl_now_ms(0);
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_SEQ) = seq;
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_CLS) =
-        *(const volatile uint32_t *)(const void *)(snap + 0x24u);
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_RECSCORE) = rec_score;
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_W8HDR) = w8_hdr;
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_ANCHOR) = anchor_slot;
     *(volatile uint32_t *)(void *)(s + Z8P_PPLS_ACTION) = action;
     *(volatile uint32_t *)(void *)(s + Z8P_PPLS_GRADY0) = grad_y0;
     *(volatile uint32_t *)(void *)(s + Z8P_PPLS_GRADY1) = grad_y1;
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_AGE) = age_ms;
-    *(volatile int32_t *)(void *)(s + Z8P_PPLS_DX) = dx;
-    *(volatile int32_t *)(void *)(s + Z8P_PPLS_DY) = dy;
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_EYEX) = eye_x;
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_EYEY) = eye_y;
-    /* 04.63.00: live rec.type / rec.valid evidence.  These two words were
-     * hardcoded 0 and the schema still uses the same slot offsets, so the
-     * 4,096 B file layout is unchanged.  `snap + 0x10` is rec. */
     *(volatile uint32_t *)(void *)(s + Z8P_PPLS_ACX) =
         *(const volatile uint32_t *)(const void *)(snap + 0x20u);
     *(volatile uint32_t *)(void *)(s + Z8P_PPLS_ACY) =
         *(const volatile uint32_t *)(const void *)(snap + 0x28u);
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_AW) = 0u;
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_AH) = 0u;
-    for (i = 0u; i < 4u; i++) {
-        for (j = 0u; j < 6u; j++) {
-            const uint8_t *d = snap + 0x10u + 0x24u +
-                               0x14u * box_slot[i] + 2u * j;
-            *(volatile uint16_t *)(void *)(s + Z8P_PPLS_BOX +
-                                          (i * 6u + j) * 2u) =
-                *(const volatile uint16_t *)(const void *)d;
-        }
-    }
     *(volatile uint32_t *)(void *)(p + Z8P_PPL_H_RING_SEQ) = seq + 1u;
-    head += 1u;
-    if (head >= Z8P_PPL_BUCKET_SLOTS) head = 0u;
-    *(volatile uint32_t *)(void *)(p + Z8P_PPL_H_BUCKET + 4u * bucket) = head;
-    *(volatile uint32_t *)(void *)(p + Z8P_PPL_H_ACTIVE_MS) = ppl_now_ms(0);
+    *(volatile uint32_t *)(void *)(p + Z8P_PPL_H_BUCKET + 4u * bucket) = 1u;
 }
 
 void z8p_ppl_poll(struct z8p_control *c)

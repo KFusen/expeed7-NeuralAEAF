@@ -1,7 +1,7 @@
 import pathlib
 import sys
 
-p = pathlib.Path("stage_rel0463_p1/r20_clean_partB_el1_stub.c")
+p = pathlib.Path("stage_rel0464_np2k/r20_clean_partB_el1_stub.c")
 t = p.read_text(encoding="utf-8")
 
 
@@ -58,7 +58,7 @@ rep('''        put32m(CONTROL_VA + CTL_AF + 472u + 8u, 1u);
 p.write_text(t, encoding="utf-8", newline="")
 print("stub patched")
 
-p = pathlib.Path("stage_rel0463_p1/r20_clean_partB_el1_wsl_direct.py")
+p = pathlib.Path("stage_rel0464_np2k/r20_clean_partB_el1_wsl_direct.py")
 t = p.read_text(encoding="utf-8")
 old = '"3ad4bf8076ecd7e85fedfec3cb66f2f9bb783af8030d3c7cca101fc140efc601"'
 new = '"2b95e73d2c9c6c47cff18bef3e16aa44acf3f5db2ca66f6be0f6a814508a407a"'
