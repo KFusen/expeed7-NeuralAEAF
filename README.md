@@ -5,7 +5,7 @@
 > **Hardware-Native Dual-Skeleton NPU Subject Detection + Full Active 16-Window (`4×4`) Batch-8 ARM64 NEON Neural PDAF & Live Multi-Lens Calibration for Nikon Z 8 (EXPEED 7)**
 
 [![Target](https://img.shields.io/badge/Target-Nikon%20Z%208%20(EXPEED%207)-FFCC00?style=flat-square&logoColor=black)](#)
-[![Version](https://img.shields.io/badge/Release-C%205.10%20(05.10.00)-0078D4?style=flat-square)](#)
+[![Lineage](https://img.shields.io/badge/Lineage-C%204.52%20%E2%86%92%20C%205.10-0078D4?style=flat-square)](docs/CHANGELOG.md)
 [![NEON Parity](https://img.shields.io/badge/ARM64%20NEON%20Parity-max__abs__diff%20%3D%200-2EA043?style=flat-square)](#)
 [![QEMU Part C](https://img.shields.io/badge/Real--RTOS%20QEMU%20Part%20C-73%2F73%20PASS-2EA043?style=flat-square)](#)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
@@ -14,9 +14,9 @@
 
 ## 概览 / Overview
 
-本项目记录并开源了围绕 **Nikon Z 8（EXPEED 7 / 4× Cortex-A57 + 专用 NeuPro-S NPU + IPU）** 展开的底层自动对焦与主体识别研究，涵盖从官方 `C 3.11` 出发演进至 **`C 5.10` (`05.10.00`)** 的完整代码、训练/量化管线、静态与指令级审计工具、真实 RTOS QEMU 验收框架以及实机遥测解析器。
+本项目记录并开源了围绕 **Nikon Z 8（EXPEED 7 / 4× Cortex-A57 + 专用 NeuPro-S NPU + IPU）** 从 **`C 4.52`** 起步、历经 **`C 4.64`–`C 4.83`**（双骨架 NPU 并行 + H20 连拍追焦 + `R19/L2/P0/P1/R21/R22` 伺服稳态）一直演进至 **`C 5.10` (`05.10.00`)**（全主动 16 窗 Batch-8 NEON Neural PDAF + 实时多镜头自动标定）的完整源码、训练/量化管线、静态与指令级审计工具、真实 RTOS QEMU 验收框架及遥测解析器（完整演进见 [docs/CHANGELOG.md](docs/CHANGELOG.md)）。
 
-This repository contains the original source code, integer-only INT8 training & quantization pipeline, ARM64 NEON inference kernels, static/ASM/link auditors, real-RTOS QEMU verification harness, and telemetry decoders behind **Nikon Z 8 `C 5.10` (`05.10.00`)** — combining hardware-native dual-skeleton NPU subject tracking with **Full Active 16-Window (`4×4`) Batch-8 NEON Neural PDAF** and **live multi-lens auto-calibration**.
+This repository spans the full engineering evolution on **Nikon Z 8 (EXPEED 7)** from **`C 4.52`** through **`C 4.83`** (hardware-native dual-skeleton NPU 60 Hz parallelism, H20 burst tracking, `R19/L2/P0/P1/R21/R22` AF servo control) to **`C 5.10` (`05.10.00`)** (**Full Active 16-Window (`4×4`) Batch-8 NEON Neural PDAF** + **live multi-lens auto-calibration**) — see [docs/CHANGELOG.md](docs/CHANGELOG.md) for the complete milestone breakdown.
 
 > **⚠️ Legal & Safety Disclaimer / 法律与安全声明**
 > 本仓库**不包含**任何尼康官方固件二进制镜像（如 `Z_8_0311.bin` 或打包后的 `99 MB` 固件 `.bin` 文件），仅包含自主编写的 C/ARM64 汇编源码、Python 训练/审计/验证/打包脚本、轻量级自训 INT8 权重头文件与开源文档。所有研究仅用于技术学习与个人设备实验。
