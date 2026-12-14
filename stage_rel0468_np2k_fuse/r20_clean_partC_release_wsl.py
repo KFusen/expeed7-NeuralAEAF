@@ -101,13 +101,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0467-np2k-cal" / "MANIFEST.json"
-LINK_JSON = HERE.parent / "build_rel0467_np2k_cal" / "z8_probe_link.json"
+MANIFEST = ROOT / "dist-probe-0468-np2k-fuse" / "MANIFEST.json"
+LINK_JSON = HERE.parent / "build_rel0468_np2k_fuse" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.67.00"
+IDENTITY = "04.68.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -859,22 +859,22 @@ NP2K_DSPS_A_VA = 0xA02E7FA00
 NP2K_DSPS_B_VA = 0xA02C925A0
 NP2K_DMA_VA = 0xA101D8000
 
-# 04.67 ELF3 post-process calibration tables (guest VAs = EG + eg_offset).
+# 04.68 ELF3 post-process calibration tables (guest VAs = EG + eg_offset).
 ELF3_TABLE_SPECS = (
     ("ANI ClassEffectiveTh_Table", 0x01A72EE8,
-     struct.pack("<10H", *([250] * 10))),
+     struct.pack("<10H", *([320] * 10))),
     ("ANI ClassReferenceTh_Table", 0x01A72EFC,
-     struct.pack("<10H", *([200] * 10))),
-    ("ANI Threshold_Table", 0x01A72F10, struct.pack("<3f", 0.20, 0.25, 0.70)),
+     struct.pack("<10H", *([240] * 10))),
+    ("ANI Threshold_Table", 0x01A72F10, struct.pack("<3f", 0.24, 0.32, 0.70)),
     ("ANI CvIndex_Table", 0x01A7EA9C, bytes((
         0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x02,
         0x00, 0x03, 0x00, 0x04, 0x01, 0x05, 0x01, 0x06,
         0x00, 0x07, 0x00, 0x08, 0x01, 0x09, 0x12, 0x09))),
     ("VEH ClassEffectiveTh_Table", 0x01A7EAC8,
-     struct.pack("<8H", *([280] * 8))),
+     struct.pack("<8H", *([340] * 8))),
     ("VEH ClassReferenceTh_Table", 0x01A7EAD8,
-     struct.pack("<8H", *([200] * 8))),
-    ("VEH Threshold_Table", 0x01A7EAE8, struct.pack("<3f", 0.22, 0.28, 0.70)),
+     struct.pack("<8H", *([240] * 8))),
+    ("VEH Threshold_Table", 0x01A7EAE8, struct.pack("<3f", 0.26, 0.34, 0.70)),
 )
 ELF3_CV_SPECS = (
     ("ANI Cv_Table", 0x01A72F1C, 12),
@@ -927,8 +927,8 @@ def elf3_observe(g) -> dict:
 
 
 
-def inject_np2k_dual(g, read_cv_va: int):
-    """Exercise the real linked 04.67 H1/H2/H3 trampolines on live -smp 4 EL1.
+def inject_np2k_dual(g, symbols: dict, read_cv_va: int):
+    """Exercise the real linked 04.68 H1/H2/H3 trampolines on live -smp 4 EL1.
 
     Uses strictly private DDR scratch (0xA101CC000..0xA101D3FFF) for ctx/x21/
     frame/cfg/desc/boxes and saves+restores any live 0xA03BD1DE8 slots touched
@@ -1017,7 +1017,55 @@ def inject_np2k_dual(g, read_cv_va: int):
         call_hook_site(g, 0x40FE7E68, 0x40FE7E6C, {}, B2_STACK_TOP)
         elf20_cnt_after = struct.unpack("<H", g.read_bytes(desc20_va, 2))[0]
 
-        # 04.67 diagnostics live in the control page's np2k_dual overlay.
+        # 04.68 live direct fusion on the linked code.  Feed one fresh 0x1F
+        # People frame (P0 head + eye) and one fresh 0x20 Bird frame, then
+        # call the exact compiled fusion entry points on this stopped CPU.
+        people_va = arena + 0x5000
+        bird_va = arena + 0x5800
+        people = bytearray(0x710)
+        struct.pack_into("<III", people, 0x00, 0, 0x468, 0x00010101)
+        prec = 0x10
+        struct.pack_into("<IIII", people, prec + 0x10, 2, 1, 1, 900)
+        struct.pack_into("<6H", people, prec + 0x24,
+                         4128, 2752, 400, 400, 900, 0)
+        qtest_write_bytes(g, people_va, bytes(people))
+        qtest_write_bytes(g, box1f_va, struct.pack(
+            "<12H", 192, 128, 10, 8, 380, 0,
+            192, 128, 20, 20, 500, 9))
+        qtest_write_bytes(g, desc1f_va, struct.pack("<H6xQ", 2, box1f_va))
+        call_hook_site(g, 0x40FE76A8, 0x40FE76AC, {}, B2_STACK_TOP)
+
+        bird = bytearray(0x710)
+        struct.pack_into("<III", bird, 0x00, 2, 0x469, 0x00010101)
+        brec = 0x10
+        struct.pack_into("<IIII", bird, brec + 0x10, 2, 1, 1, 900)
+        struct.pack_into("<6H", bird, brec + 0x60,
+                         4128, 2752, 400, 300, 800, 0)
+        qtest_write_bytes(g, bird_va, bytes(bird))
+        qtest_write_bytes(g, box20_va, struct.pack(
+            "<6H", 192, 128, 10, 8, 420, 0))
+        qtest_write_bytes(g, desc20_va, struct.pack("<H6xQ", 1, box20_va))
+        call_hook_site(g, 0x40FE7E68, 0x40FE7E6C, {}, B2_STACK_TOP)
+
+        ppl_fuse_ret = call_guest_ret_args(
+            g, int(symbols["z8p_np2k_people_fuse"]["va"], 16),
+            (CONTROL_VA, people_va))
+        bird_fuse_ret = call_guest_ret_args(
+            g, int(symbols["z8p_np2k_bird_fuse"]["va"], 16),
+            (CONTROL_VA, bird_va))
+        people_after = g.read_bytes(people_va, 0x90)
+        bird_after = g.read_bytes(bird_va, 0x80)
+        fuse_live = g.read_bytes(NP2K_DMA_VA + 0x7900, 0x700)
+        fuse_stats = struct.unpack_from("<18I", fuse_live, 0x2C4)
+        fuse_obs = {
+            "people_ret": ppl_fuse_ret,
+            "bird_ret": bird_fuse_ret,
+            "people_p4": struct.unpack_from("<3I", people_after, 0x84),
+            "bird_p3": struct.unpack_from("<4H", bird_after, 0x70),
+            "stats": list(fuse_stats),
+        }
+
+        # 04.68 diagnostics live in the control page's np2k_dual overlay.
         dual = CONTROL_VA + 0x1A0
         diag = {
             "h1_last_ctx": u64(g.read_bytes(dual + 0x280, 8), 0),
@@ -1056,6 +1104,7 @@ def inject_np2k_dual(g, read_cv_va: int):
         "h1_expect_frame": hex(frame_va),
         "h1_expect_cfg": hex(cfg_va),
         "diag": diag,
+        "fuse": fuse_obs,
     }
 
 
@@ -1580,7 +1629,7 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0467-np2k-cal" / "Z_8_0467.bin")
+                    default=ROOT / "dist-probe-0468-np2k-fuse" / "Z_8_0468.bin")
     ap.add_argument("--card", type=pathlib.Path, required=True)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
@@ -1599,11 +1648,11 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0467.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0468.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0467.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0468.bin"]["sha256"]))
 
     stock_seed = None
     if args.fresh_card:
@@ -1687,9 +1736,9 @@ def main() -> int:
             int(symbols["z8p_read_cv"]["va"], 16),
             injection["result_va_int"])
         b2_injection = inject_b2(g, symbols, ctl)
-        # 04.67.00 calibrated dual-skeleton NP2K: exercise linked H1/H2/H3 on EL1
+        # 04.68.00 calibrated dual-skeleton NP2K: exercise linked H1/H2/H3 on EL1
         # then let live CPU1 emit Z8BRNP2K.BIN v2 (2048 B) onto FAT32 card.
-        np2k_dual_obs = inject_np2k_dual(g, int(symbols["z8p_read_cv"]["va"], 16))
+        np2k_dual_obs = inject_np2k_dual(g, symbols, int(symbols["z8p_read_cv"]["va"], 16))
         ctl = control_dict(g.read_bytes(CONTROL_VA, 0x4000))
         # Resume the real RTOS so CPU1 publishes, the Gear engine polls and
         # the B2 taps run.  No file wait: the release worker never writes.
@@ -1902,6 +1951,19 @@ def main() -> int:
             np2k_dual_obs["diag"]["cls_hits_20"][0] >= 1 and
             np2k_dual_obs["diag"]["cls_hits_20"][7] >= 1 and
             np2k_dual_obs["diag"]["peak_score_20"] == 881),
+        "np2k_v2_live_fusion_ok": (
+            np2k_dual_obs["fuse"]["people_ret"] == 1 and
+            np2k_dual_obs["fuse"]["people_p4"][0] == 0x0AC01020 and
+            np2k_dual_obs["fuse"]["bird_ret"] == 1 and
+            np2k_dual_obs["fuse"]["bird_p3"][0] == 4128 and
+            np2k_dual_obs["fuse"]["bird_p3"][1] == 2752 and
+            np2k_dual_obs["fuse"]["stats"][2] >= 1 and
+            np2k_dual_obs["fuse"]["stats"][11] >= 1),
+        "np2k_v2_fus1_parsed_ok": (
+            np2k_parsed is not None and
+            np2k_parsed.get("fuse", {}).get("present") is True and
+            np2k_parsed["fuse"]["ppl_synth_p4"] >= 1 and
+            np2k_parsed["fuse"]["bird_refine_p3"] >= 1),
         "np2k_v2_parsed_fields_ok": (
             np2k_parsed is not None and
             np2k_parsed["h1"]["hits"] >= 2 and
@@ -1921,7 +1983,7 @@ def main() -> int:
         "fsck_no_errors": fsck["fsck_exit"] == 0,
 
         # ---- firmware / runtime identity -----------------------------
-        "runtime_identity_04_67_00": runtime_id == IDENTITY.encode(),
+        "runtime_identity_04_68_00": runtime_id == IDENTITY.encode(),
         # ---- 04.54.01 live CPU1/CPU2 worker identity -----------------
         "slim_task_live": (ctl["slim_task_id"] != 0 and
                            ctl["slim_smp_spawned"] == 1 and
@@ -1958,9 +2020,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0467-np2k-cal-partC/v1",
+        "schema": "z8-probe-0468-np2k-fuse-partC/v1",
         "status": status,
-        "stage": "REL0467_CAL_NP2K",
+        "stage": "REL0468_FUSE_NP2K",
         "part": "C",
         "np2k_dual_el1": np2k_dual_obs,
         "np2k_v2_parsed": np2k_parsed,

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Decode `Z8BRNP2K.BIN` v2 -- the 04.67.00 calibrated dual-skeleton dump.
+"""Decode `Z8BRNP2K.BIN` v2 -- the 04.68.00 calibrated dual-skeleton dump.
 
-The file is exactly 2,048 bytes and is emitted from CPU1 by the 04.67.00
+The file is exactly 2,048 bytes and is emitted from CPU1 by the 04.68.00
 firmware after H1/H2/H3 have observed live skeleton data.  It carries:
 
   * H1 telemetry and the 0x1D single-shot / concurrent-launch counters,
   * the live calibrated RAM threshold tables (NP2K +0x598[10], +0x760[8]),
   * the full 16 x 16 B `0x1F` People skeleton boxes,
   * the full 16 x 16 B `0x20` Bird skeleton boxes,
-  * the 04.67 `DIG1` calibration block at 0x300 (H1 pointer chain + guard
+  * the 04.68 `DIG1` calibration block at 0x300 (H1 pointer chain + guard
     bitmap, true all-frame cadence, peak scores and per-class histograms),
   * IEEE CRC32 over 0x000..0x7FB at 0x7FC.
 
@@ -45,6 +45,8 @@ DDR_CACHED_LO = 0xC40000000
 DDR_CACHED_HI = 0xF00000000
 DIAG_OFF = 0x300
 DIAG_MAGIC = 0x31474944  # "DIG1"
+FUSE_OFF = 0x340
+FUSE_MAGIC = 0x31535546  # "FUS1"
 
 FLAGS = {
     0x0001: "LIVE",
@@ -68,6 +70,16 @@ DIAG_FAIL_BITS = {
     0x0020: "lv_off",
     0x0040: "ptr0_bad",
 }
+
+# 04.68 `FUS1` block: magic at 0x340, then 18 u32 live fusion counters.
+FUSE_FIELDS = (
+    "ppl_calls", "ppl_fresh_1f", "ppl_synth_p4", "ppl_head_promote",
+    "ppl_bridge_drop", "ppl_yield_native", "ppl_reject_gate",
+    "ppl_last_eye_xy", "ppl_last_eye_score",
+    "bird_calls", "bird_fresh_20", "bird_refine_p3", "bird_promote_p3",
+    "bird_fullarea_apply", "bird_yield_slim", "bird_reject_gate",
+    "bird_last_eye_xy", "bird_last_eye_score",
+)
 
 
 PEOPLE_KP = {
@@ -107,7 +119,7 @@ def ddr_ok(p: int, n: int = 1, allow_cached: bool = False) -> bool:
 
     `allow_cached` is retained for callers that want to document the high
     cached alias explicitly; all three apertures are now always valid because
-    the 04.67 firmware validates pointers with np2k_ram_ok().
+    the 04.68 firmware validates pointers with np2k_ram_ok().
     """
     if (p & 3) != 0:
         return False
@@ -174,7 +186,7 @@ def parse(data: bytes) -> dict:
     if u32(data, 0x090) > 16 or u32(data, 0x094) > 16:
         raise Np2kError("last box count > 16")
 
-    # ---- 04.67 DIG1 calibration block (0x300) ------------------------
+    # ---- 04.68 DIG1 calibration block (0x300) ------------------------
     diag_magic = u32(data, DIAG_OFF)
 
     def cadence(ticks: int) -> dict:
@@ -232,6 +244,22 @@ def parse(data: bytes) -> dict:
             "cls_hits_20": [0] * 8,
             "pad": "0000",
         }
+
+    # ---- 04.68 FUS1 direct-AF fusion block (0x340..0x39F) ------------
+    fuse_magic = u32(data, FUSE_OFF)
+    if fuse_magic == FUSE_MAGIC:
+        fuse = {"present": True, "magic": fuse_magic,
+                "pad": data[0x38C:0x3A0].hex()}
+        for i, name in enumerate(FUSE_FIELDS):
+            fuse[name] = u32(data, FUSE_OFF + 4 + 4 * i)
+    elif any(data[FUSE_OFF:0x3A0]):
+        raise Np2kError(f"bad FUS1 magic 0x{fuse_magic:08x}")
+    else:
+        # 04.66/04.67 writers left 0x340..0x39F zero.
+        fuse = {"present": False, "magic": 0,
+                "pad": "00" * 0x14}
+        for name in FUSE_FIELDS:
+            fuse[name] = 0
 
     people = [decode_box(data[ANI_BOX_OFF + 16 * i:
                                ANI_BOX_OFF + 16 * (i + 1)], i,
@@ -293,6 +321,7 @@ def parse(data: bytes) -> dict:
             "bird_0x20": [u16(data, THR20_OFF + 2 * i) for i in range(8)],
         },
         "diag": diag,
+        "fuse": fuse,
         "crc32": {"stored": crc_stored, "calculated": crc_calc, "ok": True},
     }
 
@@ -329,6 +358,24 @@ def print_diag(d: dict) -> None:
     print(f"   Bird   class hits (0..7)={d['cls_hits_20']}")
 
 
+def print_fuse(f: dict) -> None:
+    if not f.get("present"):
+        print("FUS1 direct-AF fusion: absent (04.66/04.67-era file, "
+              "0x340..0x39F all zero)")
+        return
+    print(f"FUS1 direct-AF fusion @0x340: magic=0x{f['magic']:08x}")
+    print(f"   People calls={f['ppl_calls']} fresh_1f={f['ppl_fresh_1f']} "
+          f"synth_p4={f['ppl_synth_p4']} head_promote={f['ppl_head_promote']} "
+          f"bridge={f['ppl_bridge_drop']} yield={f['ppl_yield_native']} "
+          f"reject={f['ppl_reject_gate']} eye=0x{f['ppl_last_eye_xy']:08x} "
+          f"score={f['ppl_last_eye_score']}")
+    print(f"   Bird   calls={f['bird_calls']} fresh_20={f['bird_fresh_20']} "
+          f"refine_p3={f['bird_refine_p3']} promote_p3={f['bird_promote_p3']} "
+          f"fullarea={f['bird_fullarea_apply']} yield_slim={f['bird_yield_slim']} "
+          f"reject={f['bird_reject_gate']} eye=0x{f['bird_last_eye_xy']:08x} "
+          f"score={f['bird_last_eye_score']}")
+
+
 def print_report(r: dict, views: bool) -> None:
     h = r["header"]
     print(f"Z8BRNP2K.BIN v{h['version']}  {h['total_bytes']} B  "
@@ -356,6 +403,7 @@ def print_report(r: dict, views: bool) -> None:
     print(f"RAM thresholds 0x1F={t['people_0x1f']}")
     print(f"RAM thresholds 0x20={t['bird_0x20']}")
     print_diag(r["diag"])
+    print_fuse(r["fuse"])
     if views:
         print("raw box bytes:")
         for tag, boxes in (("0x1F", r["h2"]["boxes"]),
@@ -379,7 +427,7 @@ def build_selftest(diag: bool = True) -> bytes:
     struct.pack_into("<I", d, 0x014, 5)
     struct.pack_into("<I", d, 0x018, 0x20)
     struct.pack_into("<I", d, 0x01C, 0x28)
-    # 04.67 exercises the low cached RAM aperture (0x40000000..0x80000000).
+    # 04.68 exercises the low cached RAM aperture (0x40000000..0x80000000).
     struct.pack_into("<Q", d, 0x020, 0x50000000)
     struct.pack_into("<Q", d, 0x028, 123456789)
     struct.pack_into("<I", d, 0x030, 1)
@@ -431,6 +479,11 @@ def build_selftest(diag: bool = True) -> bytes:
             d[0x32C + i] = i + 1
         for i in range(8):
             d[0x336 + i] = 10 + i
+        struct.pack_into("<I", d, FUSE_OFF, FUSE_MAGIC)
+        for i, name in enumerate(FUSE_FIELDS):
+            struct.pack_into("<I", d, FUSE_OFF + 4 + 4 * i,
+                             100 + i * 3 if not name.endswith("_xy")
+                             else 0x11223344 + i)
     struct.pack_into("<I", d, CRC_OFF, zlib.crc32(d[:CRC_OFF]) & 0xFFFFFFFF)
     return bytes(d)
 
@@ -458,12 +511,19 @@ def selftest() -> int:
     assert d["cls_hits_1f"] == list(range(1, 11))
     assert d["cls_hits_20"] == list(range(10, 18))
     assert d["pad"] == "0000"
+    assert r["fuse"]["present"] and r["fuse"]["magic"] == FUSE_MAGIC
+    assert r["fuse"]["ppl_calls"] == 100
+    assert r["fuse"]["bird_calls"] == 100 + 9 * 3
+    assert r["fuse"]["ppl_last_eye_xy"] == 0x11223344 + 7
+    assert r["fuse"]["pad"] == "00" * 0x14
     # 100% backward compatibility: a 04.66-era file has zeros at 0x300.
     legacy = build_selftest(False)
     rl = parse(legacy)
     assert rl["diag"]["present"] is False
     assert rl["diag"]["min_dt_1f_all"]["ticks"] == 0
     assert rl["diag"]["cls_hits_1f"] == [0] * 10
+    assert rl["fuse"]["present"] is False
+    assert rl["fuse"]["ppl_calls"] == 0 and rl["fuse"]["bird_calls"] == 0
     # All three apertures are accepted for np2k_ptr0.
     for ptr in (0x50000000, 0x840001000, 0xE19421800):
         b = bytearray(good)
@@ -487,6 +547,7 @@ def selftest() -> int:
         (0x0F0, 17, 4),          # 0x1F count > 16
         (0x0F4, 17, 4),          # 0x20 count > 16
         (DIAG_OFF, 0xDEADBEEF, 4),  # garbage in the DIG1 slot
+        (FUSE_OFF, 0xDEADBEEF, 4),  # garbage in the FUS1 slot
     ):
         b = bytearray(good)
         if size == 8:

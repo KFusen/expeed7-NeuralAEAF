@@ -30,6 +30,7 @@
 #include "z8_probe_crop.h"
 #include "z8_probe_b2p.h"
 #include "z8_probe_r20.h"
+#include "z8_probe_np2k.h"
 #include "z8ai_infer.h"
 
 extern int z8ai_infer_guarded(const uint8_t *model, size_t model_len,
@@ -929,9 +930,22 @@ void z8p_b2_people_tap(const uint8_t *result, const uint8_t *af_state)
     c->b2p.mode_counts[idx]++;
     z8p_ppl_people(result, mode);
 
+    /* 04.68 direct People 0x1F fusion.  Runs BEFORE the idle-bg early return
+     * so the Case 2 20 fps drop bridge can catch a real background frame;
+     * `mode==1, cls==2` Animal/Bird is rejected inside the callee. */
+    if (mode == 0u || mode == 1u) {
+        if (z8p_np2k_people_fuse(c, (uint8_t *)(uintptr_t)result) == 1) {
+            z8p_b2_vis_any(result);
+            /* Skip the duplicate publish below only when fusion actually
+             * rewrote this same frame. */
+            goto np2k_people_fused;
+        }
+    }
+
     /* Phase R20 Feature 1: publish the best live box for EVERY subject class
      * before the Bird mode-2 early return. */
     z8p_b2_vis_any(result);
+np2k_people_fused:
 
     /* Mode 2 is the Bird producer; its stock 4-instruction path is owned by
      * the mode trampoline.  Never snapshot or shadow it here. */
@@ -944,7 +958,13 @@ void z8p_b2_people_tap(const uint8_t *result, const uint8_t *af_state)
      * P4.cx/cy (or P0.cx/cy, or P1.cx/cy for highres_body) and contains no
      * inference. */
     if (mode == 1u) {
-        (void)z8p_r19_animal_cpu0(c, (uint8_t *)(uintptr_t)result);
+        int r19_applied =
+            z8p_r19_animal_cpu0(c, (uint8_t *)(uintptr_t)result);
+        if (r19_applied == 0 &&
+            b2_load32(result + 0x10u + 0x14u) == 2u &&
+            z8p_np2k_bird_fuse(c, (uint8_t *)(uintptr_t)result) == 1) {
+            z8p_b2_vis_any(result);
+        }
     }
 
     /* Run #13 fix: skip the P5=684x684 / score=50 / class=6 / valid=0 /
@@ -2721,6 +2741,7 @@ fail_out:
  * so body-only P1 with score 806 passes.
  *
  * Freshness is 60 ms: at 20 fps a 150 ms old eye is 3 frames stale. */
+#if Z8P_LAND5_ENABLED || defined(Z8_PROBE_HOST_TEST) || defined(Z8_PROBE_PARTB_TEST)
 int z8p_b2_land5_apply(z8p_control_t *c, uint8_t *result)
 {
     z8p_r20_af_state_t *st;
@@ -2846,6 +2867,18 @@ int z8p_b2_land5_apply(z8p_control_t *c, uint8_t *result)
                   0u, 0u, age_ms, dx, dy, tx, ty);
     return 1;
 }
+#else
+/* Release 04.68: production NP2K 0x1F supersedes legacy land5.  Keep the
+ * public symbol (link audit + callers) but compile the whole CPU1 crop/infer
+ * body out of the 128 KiB cave. */
+__attribute__((noinline)) int z8p_b2_land5_apply(z8p_control_t *c,
+                                                 uint8_t *result)
+{
+    (void)c;
+    (void)result;
+    return 0;
+}
+#endif
 
 /* Host / Part B unit-test exports.  They are compiled ONLY for the two test
  * harnesses so the production one-caller b2_land5_publish stays inlined and
@@ -3503,6 +3536,7 @@ static int b2_land5_store(z8p_control_t *c, uint32_t seq, uint32_t mode,
 #endif
 }
 
+#if Z8P_LAND5_ENABLED || defined(Z8_PROBE_HOST_TEST) || defined(Z8_PROBE_PARTB_TEST)
 static int b2_people_task_impl(struct z8p_control *c, uint32_t active_bird)
 {
     z8p_b2_state_t *st;
@@ -3741,6 +3775,16 @@ int z8p_b2_people_task(struct z8p_control *c, uint32_t active_bird)
     if (c != 0 && c->l2.ff_updates != u0) return 2;
     return 0;
 }
+#else
+/* 04.68 release: legacy CPU1 land5 work is retired.  The symbol remains for
+ * the worker call site and the link audit but emits no crop/inference. */
+int z8p_b2_people_task(struct z8p_control *c, uint32_t active_bird)
+{
+    (void)c;
+    (void)active_bird;
+    return 0;
+}
+#endif
 
 #ifdef Z8_PROBE_HOST_TEST
 int z8p_b2_test_land5_rec(const struct z8p_control *c, uint32_t idx,

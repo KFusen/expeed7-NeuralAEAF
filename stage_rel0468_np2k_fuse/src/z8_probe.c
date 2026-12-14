@@ -787,6 +787,13 @@ static int z8p_spawn_once_impl(void)
     /* Run #14 audit fix: discard the previous power-on's B2 lock/seqlock and
      * ReID/land5 generation state on a warm boot. */
     z8p_b2_reset(c);
+    /* 04.68: power-switch OFF->ON must restart the live fusion buffer and
+     * the Z8BRNP2K.BIN `writes` counter without a battery pull.  The legacy
+     * host build (Z8P_DUAL_STATE == 0) shares this union window, so only the
+     * firmware dual-state build may clear it during spawn. */
+#if Z8P_DUAL_STATE
+    z8p_np2k_reset(c);
+#endif
     /* Drop every stale pinned-task handle.  The old heap/stack belongs to the
      * previous power-on and must never be freed into the new heap.  This is
      * intentionally compiled in host mode too, so the ASan tests exercise the
@@ -1049,7 +1056,20 @@ void z8p_result_hook(void *result, void *state)
      *   2. only now may the hot path apply the one-frame feed-forward eye;
      *   3. latest_live_result is latched below, after the writeback, so the
      *      DUMP/ring capture shows post_P3 together with D[2] and R. */
-    (void)z8p_af_try_apply(c, (uint8_t *)r);
+    {
+        int af_applied = z8p_af_try_apply(c, (uint8_t *)r);
+        if (mode == 2u) {
+            if (af_applied != 0) {
+                z8p_np2k_live_t *live = z8p_np2k_live();
+                if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
+                    live->fuse.bird_yield_slim++;
+                }
+            } else if (z8p_np2k_bird_fuse(c, (uint8_t *)r) == 1) {
+                /* Hook #7 must lock onto the refined Bird eye on THIS frame. */
+                z8p_b2_vis_any(r);
+            }
+        }
+    }
 
     for (slot = 1u; slot <= 6u; slot++) {
         uint32_t base = 0x110u + 0x100u * (slot - 1u);

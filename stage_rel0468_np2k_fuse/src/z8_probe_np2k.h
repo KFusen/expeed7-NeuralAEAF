@@ -1,4 +1,4 @@
-/* 04.67.00 Calibrated Dual-Skeleton Concurrent NeuPro-S probe
+/* 04.68.00 Hardware-Parallel Dual-Skeleton Direct AF Fusion
  * (`Z8BRNP2K.BIN` v2).
  *
  * PURE DDR-ONLY, VALIDATED: every dereference is checked against one of the
@@ -9,7 +9,7 @@
  *
  * v2 is exactly 2,048 bytes.  It carries both live skeleton box arrays
  * (16 x 16 B `0x1F` People and 16 x 16 B `0x20` Bird), the live RAM threshold
- * tables, the H1/H2/H3 counters, the mode/context telemetry, and the 04.67
+ * tables, the H1/H2/H3 counters, the mode/context telemetry, and the 04.68
  * `DIG1` calibration block at 0x300.  Files written by 04.66 have zeros at
  * 0x300 and are still accepted by the parser.
  *
@@ -32,7 +32,7 @@
  *   0x0F8  reserved2 u64
  *   0x100  ani_boxes[16][16]  (`0x1F` People skeleton keypoints)
  *   0x200  veh_boxes[16][16]  (`0x20` Bird skeleton keypoints)
- *   0x300  DIG1 diagnostic block (04.67; all zero in a 04.66 file)
+ *   0x300  DIG1 diagnostic block (04.68; all zero in a 04.66 file)
  *   0x340 .. 0x7FB reserved
  *   0x7FC  IEEE CRC32 over 0x000..0x7FB
  */
@@ -51,6 +51,13 @@
 #define Z8P_NP2K_IMAGE_OFF    0x7000u  /* 2,048 B image inside Z8P_DMA */
 #define Z8P_NP2K_STATE_OFF    0x7800u  /* 256 B persistent writer state */
 #define Z8P_NP2K_STATE_BYTES  0x0100u
+/* 04.68: live fresh-frame dual-skeleton buffer in the free DMA tail.  The
+ * richest-frame diagnostic latch (`np2k_dual.last_1f_boxes`) deliberately
+ * stays separate from this live AF fusion state. */
+#define Z8P_NP2K_LIVE_OFF     0x7900u
+#define Z8P_NP2K_LIVE_BYTES   0x0700u
+#define Z8P_NP2K_LIVE_MAGIC   0x564C504Eu  /* "NPLV" */
+#define Z8P_NP2K_FUSE_MAGIC   0x31535546u  /* "FUS1" */
 #define Z8P_NP2K_MAGIC        "NP2K"
 #define Z8P_NP2K_VERSION      2u
 #define Z8P_NP2K_HDR_BYTES    0x40u
@@ -100,7 +107,7 @@
 #define Z8P_NP2K_FL_THR20     0x0100u
 #define Z8P_NP2K_FL_STREAM    0x0200u
 
-/* 04.67 `DIG1` calibration block at file offset 0x300.  The header flags and
+/* 04.68 `DIG1` calibration block at file offset 0x300.  The header flags and
  * every byte in 0x000..0x2FF keep their exact 04.66 meaning; the block is
  * detected by its magic, never by a new flag bit. */
 #define Z8P_NP2K_DIAG_MAGIC   0x31474944u  /* "DIG1" */
@@ -128,6 +135,63 @@
 /* Live calibrated RAM thresholds written by H1. */
 #define Z8P_NP2K_THR1F_COUNT  10u
 #define Z8P_NP2K_THR20_COUNT  8u
+
+/* 04.68 live direct-AF fusion telemetry.  Exactly 72 bytes so the FUS1
+ * block at file 0x340 remains inside 0x340..0x39F. */
+typedef struct z8p_np2k_fuse_stats {
+    uint32_t ppl_calls;
+    uint32_t ppl_fresh_1f;
+    uint32_t ppl_synth_p4;
+    uint32_t ppl_head_promote;
+    uint32_t ppl_bridge_drop;
+    uint32_t ppl_yield_native;
+    uint32_t ppl_reject_gate;
+    uint32_t ppl_last_eye_xy;         /* tx | (ty << 16) */
+    uint32_t ppl_last_eye_score;
+    uint32_t bird_calls;
+    uint32_t bird_fresh_20;
+    uint32_t bird_refine_p3;
+    uint32_t bird_promote_p3;
+    uint32_t bird_fullarea_apply;
+    uint32_t bird_yield_slim;
+    uint32_t bird_reject_gate;
+    uint32_t bird_last_eye_xy;
+    uint32_t bird_last_eye_score;
+} z8p_np2k_fuse_stats_t;
+
+_Static_assert(sizeof(z8p_np2k_fuse_stats_t) == 72u,
+               "NP2K fuse stats layout");
+
+/* ---- live fresh-frame dual-skeleton buffer (DMA + 0x7900) --------- */
+typedef struct z8p_np2k_live {
+    uint32_t magic;                    /* 0x000 "NPLV" */
+    volatile uint32_t seq_1f;          /* 0x004 even/odd People seqlock */
+    volatile uint32_t seq_20;          /* 0x008 even/odd Bird seqlock */
+    uint64_t cv_1f;                    /* 0x010 z8p_read_cv() stamp */
+    uint32_t n_1f;                     /* 0x018 fresh 0x1F box count */
+    uint16_t boxes_1f[Z8P_NP2K_MAX_BOXES][6]; /* 0x01C {x,y,w,h,score,cls} */
+    uint64_t cv_20;                    /* 0x0E0 z8p_read_cv() stamp */
+    uint32_t n_20;                     /* 0x0E8 fresh 0x20 box count */
+    uint16_t boxes_20[Z8P_NP2K_MAX_BOXES][6]; /* 0x0EC */
+    uint64_t saved_ppl_cv;             /* 0x1B0 prototype timestamp */
+    uint32_t saved_ppl_valid;          /* 0x1B8 */
+    uint32_t saved_ppl_bridge_run;     /* 0x1BC 0..5 used, max 6 drops */
+    uint16_t saved_ppl_cx;             /* 0x1C0 */
+    uint16_t saved_ppl_cy;             /* 0x1C2 */
+    uint8_t  saved_ppl_rec[0x100];     /* 0x1C4 exact 256 B prototype */
+    z8p_np2k_fuse_stats_t fuse;        /* 0x2C4 */
+} z8p_np2k_live_t;
+
+_Static_assert(sizeof(z8p_np2k_live_t) <= Z8P_NP2K_LIVE_BYTES,
+               "NP2K live state must fit the DMA tail");
+_Static_assert(__builtin_offsetof(z8p_np2k_live_t, boxes_1f) == 0x01Cu,
+               "NP2K live 0x1F boxes offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_live_t, boxes_20) == 0x0ECu,
+               "NP2K live 0x20 boxes offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_live_t, saved_ppl_rec) == 0x1C4u,
+               "NP2K live People prototype offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_live_t, fuse) == 0x2C4u,
+               "NP2K live fuse telemetry offset");
 
 /* ---- the 2,048-byte file image (naturally aligned) ----------------- */
 typedef struct z8p_np2k_file {
@@ -174,7 +238,7 @@ typedef struct z8p_np2k_file {
     uint64_t reserved2;                   /* 0x0F8 */
     uint8_t  ani_boxes[Z8P_NP2K_MAX_BOXES][16]; /* 0x100 */
     uint8_t  veh_boxes[Z8P_NP2K_MAX_BOXES][16]; /* 0x200 */
-    /* 04.67 DIG1 calibration block (replaces the start of reserved3).  A
+    /* 04.68 DIG1 calibration block (replaces the start of reserved3).  A
      * 04.66 writer leaves this whole range zero, so the 0x000..0x2FF
      * contract and every older parser remain 100% backward compatible. */
     uint32_t diag_magic;                  /* 0x300 "DIG1"               */
@@ -189,7 +253,13 @@ typedef struct z8p_np2k_file {
     uint8_t  cls_hits_1f[10];             /* 0x32C People 0..9 hits     */
     uint8_t  cls_hits_20[8];              /* 0x336 Bird 0..7 hits       */
     uint8_t  pad_diag[2];                 /* 0x33E reserved, zero       */
-    uint8_t  reserved3[0x7FCu - 0x340u];  /* 0x340..0x7FB               */
+    /* 04.68 `FUS1` live direct-AF fusion telemetry, exactly 0x340..0x39F.
+     * A 04.66/04.68 writer leaves this whole range zero, so the older file
+     * contracts remain 100% backward compatible. */
+    uint32_t fuse_magic;                  /* 0x340 "FUS1"               */
+    z8p_np2k_fuse_stats_t fuse;           /* 0x344 all live counters    */
+    uint8_t  fuse_pad[0x14];              /* 0x38C..0x39F, zero         */
+    uint8_t  reserved3[0x7FCu - 0x3A0u];  /* 0x3A0..0x7FB               */
     uint32_t crc32;                       /* 0x7FC */
 } z8p_np2k_file_t;
 
@@ -246,8 +316,16 @@ _Static_assert(__builtin_offsetof(z8p_np2k_file_t, cls_hits_20) == 0x336u,
                "NP2K v2 DIG1 Bird histogram offset");
 _Static_assert(__builtin_offsetof(z8p_np2k_file_t, pad_diag) == 0x33Eu,
                "NP2K v2 DIG1 pad offset");
-_Static_assert(__builtin_offsetof(z8p_np2k_file_t, reserved3) == 0x340u,
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, fuse_magic) == 0x340u,
+               "NP2K v2 FUS1 magic offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, fuse) == 0x344u,
+               "NP2K v2 FUS1 stats offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, fuse_pad) == 0x38Cu,
+               "NP2K v2 FUS1 pad offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, reserved3) == 0x3A0u,
                "NP2K v2 reserved3 offset");
+_Static_assert(0x340u + 4u + sizeof(z8p_np2k_fuse_stats_t) + 0x14u == 0x3A0u,
+               "NP2K v2 FUS1 block span");
 
 struct z8p_control;
 
@@ -255,6 +333,12 @@ struct z8p_control;
 uint64_t z8p_np2k_ticks(void);
 uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state);
 void z8p_np2k_poll(struct z8p_control *c);
+void z8p_np2k_reset(struct z8p_control *c);
+z8p_np2k_live_t *z8p_np2k_live(void);
+uint32_t z8p_np2k_map_x(uint32_t x);
+uint32_t z8p_np2k_map_y(uint32_t y);
+int z8p_np2k_people_fuse(struct z8p_control *c, uint8_t *result);
+int z8p_np2k_bird_fuse(struct z8p_control *c, uint8_t *result);
 
 /* 04.66.00 H2/H3 NeuPro-S consumers and H1 native-mask injector.  The three
  * assembly trampolines call exactly these functions. */
@@ -266,6 +350,14 @@ static inline uint64_t z8p_np2k_ticks(void) { return 0ull; }
 static inline uint32_t z8p_np2k_build(uint8_t *d, uint8_t *s)
 { (void)d; (void)s; return 0u; }
 static inline void z8p_np2k_poll(struct z8p_control *c) { (void)c; }
+static inline void z8p_np2k_reset(struct z8p_control *c) { (void)c; }
+static inline z8p_np2k_live_t *z8p_np2k_live(void) { return 0; }
+static inline uint32_t z8p_np2k_map_x(uint32_t x) { (void)x; return 0u; }
+static inline uint32_t z8p_np2k_map_y(uint32_t y) { (void)y; return 0u; }
+static inline int z8p_np2k_people_fuse(struct z8p_control *c, uint8_t *r)
+{ (void)c; (void)r; return 0; }
+static inline int z8p_np2k_bird_fuse(struct z8p_control *c, uint8_t *r)
+{ (void)c; (void)r; return 0; }
 static inline void z8p_h2_people_capture(void) {}
 static inline void z8p_h3_bird_capture(void) {}
 static inline void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)

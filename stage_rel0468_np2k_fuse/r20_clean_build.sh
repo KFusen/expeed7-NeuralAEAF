@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 04.67.00 Calibrated Dual-Skeleton Concurrent NeuPro-S test firmware build.
+# 04.68.00 Calibrated Dual-Skeleton Concurrent NeuPro-S test firmware build.
 #
 # Clean clone of the real-Z8-verified 04.64.00 pipeline with:
 #   * the legacy Z8BRPPL.BIN card serializer disabled in firmware (host tests
@@ -12,10 +12,10 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0467_np2k_cal/src
-OUT=build_rel0467_np2k_cal
-STAGE=stage_rel0467_np2k_cal
-DIST=../../dist-probe-0467-np2k-cal
+SRC=stage_rel0468_np2k_fuse/src
+OUT=build_rel0468_np2k_fuse
+STAGE=stage_rel0468_np2k_fuse
+DIST=../../dist-probe-0468-np2k-fuse
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -30,7 +30,7 @@ CF=(
 )
 # Firmware-only: the retired Z8BRPPL.BIN serializer and the legacy land5 blob
 # are compiled out (NP2K 0x1F replaces land5 in 04.66).  Host suites keep both.
-FW_DEF=(-DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0)
+FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0)
 NCF=(
   -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
   -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -49,8 +49,10 @@ HOST_CF=(
 RELHOST_CF=("${HOST_CF[@]}" "$REL_DEF")
 
 mkdir -p "$OUT"
-rm -rf "$OUT/host_out" "$OUT/af_out" "$OUT/rel_host_out" "$OUT/rel_af_out"
-mkdir -p "$OUT/host_out" "$OUT/af_out" "$OUT/rel_host_out" "$OUT/rel_af_out"
+rm -rf "$OUT/host_out" "$OUT/af_out" "$OUT/rel_host_out" "$OUT/rel_af_out" \
+  "$OUT/dual_host_out"
+mkdir -p "$OUT/host_out" "$OUT/af_out" "$OUT/rel_host_out" "$OUT/rel_af_out" \
+  "$OUT/dual_host_out"
 
 HOST_SRCS=(
   "$SRC/z8_probe.c" "$SRC/z8_probe_crop.c" "$SRC/z8_probe_af.c"
@@ -105,6 +107,13 @@ gcc "${RELHOST_CF[@]}" -o "$OUT/test_z8_probe_rel_af" \
   ../c_engine/z8ai_infer.c \
   -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
   > "$OUT/rel_af_build.log" 2>&1 || { cat "$OUT/rel_af_build.log"; exit 1; }
+
+echo "== dual-state host proof (Z8P_DUAL_STATE=1, ASan+UBSan) =="
+gcc "${RELHOST_CF[@]}" -DZ8P_DUAL_STATE=1 -o "$OUT/test_z8_probe_dual_host" \
+  "$SRC/test_z8_probe_host.c" "${HOST_SRCS[@]}" \
+  ../c_engine/z8ai_infer.c \
+  -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
+  > "$OUT/dual_host_build.log" 2>&1 || { cat "$OUT/dual_host_build.log"; exit 1; }
 
 echo "== aarch64 NEON-vs-scalar parity binary (qemu-aarch64 user mode) =="
 aarch64-linux-gnu-gcc -O1 -static -std=c11 -D_POSIX_C_SOURCE=199309L \
@@ -178,14 +187,14 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0467_np2k_cal_asm_audit.json" \
+  --json "$OUT/stage_rel0468_np2k_fuse_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
 
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0467_np2k_cal_link_audit.json" \
+  --json "$OUT/stage_rel0468_np2k_fuse_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
 
@@ -274,6 +283,13 @@ ASAN_OPTIONS=detect_leaks=0 "$OUT/test_z8_probe_rel_af" "$OUT/rel_af_out" \
 rc6=$?
 echo "$rc6" > "$OUT/rel_af_test.exit"
 tail -8 "$OUT/rel_af_test.log"
+ASAN_OPTIONS=detect_leaks=0 "$OUT/test_z8_probe_dual_host" \
+  "$OUT/dual_host_out" "$SRC/parse_z8br_dump.py" python3 "$SRC" \
+  "$SRC/parse_z8br_crop.py" "$STAGE/parse_b2p.py" \
+  > "$OUT/dual_host_test.log" 2>&1
+rc7=$?
+echo "$rc7" > "$OUT/dual_host_test.exit"
+tail -8 "$OUT/dual_host_test.log"
 
 if [ "$(cat "$OUT/host_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/af_test.exit")" != "0" ] || \
@@ -295,15 +311,15 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 04.67.00 calibrated firmware (dist-probe-0467-np2k-cal) =="
+echo "== pack 04.68.00 calibrated firmware (dist-probe-0468-np2k-fuse) =="
 mkdir -p "$DIST"
-python3 "$STAGE/pack_0467_cal.py" --out-dir "$DIST" \
+python3 "$STAGE/pack_0468_fuse.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
 tail -30 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0467_np2k_cal_verify.json" \
+  --json "$STAGE/stage_rel0468_np2k_fuse_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release 04.67.00 linked-probe audit.
+"""Release 04.68.00 linked-probe audit.
 
 Re-derives every cave invariant from build_rel0453/z8_probe_linked.bin and
 build_rel0453/z8_probe_link.json:
@@ -106,10 +106,10 @@ def blob(doc, data, name, n):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0467_np2k_cal" /
+                    default=HERE.parent / "build_rel0468_np2k_fuse" /
                     "z8_probe_linked.bin")
     ap.add_argument("--link", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0467_np2k_cal" /
+                    default=HERE.parent / "build_rel0468_np2k_fuse" /
                     "z8_probe_link.json")
     ap.add_argument("--base-bin", type=pathlib.Path,
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
@@ -118,7 +118,7 @@ def main() -> int:
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
                     "z8_probe_link.json")
     ap.add_argument("--offsets", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0467_np2k_cal" / "offsets.txt")
+                    default=HERE.parent / "build_rel0468_np2k_fuse" / "offsets.txt")
     ap.add_argument("--json", type=pathlib.Path, default=None)
     args = ap.parse_args()
 
@@ -147,7 +147,9 @@ def main() -> int:
                 "z8p_b2_r20_apply", "z8p_b2_land5_apply",
                 "z8p_af_r20_step", "z8p_l2_r20_max_gear",
                 "z8p_r20_vis_box", "z8p_r20_vis_class",
-                "z8p_r20_map_preview", "z8p_r20_l5_eye",
+                "z8p_r20_map_preview",
+                "z8p_np2k_people_fuse", "z8p_np2k_bird_fuse",
+                "z8p_np2k_reset",
                 "z8p_static_af_decide", "z8p_static_af_damp",
                 "z8p_af_damp_gain", "z8p_rev_brake_hook",
                 "z8p_np2k_build", "z8p_np2k_poll",

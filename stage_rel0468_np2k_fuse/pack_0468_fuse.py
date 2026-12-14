@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack Nikon Z8 04.67.00 `C 4.67` calibrated dual-skeleton NP2K firmware.
+"""Pack Nikon Z8 04.68.00 `C 4.68` calibrated dual-skeleton NP2K firmware.
 
 Base: the real-Z8-proven `dist-probe-0464-np2k/Z_8_0464.bin` (99,051,117 B).
 The packer is fully pluggable: it validates and embeds two qdata skeletons,
@@ -9,16 +9,16 @@ The packer is fully pluggable: it validates and embeds two qdata skeletons,
 
 both checked with qdata_codec.parse_qdata (exact size, 16/15 convs, 0 pad
 errors, metadata and block_desc byte-identical to the stock qdata_animal.bin /
-qdata_vehicle.bin).  It also installs the freshly linked 04.67 probe (12 hooks:
+qdata_vehicle.bin).  It also installs the freshly linked 04.68 probe (12 hooks:
 9 inherited + H1/H2/H3) in the first 128 KiB cave and keeps the second cave at
 exactly 0 B written.
 
 Windows and WSL invocation are both supported:
 
-    python selftrain/rel_0467_np2k_cal/stage_rel0467_np2k_cal/pack_0467_cal.py
-    python3 .../pack_0467_cal.py --people-qdata /mnt/e/.../people_skeleton_0x1f.bin
+    python selftrain/rel_0468_np2k_fuse/stage_rel0468_np2k_fuse/pack_0468_fuse.py
+    python3 .../pack_0468_fuse.py --people-qdata /mnt/e/.../people_skeleton_0x1f.bin
 
-Default output: ../../dist-probe-0467-np2k-cal/Z_8_0467.bin
+Default output: ../../dist-probe-0468-np2k-fuse/Z_8_0468.bin
 """
 from __future__ import annotations
 
@@ -50,8 +50,8 @@ import qdata_codec as qc  # noqa: E402
 # ---------------------------------------------------------------------------
 BASE_PACKAGE = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 BASE_EG_NAME = "eg2070_046400.bi"
-DEFAULT_OUT = ROOT / "dist-probe-0467-np2k-cal"
-OUT_NAME = "Z_8_0467.bin"
+DEFAULT_OUT = ROOT / "dist-probe-0468-np2k-fuse"
+OUT_NAME = "Z_8_0468.bin"
 
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
@@ -79,12 +79,12 @@ PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
 TRAILER_ID_OFF = EG_LEN - 11
 
-IDENTITY = "04.67.00"
+IDENTITY = "04.68.00"
 BASE_IDENTITY = "04.64.00"
-PUBLIC = "04.67"
+PUBLIC = "04.68"
 BASE_PUBLIC = "04.64"
-EG_NAME = "eg2070_046700.bi"
-TEMP_EG_NAME = "eg2070_0467r0.bi"
+EG_NAME = "eg2070_046800.bi"
+TEMP_EG_NAME = "eg2070_0468r0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
 
 PEOPLE_OFF = 0x1CAF7E0
@@ -99,7 +99,7 @@ EXPECTED_PEOPLE_SHA = "7bbef8776c02d1a8b8c287b0991b7769134e08210fbd9a23ef36774be
 EXPECTED_BIRD_SHA = "f3bcf0e6ca2003a7e3645a23443d6a15b1521d0dbe75e7510956e8aec5c6eaeb"
 
 # ---------------------------------------------------------------------------
-# 04.67 ELF3 .data.external post-process calibration tables.
+# 04.68 ELF3 .data.external post-process calibration tables.
 # ELF3 starts at EG offset 0x01635120 (ELF32, e_machine 0xF5).  Its own
 # loader at VA 0x40C91FC8 -> 0x40C92194 copies PT_LOAD segments and performs
 # NO internal checksum, so patching only these verified data tables is safe.
@@ -138,17 +138,17 @@ VEH_CVIDX_STOCK = bytes.fromhex(
     "0000010012001300000101011201130100020102120213020003010312031303"
     "0004010412041304000501051205130500060106120613060007010712071307")
 
-ANI_EFF_NEW = struct.pack("<10H", *([250] * 10))
-ANI_REF_NEW = struct.pack("<10H", *([200] * 10))
-ANI_THR_NEW = struct.pack("<3f", 0.20, 0.25, 0.70)
+ANI_EFF_NEW = struct.pack("<10H", *([320] * 10))
+ANI_REF_NEW = struct.pack("<10H", *([240] * 10))
+ANI_THR_NEW = struct.pack("<3f", 0.24, 0.32, 0.70)
 ANI_CVIDX_NEW = bytes((
     0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x02,
     0x00, 0x03, 0x00, 0x04, 0x01, 0x05, 0x01, 0x06,
     0x00, 0x07, 0x00, 0x08, 0x01, 0x09, 0x12, 0x09,
 ))
-VEH_EFF_NEW = struct.pack("<8H", *([280] * 8))
-VEH_REF_NEW = struct.pack("<8H", *([200] * 8))
-VEH_THR_NEW = struct.pack("<3f", 0.22, 0.28, 0.70)
+VEH_EFF_NEW = struct.pack("<8H", *([340] * 8))
+VEH_REF_NEW = struct.pack("<8H", *([240] * 8))
+VEH_THR_NEW = struct.pack("<3f", 0.26, 0.34, 0.70)
 
 # Exact stock first/last float bit patterns of the two Cv tables.
 ANI_CV_FIRST_BITS = 0x3A7DC161
@@ -172,7 +172,7 @@ EXPECTED_BASE_SHA = "df51d5fdd7fc7d0258ec3116d2195f89e14f733619fefab58d938b43192
 EXPECTED_OFFICIAL_SHA = "d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96"
 
 # Twelve hook entry words.  The first nine are the proven 04.64 hooks; H1/H2/H3
-# are the 04.66 concurrent dual-skeleton hooks (unchanged in 04.67).
+# are the 04.66 concurrent dual-skeleton hooks (unchanged in 04.68).
 HOOKS = (
     (0x00C9F680, 0x40DFF680, "e00314aa", "b", "z8_probe_result_trampoline"),
     (0x00C556E0, 0x40DB56E0, "ff0302d1", "b", "z8_probe_publish_trampoline"),
@@ -479,7 +479,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--bird-qdata", default=DEFAULT_BIRD)
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT))
     ap.add_argument("--build-dir",
-                    default=str(HERE.parent / "build_rel0467_np2k_cal"))
+                    default=str(HERE.parent / "build_rel0468_np2k_fuse"))
     ns = ap.parse_args(argv[1:])
 
     people_path = resolve_input(ns.people_qdata)
@@ -531,8 +531,8 @@ def main(argv: list[str]) -> int:
     # ---- probe + audits --------------------------------------------------
     probe = (build / "z8_probe_linked.bin").read_bytes()
     link = json.loads((build / "z8_probe_link.json").read_text())
-    asm = json.loads((build / "stage_rel0467_np2k_cal_asm_audit.json").read_text())
-    lnk = json.loads((build / "stage_rel0467_np2k_cal_link_audit.json").read_text())
+    asm = json.loads((build / "stage_rel0468_np2k_fuse_asm_audit.json").read_text())
+    lnk = json.loads((build / "stage_rel0468_np2k_fuse_link_audit.json").read_text())
     require(len(probe) <= PROBE_LIMIT,
             f"probe {len(probe)} B exceeds {PROBE_LIMIT} B")
     require(link["size"] == len(probe), "link size != probe bytes")
@@ -576,7 +576,7 @@ def main(argv: list[str]) -> int:
     require(bytes(eg[PEOPLE_OFF:PEOPLE_OFF + PEOPLE_BYTES]) == people, "people slot")
     require(bytes(eg[BIRD_OFF:BIRD_OFF + BIRD_BYTES]) == bird, "bird slot")
 
-    # 04.67 ELF3 post-process calibration: assert stock, patch, verify bytes.
+    # 04.68 ELF3 post-process calibration: assert stock, patch, verify bytes.
     elf3_tables = patch_elf3_tables(eg)
     require(eg[ELF3_OFF:ELF3_OFF + 4] == b"\x7fELF", "ELF3 magic")
 
@@ -696,9 +696,9 @@ def main(argv: list[str]) -> int:
     rel_people = people_path
     rel_bird = bird_path
     manifest = {
-        "schema": "z8-0467-np2k-cal-pack/v1",
+        "schema": "z8-0468-np2k-fuse-pack/v1",
         "generated_utc": stamp,
-        "stage": "REL0467_CAL",
+        "stage": "REL0468_FUSE",
         "identity": IDENTITY,
         "base_identity": BASE_IDENTITY,
         "public_display_version": PUBLIC,
@@ -787,7 +787,7 @@ def main(argv: list[str]) -> int:
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (out_dir / "packer_audit.json").write_text(
         json.dumps({
-            "schema": "z8-0467-np2k-cal-audit/v1",
+            "schema": "z8-0468-np2k-fuse-audit/v1",
             "package": OUT_NAME,
             "package_sha256": sha(new_raw),
             "probe_sha256": sha(probe),
@@ -841,11 +841,11 @@ Both blobs pass `qdata_codec.parse_qdata`: exact size, conv count, zero pad
 errors, and metadata/block_desc byte-identical to the stock `qdata_animal.bin` /
 `qdata_vehicle.bin`.
 
-## 04.67 real-Z8 fixes (from the C 4.66 `Z8BRNP2K.BIN` dump)
+## 04.68 real-Z8 fixes (from the C 4.66 `Z8BRNP2K.BIN` dump)
 
 - **H1 aperture fix**: the C 4.66 camera reported `hits=533` with
   `mode=0/np2k_ptr0=0/launch1f=0/launch20=0` because `np2k_ok()` rejected the
-  valid cached DDR pointer `0xE19421800`. 04.67 accepts all three real-Z8 RAM
+  valid cached DDR pointer `0xE19421800`. 04.68 accepts all three real-Z8 RAM
   apertures: `0x40000000..0x80000000`, `0x840000000..0xB00000000` and
   `0xC40000000..0xF00000000`; MMIO stays rejected.
 - **H1 diagnostics**: `h1_last_ctx/frame/cfg` and a cumulative `h1_fail_mask`
@@ -885,10 +885,10 @@ internal checksum. Only the verified `.data.external` tables were patched:
 ## Repack
 
 ```
-python selftrain/rel_0467_np2k_cal/stage_rel0467_np2k_cal/pack_0467_cal.py \\
+python selftrain/rel_0468_np2k_fuse/stage_rel0468_np2k_fuse/pack_0468_fuse.py \\
   --people-qdata E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f.bin \\
   --bird-qdata E:\\z8_skeleton_train\\exports\\bird_skeleton_0x20.bin \\
-  --out-dir ../../dist-probe-0467-np2k-cal
+  --out-dir ../../dist-probe-0468-np2k-fuse
 ```
 """
     (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")

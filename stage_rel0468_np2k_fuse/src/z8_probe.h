@@ -604,12 +604,12 @@ _Static_assert(sizeof(z8p_r19_state_t) == 240u,
                "R19 state must exactly replace the two dead bench records");
 
 /* ------------------------------------------------------------------ */
-/* 04.67.00 H1/H2/H3 calibrated dual-skeleton state + diagnostics       */
+/* 04.68.00 H1/H2/H3 calibrated dual-skeleton state + diagnostics       */
 /* ------------------------------------------------------------------ */
 /* The 9 inherited hooks, the AF pipeline, b2p and every proven control
  * offset are kept bit-identical.  The three NP2K hooks need the full
  * 712-byte (0x2C8) legacy overlay: counters, calibrated thresholds, the
- * full 16 x 16 B 0x1F/0x20 skeleton boxes, and the 04.67 calibration
+ * full 16 x 16 B 0x1F/0x20 skeleton boxes, and the 04.68 calibration
  * diagnostics discovered from the real-Z8 C 4.66 `Z8BRNP2K.BIN` dump
  * (H1 hits=533 but mode=0/ptr0=0/launch1f=0/launch20=0).  Extending the
  * struct from 0x280 to exactly 0x2C8 keeps the union size unchanged, so
@@ -652,7 +652,7 @@ typedef struct z8p_np2k_dual {
     uint64_t desc_20;                    /* 0x078 last validated desc 0x20 */
     uint8_t  last_1f_boxes[16][16];      /* 0x080 full 0x1F skeleton boxes */
     uint8_t  last_20_boxes[16][16];      /* 0x180 full 0x20 skeleton boxes */
-    /* 04.67 real-Z8 calibration diagnostics.  H1 records the exact pointer
+    /* 04.68 real-Z8 calibration diagnostics.  H1 records the exact pointer
      * chain and a per-guard failure bitmap even when it bails out, and H2/H3
      * record true all-frame cadence, per-class hit histograms and peak box
      * scores.  All of this lives in the union's former 72-byte tail, so the
