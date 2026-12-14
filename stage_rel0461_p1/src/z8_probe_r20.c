@@ -17,7 +17,7 @@ void z8p_r20_map_preview(uint32_t cx, uint32_t cy,
     if (py != 0) *py = y;
 }
 
-/* 04.60.00 BUG #1 fix: (x0,y0,rw,rh) are 1024x680 PREVIEW crop pixels (the
+/* 04.61.00 BUG #1 fix: (x0,y0,rw,rh) are 1024x680 PREVIEW crop pixels (the
  * exact coordinate space of the land5 48x48 sampler), while the returned eye
  * must be a FULL-SENSOR 8256x5504 coordinate for the P4 writeback.
  *

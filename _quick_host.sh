@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")"
-SRC=stage_rel0460_p1/src
-OUT=build_rel0460_p1
+SRC=stage_rel0461_p1/src
+OUT=build_rel0461_p1
 HOST_CF=(
   -O1 -g -std=c11 -D_POSIX_C_SOURCE=199309L -Wall -Wextra
   -DZ8_PROBE_HOST_TEST -DZ8P_L2_MOCK_DDR

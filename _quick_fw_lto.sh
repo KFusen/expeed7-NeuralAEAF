@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")"
-SRC=stage_rel0460_p1/src
-OUT=build_rel0460_p1
+SRC=stage_rel0461_p1/src
+OUT=build_rel0461_p1
 mkdir -p "$OUT"
 CF=(
   -Os -flto -std=c11 -ffreestanding -fno-builtin -fno-stack-protector

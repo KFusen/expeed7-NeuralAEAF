@@ -1,4 +1,4 @@
-/* 04.60.00 Feature #5: 4 KiB portrait / 20 fps burst verification probe.
+/* 04.61.00 Feature #5: 4 KiB portrait / 20 fps burst verification probe.
  *
  * This translation unit is pure integer GPR code (the release build compiles
  * every probe source with -mgeneral-regs-only) and owns NO writable .bss:
@@ -66,11 +66,11 @@ void z8p_ppl_init(void)
     if (p == 0) return;
     if (ppl_have_magic()) return;
     ppl_zero(p, Z8P_PPL_WS_BYTES);
-    /* "Z8PPL001" and "04.60.00" as two little-endian 64-bit words. */
+    /* "Z8PPL001" and "04.61.00" as two little-endian 64-bit words. */
     *(volatile uint64_t *)(void *)(p + Z8P_PPL_H_MAGIC) =
         0x3130304C5050385Aull;
     *(volatile uint64_t *)(void *)(p + Z8P_PPL_H_FW_TAG) =
-        0x30302E30362E3430ull;
+        0x30302E31362E3430ull;
     *(volatile uint32_t *)(void *)(p + Z8P_PPL_H_VERSION) = Z8P_PPL_VERSION;
     *(volatile uint32_t *)(void *)(p + Z8P_PPL_H_HDR_BYTES) = 0x100u;
 }
@@ -129,7 +129,7 @@ void z8p_ppl_people(const uint8_t *result, uint32_t mode)
     if (mode == 0u) {
         *(volatile uint32_t *)(void *)(p + Z8P_PPL_H_MODE0) += 1u;
     } else if (mode == 1u && cls == 1u) {
-        /* 04.60.00 BUG #2 evidence: real Z8 People frames are ~85-90%
+        /* 04.61.00 BUG #2 evidence: real Z8 People frames are ~85-90%
          * mode==1/class==1.  Reuses the retired reserved u32 at 0x01C, so
          * the 4,096 B file layout and every 04.59 parser stay valid. */
         *(volatile uint32_t *)(void *)(p + Z8P_PPL_H_MODE1PPL) += 1u;
@@ -173,8 +173,13 @@ void z8p_ppl_trace(uint32_t bucket, const uint8_t *snap, uint32_t action,
     *(volatile int32_t *)(void *)(s + Z8P_PPLS_DY) = dy;
     *(volatile uint32_t *)(void *)(s + Z8P_PPLS_EYEX) = eye_x;
     *(volatile uint32_t *)(void *)(s + Z8P_PPLS_EYEY) = eye_y;
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_ACX) = 0u;
-    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_ACY) = 0u;
+    /* 04.61.00: live rec.type / rec.valid evidence.  These two words were
+     * hardcoded 0 and the schema still uses the same slot offsets, so the
+     * 4,096 B file layout is unchanged.  `snap + 0x10` is rec. */
+    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_ACX) =
+        *(const volatile uint32_t *)(const void *)(snap + 0x20u);
+    *(volatile uint32_t *)(void *)(s + Z8P_PPLS_ACY) =
+        *(const volatile uint32_t *)(const void *)(snap + 0x28u);
     *(volatile uint32_t *)(void *)(s + Z8P_PPLS_AW) = 0u;
     *(volatile uint32_t *)(void *)(s + Z8P_PPLS_AH) = 0u;
     for (i = 0u; i < 4u; i++) {

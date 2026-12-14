@@ -208,8 +208,8 @@ typedef struct r19_grid {
     uint32_t row0;       /* visual-box grid row 0..16                      */
     uint32_t col0;       /* visual-box grid col 0..28                      */
     int32_t  vals[9];    /* live ctx+0x73930 defocus values, valid cells   */
-    uint8_t  has_center; /* 04.60.00: exact (dr==0,dc==0) cell is valid     */
-    int32_t  center_val; /* 04.60.00: its live defocus value               */
+    uint8_t  has_center; /* 04.61.00: exact (dr==0,dc==0) cell is valid     */
+    int32_t  center_val; /* 04.61.00: its live defocus value               */
 } r19_grid_t;
 
 /* Map (cx,cy) in 1024x680 preview pixels onto the 17x29 Nikon grid with
@@ -313,7 +313,7 @@ static int32_t r19_vote_core(uint32_t n, const uint8_t *buf, int32_t m,
             if (v >= band_lo && v <= band_hi) sup++;
         }
         if (people_center_mode != 0u) {
-            /* 04.60.00 Upgrade 2: the exact center eye cell carries x3
+            /* 04.61.00 Upgrade 2: the exact center eye cell carries x3
              * weight (its 8 points plus +2 support = +24); any other
              * cluster in the same People frame is a neighbouring
              * tree-trunk / off-eye cluster and pays -8. */
@@ -463,7 +463,7 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
 
 #if Z8P_CARD_LOGS_ENABLED || defined(Z8_PROBE_HOST_TEST) || \
     defined(Z8_PROBE_PARTB_TEST)
-    /* 04.60.00 first-cave reclaim: T_split shadow vote + spread
+    /* 04.61.00 first-cave reclaim: T_split shadow vote + spread
      * histogram are card telemetry.  Release keeps the exact live
      * T (and the new People half-T) vote, which prepares the grid
      * on demand below. */
@@ -517,7 +517,7 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
 
 #endif
     /* Live rank override: stock T for Bird and every non-People class
-     * (100% bit-exact).  04.60.00 Fix #4 adds a People-only half-T lane:
+     * (100% bit-exact).  04.61.00 Fix #4 adds a People-only half-T lane:
      * when the live class is People (1) and the exact center grid cell is
      * valid, a spread in (T/2, T] is voted with band t_ppl = max(T>>1,0x400)
      * instead of being passed through to Nikon.  A spread > T keeps the
@@ -602,7 +602,7 @@ int32_t z8p_r19_err_coast(int32_t raw_err, uint64_t g)
         if (raw_err > st->max_err) st->max_err = raw_err;
     }
 
-    /* 04.60.00 Fix #4: People burst must never freeze two frames.  During a
+    /* 04.61.00 Fix #4: People burst must never freeze two frames.  During a
      * 20 fps People burst a 2-frame hold is 100 ms of stale error, so class 1
      * takes raw_err straight through.  Bird / Animal / every other class keep
      * the exact proven occlusion-coast decision below. */
@@ -689,7 +689,7 @@ void z8p_r19_bird_note(z8p_control_t *c, const uint8_t *r)
 {
 #if !Z8P_CARD_LOGS_ENABLED && !defined(Z8_PROBE_HOST_TEST) && \
     !defined(Z8_PROBE_PARTB_TEST)
-    /* 04.60.00 first-cave reclaim: the Bird mode-2 reject-reason mask is
+    /* 04.61.00 first-cave reclaim: the Bird mode-2 reject-reason mask is
      * pure card telemetry.  Its consumer is the compiled-out B2P file;
      * the firmware keeps the zero-initialised field and nothing else. */
     (void)c; (void)r;

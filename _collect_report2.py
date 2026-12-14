@@ -2,9 +2,9 @@ import json
 import pathlib
 
 root = pathlib.Path("/mnt/c/Users/chyfa/.gemini/antigravity/scratch/z8-311-expeed7-models")
-stage = root / "selftrain/rel_0460_p1/stage_rel0460_p1"
-build = root / "selftrain/rel_0460_p1/build_rel0460_p1"
-dist = root / "dist-probe-0460-p1"
+stage = root / "selftrain/rel_0461_p1/stage_rel0461_p1"
+build = root / "selftrain/rel_0461_p1/build_rel0461_p1"
+dist = root / "dist-probe-0461-p1"
 
 man = json.loads((dist / "MANIFEST.json").read_text())
 print("man keys:", sorted(man.keys()))
@@ -22,4 +22,4 @@ print("partC checks passed/total:", len(pc.get("checks", {})),
       sum(1 for v in pc.get("checks", {}).values() if v is True))
 pb = json.loads((stage / "r20_clean_partB_el1.json").read_text())
 print("partB keys:", sorted(pb.keys()))
-print("partB new checks:", [k for k in pb.get("checks", {}) if k.startswith("r460")])
+print("partB new checks:", [k for k in pb.get("checks", {}) if k.startswith("r461")])

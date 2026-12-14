@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")"
-SRC=stage_rel0460_p1/src
-OUT=build_rel0460_p1
-STAGE=stage_rel0460_p1
+SRC=stage_rel0461_p1/src
+OUT=build_rel0461_p1
+STAGE=stage_rel0461_p1
 NCF=(
   -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
   -fno-asynchronous-unwind-tables -fno-unwind-tables

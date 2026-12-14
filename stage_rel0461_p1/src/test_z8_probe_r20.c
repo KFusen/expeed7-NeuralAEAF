@@ -297,7 +297,7 @@ static void test_gear2_class_cap(void)
 /* ------------------------------------------------------------------ */
 /* 3. land5 closer eye / 45% clamp / mode-0-only P4 handoff            */
 /* ------------------------------------------------------------------ */
-/* Independent double-precision reference for the 04.60.00 BUG #1
+/* Independent double-precision reference for the 04.61.00 BUG #1
  * preview->full-sensor projection (test-only; the firmware stays integer). */
 static uint32_t l5_ref_x(uint32_t x0, uint32_t rw, int32_t qx)
 {
@@ -358,6 +358,7 @@ static void test_land5_target_and_apply(void)
     uint32_t i, outside;
     uint8_t *rec;
     const uint32_t px0 = 480u, py0 = 310u, prw = 120u, prh = 120u;
+    static const uint32_t types[5] = {0u, 1u, 2u, 3u, 7u};
 
     /* --- BUG #1: exact 1024x680 preview -> 8256x5504 full-sensor map --- */
     {
@@ -424,7 +425,7 @@ static void test_land5_target_and_apply(void)
           l5_ref_y(py0, prh, pts[1]));
 
     /* Every non-People gate must stay strict; mode 1 / class 1 People is
-     * now a first-class citizen (04.60.00 BUG #2). */
+     * now a first-class citizen (04.61.00 BUG #2). */
     mk_people_snap(1u, 1u, 1u, 900u, 1u);
     CHECK(z8p_b2_test_land5_target(g_snap, pts, px0, py0, prw, prh,
                                    &tx, &ty, &pw, &ph) == 1,
@@ -440,6 +441,38 @@ static void test_land5_target_and_apply(void)
     mk_people_snap(0u, 1u, 0u, 900u, 1u);
     CHECK(z8p_b2_test_land5_target(g_snap, pts, px0, py0, prw, prh,
                                    0, 0, 0, 0) == 0, "valid0 not rejected");
+    /* 04.61.00: People are type-agnostic (live Z8 frames carry 0/1/2/3/7);
+     * cls == 1 && valid != 0 is the ONLY admission rule. */
+    for (i = 0u; i < 5u; i++) {
+        mk_people_snap(0u, 1u, 1u, 900u, 1u);
+        w32(g_snap + 0x10u, 0x10u, types[i]);
+        CHECK(z8p_b2_test_land5_target(g_snap, pts, px0, py0, prw, prh,
+                                       &tx, &ty, &pw, &ph) == 1,
+              "type %u People target rejected", types[i]);
+        reset_ctl();
+        mk_result(0u, 1u, 1u, types[i], 900u);
+        set_part(g_res + 0x10u, 0u, 4128u, 2752u, 897u, 897u, 900u, 0u);
+        set_part(g_res + 0x10u, 4u, 4070u, 2712u, 200u, 200u, 900u, 0u);
+        ctl->af.r20.land5_flags = Z8P_R20_L5_FLAG_PENDING;
+        ctl->af.r20.land5_eye_x = 4072u;
+        ctl->af.r20.land5_eye_y = 2712u;
+        ctl->af.r20.land5_p4cx = 4070u;
+        ctl->af.r20.land5_p4cy = 2712u;
+        ctl->af.r20.land5_p4w = 200u;
+        ctl->af.r20.land5_p4h = 200u;
+        ctl->af.r20.land5_cv = z8p_test_cv;
+        CHECK(z8p_b2_land5_apply(ctl, g_res) == 1,
+              "type %u People apply rejected", types[i]);
+    }
+    /* cls != 1 and valid == 0 still reject every type. */
+    for (i = 0u; i < 2u; i++) {
+        mk_people_snap(0u, (i == 0u) ? 2u : 1u, (i == 0u) ? 1u : 0u,
+                       900u, 1u);
+        w32(g_snap + 0x10u, 0x10u, types[4]);
+        CHECK(z8p_b2_test_land5_target(g_snap, pts, px0, py0, prw, prh,
+                                       0, 0, 0, 0) == 0,
+              "cls/valid People gate opened (case %u)", i);
+    }
     /* BUG #3: effective score max(rec+0x1C, P4.score) >= 150. */
     mk_people_snap(0u, 1u, 1u, 1u, 1u);
     set_part(g_snap + 0x10u, 4u, 4070u, 2712u, 200u, 200u, 871u, 0u);
@@ -523,9 +556,9 @@ static void test_land5_target_and_apply(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* 3b. 04.60.00 BUG #2/#3 real-Z8-shaped fixtures (3a6ec1c4.bin s=4/6) */
+/* 3b. 04.61.00 BUG #2/#3 real-Z8-shaped fixtures (3a6ec1c4.bin s=4/6) */
 /* ------------------------------------------------------------------ */
-static void test_rel0460_real_fixtures(void)
+static void test_rel0461_real_fixtures(void)
 {
     int32_t pts[10];
     uint8_t rgb[48u * 48u * 3u];
@@ -727,7 +760,7 @@ static void test_rel0460_real_fixtures(void)
     CHECK(z8p_b2_land5_apply(ctl, g_res) == 0,
           "mode1 class2 Animal applied a land5 writeback");
 
-    printf("R0460 real fixtures PASS s=4 REFINE (rec 1/P4 871/P0 512), "
+    printf("R0461 real fixtures PASS s=4 REFINE (rec 1/P4 871/P0 512), "
            "P1 1716x2232 (fpw 213/215), s=6 SYNTH upper-torso P4, "
            "P0>P1>P3 anchor, Animal untouched\n");
 }
@@ -1250,7 +1283,7 @@ int main(void)
     test_vis_any_all_subjects();
     test_gear2_class_cap();
     test_land5_target_and_apply();
-    test_rel0460_real_fixtures();
+    test_rel0461_real_fixtures();
     test_highres_track_and_synth();
     test_cpu1_cpu2_buffer_isolation();
     test_p0_standby();

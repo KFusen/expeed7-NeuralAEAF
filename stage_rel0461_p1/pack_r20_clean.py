@@ -44,14 +44,14 @@ BASE_MANIFEST = ROOT / "dist-birdref-af-r6" / "MANIFEST.json"
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
-PROBE_BIN = HERE.parent / "build_rel0460_p1" / "z8_probe_linked.bin"
-PROBE_LINK = HERE.parent / "build_rel0460_p1" / "z8_probe_link.json"
-PROBE_ASM = (HERE.parent / "build_rel0460_p1" /
-             "stage_rel0460_p1_asm_audit.json")
-PROBE_LINK_AUDIT = (HERE.parent / "build_rel0460_p1" /
-                    "stage_rel0460_p1_link_audit.json")
-OUT_DIR = ROOT / "dist-probe-0460-p1"
-OUT_NAME = "Z_8_0460.bin"
+PROBE_BIN = HERE.parent / "build_rel0461_p1" / "z8_probe_linked.bin"
+PROBE_LINK = HERE.parent / "build_rel0461_p1" / "z8_probe_link.json"
+PROBE_ASM = (HERE.parent / "build_rel0461_p1" /
+             "stage_rel0461_p1_asm_audit.json")
+PROBE_LINK_AUDIT = (HERE.parent / "build_rel0461_p1" /
+                    "stage_rel0461_p1_link_audit.json")
+OUT_DIR = ROOT / "dist-probe-0461-p1"
+OUT_NAME = "Z_8_0461.bin"
 
 EG_LEN = 81_807_711
 PACKAGE_BYTES = 99_051_117
@@ -71,10 +71,10 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 Z8AF_OFF = 0x00C9F688
 Z8AF_CALL = "5e92cf97"
-IDENTITY = "04.60.00"
+IDENTITY = "04.61.00"
 BASE_IDENTITY = "04.52.r6"
-EG_NAME = "eg2070_046000.bi"
-TEMP_EG_NAME = "eg2070_0460r1.bi"
+EG_NAME = "eg2070_046100.bi"
+TEMP_EG_NAME = "eg2070_0461r1.bi"
 BASE_EG_NAME = "eg2070_0452r6.bi"
 OFFICIAL_EG_NAME = "eg2070_0311b0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools",
@@ -85,9 +85,9 @@ EXPECTED_OFFICIAL_SHA = \
     "d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96"
 EXPECTED_PROBE_BYTES = 130_888
 EXPECTED_PROBE_SHA = \
-    "1130e1be0b9930a371aaad7bbd4b89e81db7899c6fe67372cb12522206a443a3"
+    "90a0c1ad381501a4c73da1a8c8e6dd0fdb5ee82532a16015011b95097d65e248"
 EXPECTED_PROBE_SPARE = 184
-EXPECTED_PROBE_INSNS = 15_041
+EXPECTED_PROBE_INSNS = 15_038
 EXPECTED_S2B_SHA = \
     "fe7c33deec249b6f3d8d977152acb33df758007cb5bc49d2c38f3d16299f94db"
 EXPECTED_S2B_BYTES = 1_543_726
@@ -364,12 +364,12 @@ def main() -> int:
     args = ap.parse_args()
     started = time.time()
 
-    require(args.out_dir.name == "dist-probe-0460-p1",
+    require(args.out_dir.name == "dist-probe-0461-p1",
             f"refusing unexpected output dir {args.out_dir}")
     # Idempotent rebuild: an existing release directory may be overwritten only
     # when it contains nothing but this packer's own known deliverables.
     if args.out_dir.exists() and any(args.out_dir.iterdir()):
-        allowed = {"Z_8_0460.bin", "MANIFEST.json", "packer_audit.json",
+        allowed = {"Z_8_0461.bin", "MANIFEST.json", "packer_audit.json",
                    "SHA256SUMS.txt", "RELEASE_NOTES.md"}
         names = {p.name for p in args.out_dir.iterdir()}
         require(names <= allowed,
@@ -529,15 +529,15 @@ def main() -> int:
     require(eg[Z8AF_OFF:Z8AF_OFF + 4].hex() == Z8AF_CALL, "z8af changed")
     # Public display version: the proven 04.52 base carries the exact Nikon
     # instruction triple at 0xEB29FC..0xEB2A08; the ONLY changing word is
-    # 0xEB2A04 (`mov w9, #0x32` -> `mov w9, #0x30`), i.e. "04.52" -> "04.60".
+    # 0xEB2A04 (`mov w9, #0x32` -> `mov w9, #0x31`), i.e. "04.52" -> "04.61".
     require(eg[0xEB29FC:0xEB2A08] == public_words("04.52"),
             "base public display version is not 04.52")
     require(struct.unpack_from("<I", base_eg, 0xEB2A04)[0] == 0x52800649,
             "base 0xEB2A04 is not mov w9,#0x32")
-    eg[0xEB29FC:0xEB2A08] = public_words("04.60")
-    require(eg[0xEB29FC:0xEB2A08] == public_words("04.60"),
-            "public display version is not 04.60")
-    require(struct.unpack_from("<I", eg, 0xEB2A04)[0] == 0x52800609,
+    eg[0xEB29FC:0xEB2A08] = public_words("04.61")
+    require(eg[0xEB29FC:0xEB2A08] == public_words("04.61"),
+            "public display version is not 04.61")
+    require(struct.unpack_from("<I", eg, 0xEB2A04)[0] == 0x52800629,
             "0xEB2A04 is not mov w9,#0x30")
     eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8] = IDENTITY.encode("ascii")
     eg[TRAILER_ID_OFF:TRAILER_ID_OFF + 8] = IDENTITY.encode("ascii")
@@ -638,13 +638,13 @@ def main() -> int:
     tmp.replace(out_path)
 
     manifest = {
-        "schema": "z8-probe-0460-p1/v1",
+        "schema": "z8-probe-0461-p1/v1",
         "status": "BUILT",
-        "stage": "REL0460_P1",
+        "stage": "REL0461_P1",
         "gate": "RELEASE_04_58_00_PEOPLE_EYE_SYNTH",
         "generated_at": datetime.now(timezone.utc).astimezone().isoformat(
             timespec="seconds"),
-        "variant": "REL0460-R1-PEOPLE-EYE-SYNTH",
+        "variant": "REL0461-R1-PEOPLE-EYE-SYNTH",
         "identity": IDENTITY,
         "control_size": 0x2000,
         "eg_name": EG_NAME,
@@ -665,7 +665,7 @@ def main() -> int:
             "T/8 shadow depth voting, raw-error coasting and Animal Slim; "
             "04.54.01 adds all-subject visual sync, class-capped Gear 2, "
             "mode-0-only land5 eye writeback and the CPU1-exclusive 1:1 "
-            "96x64 highres rescue; 04.60.00 adds Layer-3 People-eye "
+            "96x64 highres rescue; 04.61.00 adds Layer-3 People-eye "
             "anti-tree-peeking: proactive No-P4 P4 synthesis from P3/P0 with "
             "a 3-zone upper-P0 peek scan, a pure-integer anti-tree-bark eye "
             "visibility gate, relaxed +-35%/2x P4 refine, immediate Hook #7 "
@@ -682,7 +682,7 @@ def main() -> int:
             "second_cave_bytes_written": 0,
         },
         "outputs": {
-            "Z_8_0460.bin": {
+            "Z_8_0461.bin": {
                 "path": str(OUT_DIR / OUT_NAME),
                 "bytes": PACKAGE_BYTES,
                 "sha256": sha(new_raw),
@@ -744,7 +744,7 @@ def main() -> int:
         },
         "p0_autosleep": {
             "identity": IDENTITY,
-            "public_display": "04.60",
+            "public_display": "04.61",
             "no_at_s1e1r": True,
             "no_par_el1": True,
             "null_safe_l2_buf_ptr": True,
@@ -846,7 +846,7 @@ def main() -> int:
     require(len(manifest["models"]) == 7, "expected 7 models")
 
     audit = {
-        "schema": "z8-probe-0460-p1-packer-audit/v1",
+        "schema": "z8-probe-0461-p1-packer-audit/v1",
         "status": "PASS",
         "package_bytes": len(new_raw),
         "package_sha256": sha(new_raw),
@@ -877,10 +877,10 @@ def main() -> int:
         "card_logs_compiled_out": True,
         "release_no_card_logs": True,
         "card_path_strings_in_probe": 0,
-        "public_display_version": "04.60",
+        "public_display_version": "04.61",
         "public_version_words": [f"{w:08x}" for w in
                                  struct.unpack("<3I",
-                                               public_words("04.60"))],
+                                               public_words("04.61"))],
         "b2p_serializer_linked": False,
         "p0_no_at_s1e1r": asm_audit["elf"]["at_s1e1r_count"] == 0,
         "p0_no_par_el1": asm_audit["elf"]["par_el1_count"] == 0,
@@ -901,50 +901,57 @@ def main() -> int:
         json.dumps(audit, indent=2) + "\n", encoding="utf-8")
     (args.out_dir / "SHA256SUMS.txt").write_text(
         f"{sha(new_raw)}  {OUT_NAME}\n", encoding="utf-8")
-    notes = f"""# Z8 04.60.00 People-Eye 抗树干偷窥发布 — 发布说明
+    notes = f"""# Z8 04.61.00 People-Eye 类型无关修复 — 发布说明
 
 > 版本标识：`{IDENTITY}`（运行时 + 包尾部双重身份）
-> 公开展示版本：`C 4.60`
+> 公开展示版本：`C 4.61`
 > EG 模块名：`{EG_NAME}`
 > 包大小：**{len(new_raw):,} 字节**
 > 包 SHA-256：`{sha(new_raw)}`
 > 探针：{len(probe):,} 字节，SHA-256 `{sha(probe)}`
-> 构建基线：`selftrain/rel_0456_r1/`（04.56.00，真实 Z8 验证），
-> 全新隔离克隆到 `selftrain/rel_0460_p1/stage_rel0460_p1/`
+> 构建基线：`selftrain/rel_0460_p1/`（04.60.00，真实 Z8 验证），
+> 全新隔离克隆到 `selftrain/rel_0461_p1/stage_rel0461_p1/`
 
 ## 1. 本版定位
 
-本版 **100% 保留 04.56.00** 的 P0 TCB/自动休眠热修复、R19 Bird Slim
+本版 **100% 保留 04.60.00** 的 P0 TCB/自动休眠热修复、R19 Bird Slim
 NEON 与 Hook #7/#8、R20 全主体同步 + Gear 2 类别上限 + 1:1 96x64
 远距小体救援、Hook #4 `0x40E0E810` 静态 AF-C 伺服、Hook #9
-`0x40E0EB30` 单帧反向制动。钩子总数严格为 **9**，钩子站点与
-04.56.00 完全一致。
+`0x40E0EB30` 单帧反向制动，以及 People 眼位 REFINE/SYNTH 全链路。
+钩子总数严格为 **9**，钩子站点与 04.60.00 完全一致。
 
-新增的 3 项升级全部限定 People（`mode == 0`），`land5 mode1 == 0`
-不变量严格保持：
+**唯一的功能性改动**：删除了 People `land5` 路径上继承自 Bird 的
+`rec.type == 2` 门。用户真实 Z8 04.60.00 `Z8BRPPL.BIN`
+（`writes=1, crc32_ok=True`）证明：
 
-1. **无 P4 主动合成 P4**：People NPU 只有 P3（头/半脸）或 P0
-   （身体/肩部）而没有活跃 P4 眼框时，在 48x48 land5 裁剪上用
-   纯整数抗树皮可见度评分选择真实人眼，并合成完整 12 字节 P4。
-   P3 缺失时从 P0 顶部 25% 构造头带 ROI，并按中心/左边缘/右边缘
-   3 个区域轮换扫描，专门覆盖“人躲在中央树干后、两侧露肩”的场景。
-2. **抗树皮人眼可见度门**：5x5 亮度块 `grad_y >= 180` 且
-   `grad_y*4 >= grad_x*3`。水平眼/眉/虹膜/巩膜结构通过；垂直树皮
-   沟槽与平坦模糊被拒绝，绝不产生假眼框。
-3. **Hook #7 People 中心眼 x3 权重**：`vis_class == 1` 时精确中心
-   3x3 单元格获得 +2 支撑（8 -> 24 分），非中心簇扣 8 分，使
-   2 格中心眼簇（32 分）必胜 3 格邻近树干簇（16 分）；Bird
-   (`vis_class == 2`) 与其它类别逐位保持 04.56.00 行为。
+- `mode1_ppl_calls = 758`、`land5_runs = 462`、`p4_native_hits = 419`；
+- 8 个 trace 槽位全部是真实人脸/人眼
+  （`cls=1, rec_score=729, P0=1050x924, P3/P4=192x192`），
+  且全部以 `action=11 early_gate_fail`、`anchor=4` 结束；
+- 由排除法，`419/419` 真实 People 帧只被 `rec.type != 2` 拒绝。
 
-其它 People 改进：
+04.61.00 在以下三处移除该门（People 只由 `mode <= 1 && cls == 1 &&
+valid != 0` 准入）：
 
-- `z8p_b2_land5_apply` Path A 由脆弱精确相等改为 **±35% 尺寸容差**
-  与 **2x 位置漂移容差**，保留 150 ms 新鲜度与 45% 限幅；
-- Path B 一次写入完整 P4（`cx|cy<<16`、`w|h<<16`、`score|flag=0`），
-  `eye_score = max(rec_score, 400)`；
-- `z8p_b2_people_tap` 在 apply 返回 1 的**同一帧**立即重新调用
-  `z8p_b2_vis_any()`，Hook #7 的 17x29 网格当帧对准新眼位；
-  `z8p_b2_vis_any` 对 People 采用 P4 > P3 > P0 优先级。
+1. `z8p_b2_test_land5_target()`（原 2403 行）；
+2. `b2_land5_publish()` 共享早退门（原 2560 行）；
+3. `z8p_b2_land5_apply()`（原 2735 行）。
+
+以下门槛全部保留：有效分 `max(rec+0x1C, P4.score) >= 150`、
+活跃 P4 >= 24x24、anchor `6..512` 预览像素带、完整 8256x5504
+全传感器裁剪边界、60 ms 新鲜度、45% 限幅。
+
+**Bird / Animal 完全不动**：`mode == 2`、`rec.type == 2`、
+`z8p_r19_animal_is_active`、`b2_record_eligible`、`b2_swap_rule`、
+`r20hr` 均保持原样。`cls == 6`（idle background）由
+`cls == 1 && valid != 0` 排除；`mode == 1, cls == 2`（Animal）由
+`cls == 1` 排除。
+
+`Z8BRPPL.BIN` 的 trace 槽位新增真实证据（布局仍是精确 4,096 B）：
+
+- `0x38`（原硬编码 0）：`rec.type` = `*(u32 *)(snap + 0x20)`；
+- `0x3C`（原硬编码 0）：`rec.valid` = `*(u32 *)(snap + 0x28)`；
+- 文件头 `fw_tag = "04.61.00"`。
 
 ## 2. 第一 128 KiB cave 预算
 
@@ -953,10 +960,7 @@ NEON 与 Hook #7/#8、R20 全主体同步 + Gear 2 类别上限 + 1:1 96x64
 - 余量：**{PROBE_RESERVE - len(probe):,} B**
 - 第二 128 KiB `0x40BC0000..0x40BE0000`：**0 B 写入**
 - `sizeof(z8p_control_t) == 0x2000` 精确不变，所有既有偏移不变
-- 为保持预算，release-only 的 `Z8BR_B2P.BIN` 诊断环序列化被裁剪：
-  `b2_capture_people` 的 16 槽诊断环与 `b2_cand26_record` 的
-  26 槽索引/快照环在 release 下只保留计数器递增；所有 live AF/AI
-  逻辑、land5 记录计数器与 Part B/Host 检查保持 100% 通过。
+- 删除 3 个门后指令数由 15,041 降至 15,038，镜像仍为 130,888 B
 
 ## 3. 安全不变量
 
@@ -967,25 +971,26 @@ NEON 与 Hook #7/#8、R20 全主体同步 + Gear 2 类别上限 + 1:1 96x64
 - 无 writable `.data` / `.bss`；
 - R19/R20/static-AF/R22 对象 `sdiv/udiv = 0`；
 - CPU1/CPU2 指针隔离 PASS；
-- 卡上 0 个 Z8BR 文件 / 0 字节。
+- 第二 128 KiB 0 字节写入，`boot_edits == 0`。
 
 ## 4. 验证门（全部 PASS）
 
-- Host ASan+UBSan+LSan：核心、AF+L2、P0、R20、R22、release 零卡日志；
-  新增 anti-bark 可见度、P3/P0 无 P4 合成、3 区 P0 轮换、Path A
-  ±35%/2x、12 字节 P4 回写、同帧 vis 刷新、People x3 与 Bird 不变。
-- NEON：Host + aarch64 真实 NEON `max_abs_diff == 0`。
-- 汇编/链接/隔离/独立固件校验全部 PASS。
-- QEMU Part B EL1：真实链接探针执行 04.60.00 三项升级及全部
-  04.56.00 继承检查。
-- QEMU Part C 全 RTOS（`--seconds 35`，fresh card）：3 核 SMP、
-  0 异常、`fsck_exit == 0`、卡上 0 Z8BR 文件/字节。
+- 完整干净构建：编译、链接、ASM/链接审计、全部 Host
+  ASan/UBSan/LSan 套件；
+- 新增 host + QEMU Part B EL1 类型无关测试：People `REFINE_P4` /
+  `SYNTH_P4` 在 `rec.type = 0/1/2/3/7` 时全部成功，
+  `cls == 2` 与 `valid == 0` 仍然拒绝；
+- trace 槽位 `type=` / `valid=` 解码由 `parse_z8brppl.py` 输出；
+- NEON：Host + aarch64 真实 NEON `max_abs_diff == 0`；
+- QEMU Part C 全 RTOS（`--seconds 35`，fresh card）：
+  `fsck_exit == 0`、3 核 SMP、0 异常、仅新增 `Z8BRPPL.BIN`；
+- 独立固件校验：9 钩子、0 boot edit、99,051,117 B 精确。
 
 ## 5. 发布物
 
 ```
-dist-probe-0460-p1/
-  Z_8_0460.bin
+dist-probe-0461-p1/
+  Z_8_0461.bin
   SHA256SUMS.txt
   MANIFEST.json
   packer_audit.json
@@ -993,7 +998,7 @@ dist-probe-0460-p1/
 ```
 """
     (args.out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
-    print(f"04.60.00 packed: {out_path} bytes={len(new_raw)} "
+    print(f"04.61.00 packed: {out_path} bytes={len(new_raw)} "
           f"sha256={sha(new_raw)}")
     print(f"probe={len(probe)} spare={PROBE_RESERVE - len(probe)} "
           f"hooks={len(HOOKS)} contract={contract.get('status')}")

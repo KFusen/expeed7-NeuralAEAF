@@ -82,24 +82,24 @@ HOOK6_SRC = HERE / "r20_clean_partB_hook7.S"
 START_SRC = HERE / "r20_clean_partB_start.S"
 SERVO_SRC = HERE / "src" / "stage_r21_servo.S"
 REV_SRC = HERE / "src" / "stage_r22_rev.S"
-MOCK_BIN = HERE.parent / "build_rel0460_p1" / "mock" / "z8_probe_linked.bin"
-MOCK_LINK = HERE.parent / "build_rel0460_p1" / "mock" / "z8_probe_link.json"
+MOCK_BIN = HERE.parent / "build_rel0461_p1" / "mock" / "z8_probe_linked.bin"
+MOCK_LINK = HERE.parent / "build_rel0461_p1" / "mock" / "z8_probe_link.json"
 L2_PARSER = HERE / "src" / "parse_l2af.py"
 AF_PARSER = HERE / "src" / "parse_z8br_af6b.py"
 B2_PARSER = HERE / "parse_b2p.py"
 CR1_SRC = HERE.parent / "real_z8_capture_04_crop_c4" / "Z8BR_CR1.BIN"
 CROP_X0 = 494
 CROP_Y0 = 288
-FIRMWARE = ROOT / "dist-probe-0460-p1" / "Z_8_0460.bin"
-MANIFEST = ROOT / "dist-probe-0460-p1" / "MANIFEST.json"
+FIRMWARE = ROOT / "dist-probe-0461-p1" / "Z_8_0461.bin"
+MANIFEST = ROOT / "dist-probe-0461-p1" / "MANIFEST.json"
 FW_BYTES = 99_051_117
 FW_SHA = ""   # validated against MANIFEST.json at run time
 PROBE_BYTES = 0
 PROBE_SHA = ""
 # Production (non-mock) release probe pinned by pack_r20_clean.py.
 PROD_PROBE_BYTES = 130_888
-PROD_PROBE_SHA = "1130e1be0b9930a371aaad7bbd4b89e81db7899c6fe67372cb12522206a443a3"
-PROD_PROBE_INSNS = 15_041
+PROD_PROBE_SHA = "90a0c1ad381501a4c73da1a8c8e6dd0fdb5ee82532a16015011b95097d65e248"
+PROD_PROBE_INSNS = 15_038
 
 CONTROL_VA = 0xA101D4000
 STATUS_VA = 0xA1021A800
@@ -207,6 +207,9 @@ S = {
     "r460_mode1_people_runs": 1099, "r460_mode1_animal_zero": 1100,
     "r460_p0_priority": 1101, "r460_early_trace": 1102,
     "r460_mode1_counter": 1103,
+    "r461_refine_types": 1104, "r461_synth_types": 1105,
+    "r461_animal_reject": 1106, "r461_valid0_reject": 1107,
+    "r461_trace_type": 1108,
     "p0_tcb_50": 911, "p0_tcb_live": 912, "p0_tcb_dead": 913,
     "p0_hb_live": 914, "p0_hb_frozen_dead": 915,
     "p0_lv_t9_keep": 918, "p0_lv_adapt_writes": 919,
@@ -829,8 +832,8 @@ def main() -> int:
     fw = FIRMWARE.read_bytes()
     if (len(fw) != FW_BYTES or
             sha(fw) != manifest["package"]["sha256"] or
-            manifest.get("identity") != "04.60.00"):
-        raise SystemExit("04.60.00 firmware identity mismatch")
+            manifest.get("identity") != "04.61.00"):
+        raise SystemExit("04.61.00 firmware identity mismatch")
     link = json.loads(MOCK_LINK.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     probe = MOCK_BIN.read_bytes()
@@ -873,8 +876,8 @@ def main() -> int:
     ]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True)
-    report = {"schema": "z8-probe-0460-p1-partB/v1",
-              "status": "FAIL", "stage": "REL0460_P1_PEOPLE_EYE", "part": "B"}
+    report = {"schema": "z8-probe-0461-p1-partB/v1",
+              "status": "FAIL", "stage": "REL0461_P1_PEOPLE_EYE", "part": "B"}
     guard = {"tripped": None}
     stop_guard = threading.Event()
     qlog = out / "qemu-debug.log"
@@ -1560,7 +1563,7 @@ def main() -> int:
                         "z8_probe_elf.disasm.txt")
         disasm_hits = []
         disasm_present = 0
-        build_dir = HERE.parent / "build_rel0460_p1"
+        build_dir = HERE.parent / "build_rel0461_p1"
         for name in disasm_names:
             p = build_dir / name
             if p.exists() and p.stat().st_size > 4_000:
@@ -1870,6 +1873,15 @@ def main() -> int:
         checks["r460_p0_over_p3_crop"] = int(st["r460_p0_priority"]) == 1
         checks["r460_early_trace_slot"] = int(st["r460_early_trace"]) == 1
         checks["r460_mode1_ppl_counter"] = int(st["r460_mode1_counter"]) == 1
+        checks["r461_people_type_agnostic_refine"] = (
+            int(st["r461_refine_types"]) == 1)
+        checks["r461_people_type_agnostic_synth"] = (
+            int(st["r461_synth_types"]) == 1)
+        checks["r461_animal_and_valid0_still_reject"] = (
+            int(st["r461_animal_reject"]) == 1 and
+            int(st["r461_valid0_reject"]) == 1)
+        checks["r461_trace_logs_live_type_valid"] = (
+            int(st["r461_trace_type"]) == 1)
         checks["r20_highres_track"] = int(st["r20_track"]) == 1
         checks["r20_highres_prev_synth"] = int(st["r20_synth"]) == 3
         checks["r20_highres_step_ran"] = (int(st["r20_step"]) & 2) == 2

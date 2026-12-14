@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""parse_z8brppl.py -- Nikon Z8 04.60.00 portrait probe parser.
+"""parse_z8brppl.py -- Nikon Z8 04.61.00 portrait probe parser.
 
 Parses the dedicated 4,096-byte ``Z8BRPPL.BIN`` produced by the
 ``Z8P_PPL_PROBE_ENABLED`` build (magic ``Z8PPL001``).
@@ -13,7 +13,7 @@ Header (0x000..0x100), little-endian:
     0x000  char[8]  magic "Z8PPL001"
     0x008  u32      version (1)
     0x00C  u32      header_bytes (0x100)
-    0x010  char[8]  fw_tag "04.60.00"
+    0x010  char[8]  fw_tag "04.61.00"
     0x018  u32      cntfrq
     0x01C  u32      mode1_ppl_calls (was reserved; same offset/size)
     0x020  u64      boot_cv
@@ -70,8 +70,8 @@ Slot:
     0x0C u32 rec_score    0x10 u32 w8_hdr     0x14 u32 anchor_slot
     0x18 u32 action       0x1C u32 grad_y0    0x20 u32 grad_y1
     0x24 u32 age_ms       0x28 i32 dx         0x2C i32 dy
-    0x30 u32 eye_x        0x34 u32 eye_y      0x38 u32 anchor_cx
-    0x3C u32 anchor_cy    0x40 u32 anchor_w   0x44 u32 anchor_h
+    0x30 u32 eye_x        0x34 u32 eye_y      0x38 u32 rec.type
+    0x3C u32 rec.valid    0x40 u32 anchor_w   0x44 u32 anchor_h
     0x48 u16[4][6] raw P0,P1,P3,P4 {cx,cy,w,h,score,flag}
     0x78 36 B zero pad
 
@@ -87,7 +87,7 @@ import struct
 
 SIZE = 4096
 MAGIC = b"Z8PPL001"
-FW_TAG = b"04.60.00"
+FW_TAG = b"04.61.00"
 HDR = {
     "version": 0x008, "header_bytes": 0x00C, "cntfrq": 0x018,
     "mode1_ppl_calls": 0x01C,
@@ -124,7 +124,7 @@ SLOT_FIELDS = (
     ("rec_score", "u32"), ("w8_hdr", "u32"), ("anchor_slot", "u32"),
     ("action", "u32"), ("grad_y0", "u32"), ("grad_y1", "u32"),
     ("age_ms", "u32"), ("dx", "i32"), ("dy", "i32"), ("eye_x", "u32"),
-    ("eye_y", "u32"), ("anchor_cx", "u32"), ("anchor_cy", "u32"),
+    ("eye_y", "u32"), ("type", "u32"), ("valid", "u32"),
     ("anchor_w", "u32"), ("anchor_h", "u32"),
 )
 PART_NAMES = ("P0", "P1", "P3", "P4")
@@ -223,7 +223,8 @@ def main() -> int:
           f"trace_slots={len(doc['trace'])}")
     for s in doc["trace"]:
         print(f"    b{s['bucket']} s{s['slot']} {s['action_name']:15s} "
-              f"t={s['tick_ms']} cls={s['cls']} anchor={s['anchor_slot']} "
+              f"t={s['tick_ms']} cls={s['cls']} type={s['type']} "
+              f"valid={s['valid']} anchor={s['anchor_slot']} "
               f"rec={s['rec_score']} eye={s['eye_x']},{s['eye_y']} "
               f"d=({s['dx']},{s['dy']}) P4="
               f"{s['boxes']['P4']['cx']},{s['boxes']['P4']['cy']} "
