@@ -101,13 +101,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0471-60hz" / "MANIFEST.json"
-LINK_JSON = HERE.parent / "build_rel0471_60hz" / "z8_probe_link.json"
+MANIFEST = ROOT / "dist-probe-0472-tree-ppl" / "MANIFEST.json"
+LINK_JSON = HERE.parent / "build_rel0472_tree_ppl" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.71.00"
+IDENTITY = "04.72.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -626,15 +626,15 @@ def gdb_reg_hex(g, index: int) -> str:
 
 
 def call_guest_hook(g, hook_va: int, x0: int, x1: int):
-    """Call a probe function from a stopped CPU and return at the saved PC.
+    """Call a probe function on pinned CPU0 (thread:01) and return cleanly.
 
-    All x0..x30, PC and CPSR are saved through the GDB stub, the target
-    function is entered with x0/x1, and a temporary breakpoint at the saved
-    PC catches the normal `ret`.  The hook is compiled -mgeneral-regs-only
-    and touches only the probe's private control page, so no camera buffer is
-    modified.  Every register is restored before the VM is resumed.
+    All x0..x30, PC and CPSR of CPU0 are saved through the GDB stub, DAIF is
+    masked during the call, and LR points at PROBE_VA (z8_probe_entry, an
+    unused 4-byte stub never executed by any RTOS thread) so CPU1/2/3 can
+    never collide on the hardware breakpoint.
     """
-    g.rsp("Hg0")
+    bp_va = PROBE_VA
+    g.rsp("Hg1")
     saved = {i: gdb_reg_hex(g, i) for i in range(31)}
     saved_pc_hex = gdb_reg_hex(g, 32)
     saved_cpsr_hex = gdb_reg_hex(g, 33)
@@ -643,27 +643,31 @@ def call_guest_hook(g, hook_va: int, x0: int, x1: int):
         raise RuntimeError("GDB saved PC is zero")
     removed = False
     try:
-        g.rsp(f"Z1,{saved_pc:x},4")
+        g.rsp(f"Z1,{bp_va:x},4")
         g.rsp(f"P0={x0.to_bytes(8, 'little').hex()}")
         g.rsp(f"P1={x1.to_bytes(8, 'little').hex()}")
-        g.rsp(f"P1e={saved_pc.to_bytes(8, 'little').hex()}")
+        g.rsp(f"P1e={bp_va.to_bytes(8, 'little').hex()}")
+        cpsr = int.from_bytes(bytes.fromhex(saved_cpsr_hex), "little")
+        g.rsp(f"P21={(cpsr | 0x3C0).to_bytes(8, 'little').hex()}")
         g.rsp(f"P20={hook_va.to_bytes(8, 'little').hex()}")
         stop = g.rsp("c", expect_ok=False, accept_stop=True)
         if not (stop.startswith("T") or stop.startswith("S")):
             raise RuntimeError(f"hook call did not stop at breakpoint: {stop!r}")
-        g.rsp(f"z1,{saved_pc:x},4")
+        g.rsp(f"z1,{bp_va:x},4")
         removed = True
+        g.rsp("Hg1")
         pc_now = int.from_bytes(bytes.fromhex(gdb_reg_hex(g, 32)), "little")
-        if pc_now != saved_pc:
+        if pc_now != bp_va:
             raise RuntimeError(
-                f"hook returned to {pc_now:#x}, expected {saved_pc:#x}")
+                f"hook returned to {pc_now:#x}, expected {bp_va:#x} (stop={stop!r})")
         return stop
     finally:
         if not removed:
             try:
-                g.rsp(f"z1,{saved_pc:x},4")
+                g.rsp(f"z1,{bp_va:x},4")
             except Exception:
                 pass
+        g.rsp("Hg1")
         for index, value in saved.items():
             g.rsp(f"P{index:x}={value}")
         g.rsp(f"P20={saved_pc_hex}")
@@ -671,8 +675,9 @@ def call_guest_hook(g, hook_va: int, x0: int, x1: int):
 
 
 def call_guest_ret(g, fn_va: int, x0: int = 0, x1: int = 0) -> int:
-    """Call a tiny leaf function from a stopped CPU and return x0."""
-    g.rsp("Hg0")
+    """Call a tiny leaf function on pinned CPU0 (thread:01) and return x0."""
+    bp_va = PROBE_VA
+    g.rsp("Hg1")
     saved = {i: gdb_reg_hex(g, i) for i in range(31)}
     saved_pc_hex = gdb_reg_hex(g, 32)
     saved_cpsr_hex = gdb_reg_hex(g, 33)
@@ -681,28 +686,32 @@ def call_guest_ret(g, fn_va: int, x0: int = 0, x1: int = 0) -> int:
         raise RuntimeError("GDB saved PC is zero")
     removed = False
     try:
-        g.rsp(f"Z1,{saved_pc:x},4")
+        g.rsp(f"Z1,{bp_va:x},4")
         g.rsp(f"P0={x0.to_bytes(8, 'little').hex()}")
         g.rsp(f"P1={x1.to_bytes(8, 'little').hex()}")
-        g.rsp(f"P1e={saved_pc.to_bytes(8, 'little').hex()}")
+        g.rsp(f"P1e={bp_va.to_bytes(8, 'little').hex()}")
+        cpsr = int.from_bytes(bytes.fromhex(saved_cpsr_hex), "little")
+        g.rsp(f"P21={(cpsr | 0x3C0).to_bytes(8, 'little').hex()}")
         g.rsp(f"P20={fn_va.to_bytes(8, 'little').hex()}")
         stop = g.rsp("c", expect_ok=False, accept_stop=True)
         if not (stop.startswith("T") or stop.startswith("S")):
             raise RuntimeError(f"leaf call did not stop: {stop!r}")
-        g.rsp(f"z1,{saved_pc:x},4")
+        g.rsp(f"z1,{bp_va:x},4")
         removed = True
+        g.rsp("Hg1")
         pc_now = int.from_bytes(bytes.fromhex(gdb_reg_hex(g, 32)), "little")
-        if pc_now != saved_pc:
+        if pc_now != bp_va:
             raise RuntimeError(
-                f"leaf returned to {pc_now:#x}, expected {saved_pc:#x}")
+                f"leaf returned to {pc_now:#x}, expected {bp_va:#x} (stop={stop!r})")
         raw = bytes.fromhex(gdb_reg_hex(g, 0))
         return int.from_bytes(raw, "little")
     finally:
         if not removed:
             try:
-                g.rsp(f"z1,{saved_pc:x},4")
+                g.rsp(f"z1,{bp_va:x},4")
             except Exception:
                 pass
+        g.rsp("Hg1")
         for index, value in saved.items():
             g.rsp(f"P{index:x}={value}")
         g.rsp(f"P20={saved_pc_hex}")
@@ -710,8 +719,9 @@ def call_guest_ret(g, fn_va: int, x0: int = 0, x1: int = 0) -> int:
 
 
 def call_guest_ret_args(g, fn_va: int, args) -> int:
-    """Call a short function from a stopped CPU with x0..x3 preset."""
-    g.rsp("Hg0")
+    """Call a short function on pinned CPU0 (thread:01) with x0..x3 preset."""
+    bp_va = PROBE_VA
+    g.rsp("Hg1")
     saved = {i: gdb_reg_hex(g, i) for i in range(31)}
     saved_pc_hex = gdb_reg_hex(g, 32)
     saved_cpsr_hex = gdb_reg_hex(g, 33)
@@ -720,28 +730,32 @@ def call_guest_ret_args(g, fn_va: int, args) -> int:
         raise RuntimeError("GDB saved PC is zero")
     removed = False
     try:
-        g.rsp(f"Z1,{saved_pc:x},4")
+        g.rsp(f"Z1,{bp_va:x},4")
         for i, value in enumerate(args[:4]):
             g.rsp(f"P{i}={int(value).to_bytes(8, 'little').hex()}")
-        g.rsp(f"P1e={saved_pc.to_bytes(8, 'little').hex()}")
+        g.rsp(f"P1e={bp_va.to_bytes(8, 'little').hex()}")
+        cpsr = int.from_bytes(bytes.fromhex(saved_cpsr_hex), "little")
+        g.rsp(f"P21={(cpsr | 0x3C0).to_bytes(8, 'little').hex()}")
         g.rsp(f"P20={fn_va.to_bytes(8, 'little').hex()}")
         stop = g.rsp("c", expect_ok=False, accept_stop=True)
         if not (stop.startswith("T") or stop.startswith("S")):
             raise RuntimeError(f"leaf call did not stop: {stop!r}")
-        g.rsp(f"z1,{saved_pc:x},4")
+        g.rsp(f"z1,{bp_va:x},4")
         removed = True
+        g.rsp("Hg1")
         pc_now = int.from_bytes(bytes.fromhex(gdb_reg_hex(g, 32)), "little")
-        if pc_now != saved_pc:
+        if pc_now != bp_va:
             raise RuntimeError(
-                f"leaf returned to {pc_now:#x}, expected {saved_pc:#x}")
+                f"leaf returned to {pc_now:#x}, expected {bp_va:#x} (stop={stop!r})")
         raw = bytes.fromhex(gdb_reg_hex(g, 0))
         return int.from_bytes(raw, "little")
     finally:
         if not removed:
             try:
-                g.rsp(f"z1,{saved_pc:x},4")
+                g.rsp(f"z1,{bp_va:x},4")
             except Exception:
                 pass
+        g.rsp("Hg1")
         for index, value in saved.items():
             g.rsp(f"P{index:x}={value}")
         g.rsp(f"P20={saved_pc_hex}")
@@ -812,8 +826,8 @@ def make_r2_bird_ctx(variant: int = 0):
 
 
 def call_hook_site(g, hook_va: int, resume_va: int, regs: dict, sp: int):
-    """Execute a real hook body from a stopped CPU and stop at its resume."""
-    g.rsp("Hg0")
+    """Execute a real hook body on pinned CPU0 (thread:01) and stop at resume."""
+    g.rsp("Hg1")
     saved = {i: gdb_reg_hex(g, i) for i in range(31)}
     saved_sp = gdb_reg_hex(g, 31)
     saved_pc_hex = gdb_reg_hex(g, 32)
@@ -833,10 +847,11 @@ def call_hook_site(g, hook_va: int, resume_va: int, regs: dict, sp: int):
             raise RuntimeError(f"hook {hook_va:#x} did not stop: {stop!r}")
         g.rsp(f"z1,{resume_va:x},4")
         removed = True
+        g.rsp("Hg1")
         pc = int.from_bytes(bytes.fromhex(gdb_reg_hex(g, 32)), "little")
         if pc != resume_va:
             raise RuntimeError(
-                f"hook stopped at {pc:#x}, expected {resume_va:#x}")
+                f"hook stopped at {pc:#x}, expected {resume_va:#x} (stop={stop!r})")
         observed = {i: int.from_bytes(bytes.fromhex(gdb_reg_hex(g, i)),
                                       "little") for i in range(31)}
         return {"stop": stop, "pc": hex(pc), "regs": observed}
@@ -846,6 +861,7 @@ def call_hook_site(g, hook_va: int, resume_va: int, regs: dict, sp: int):
                 g.rsp(f"z1,{resume_va:x},4")
             except Exception:
                 pass
+        g.rsp("Hg1")
         for index, value in saved.items():
             g.rsp(f"P{index:x}={value}")
         g.rsp(f"P1f={saved_sp}")
@@ -1082,6 +1098,43 @@ def inject_np2k_dual(g, symbols: dict, read_cv_va: int):
             "cls_hits_20": list(g.read_bytes(dual + 0x2B6, 8)),
             "diag_flags": u32(g.read_bytes(dual + 0x2C4, 4), 0),
         }
+
+        # 04.72 live EL1 upstream IPU-700 5-bucket injection via H1 -> H2(x0).
+        up_ctx_va = arena + 0x5000  # 0xA101D1000..0xA101D39FF (< 0xA101D4000)
+        qtest_write_bytes(g, up_ctx_va, bytes(0x2A00))
+        qtest_write_bytes(g, up_ctx_va + 0x58, struct.pack("<Q", frame_va))
+        qtest_write_bytes(g, cfg_va + 0x2C94, struct.pack("<I", 2))
+        qtest_write_bytes(g, up_ctx_va + 0x28, struct.pack("<I", 0x700))
+        h2_arg_va = up_ctx_va + 0x29A8
+        qtest_write_bytes(g, h2_arg_va + 0x10, struct.pack("<HH", 384, 256))
+        qtest_write_bytes(g, h2_arg_va + 0x20, struct.pack("<qqq", 0, 0, 1024))
+        qtest_write_bytes(g, h2_arg_va + 0x40, struct.pack("<Q", up_ctx_va + 0x60))
+        qtest_write_bytes(g, up_ctx_va + 0x60 + 4 * 0x148 + 0x144, struct.pack("<H", 850))
+        qtest_write_bytes(g, up_ctx_va + 0x60 + 5 * 0x148 + 0x144, struct.pack("<H", 850))
+        call_hook_site(g, 0x40FEBA20, 0x40FEBA24,
+                       {19: up_ctx_va, 21: x21_va}, B2_STACK_TOP)
+        # Tree-occluded person: REye(cls 1, 380) + Head(cls 9, 420) + RShoulder(cls 6, 350).
+        qtest_write_bytes(g, box1f_va, struct.pack(
+            "<18H",
+            192, 120, 10, 8, 380, 1,
+            196, 122, 32, 34, 420, 9,
+            212, 156, 20, 18, 350, 6))
+        qtest_write_bytes(g, desc1f_va, struct.pack("<H6xQ", 3, box1f_va))
+        qtest_write_bytes(g, np2k + 0x3F0, struct.pack("<I", 1))
+        call_hook_site(g, 0x40FE76A8, 0x40FE76AC,
+                       {0: h2_arg_va}, B2_STACK_TOP)
+        up_done0 = g.read_bytes(up_ctx_va + 0x26D0, 1)[0]
+        up_done4 = g.read_bytes(up_ctx_va + 0x26D4, 1)[0]
+        up_bkt_cnts = [
+            u32(g.read_bytes(up_ctx_va + 0x60 + k * 0x148 + 0x140, 4), 0)
+            for k in (0, 1, 2, 4, 5)]
+        up_pose = list(struct.unpack("<HxxIH", g.read_bytes(up_ctx_va + 0x2780, 10)))
+        upstream_obs = {
+            "done0": up_done0,
+            "done4": up_done4,
+            "bkt_cnts": up_bkt_cnts,
+            "pose_guard": up_pose,
+        }
     finally:
         for off, orig in saved_np2k.items():
             qtest_write_bytes(g, np2k + off, orig)
@@ -1105,6 +1158,7 @@ def inject_np2k_dual(g, symbols: dict, read_cv_va: int):
         "h1_expect_cfg": hex(cfg_va),
         "diag": diag,
         "fuse": fuse_obs,
+        "upstream": upstream_obs,
     }
 
 
@@ -1629,7 +1683,7 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0471-60hz" / "Z_8_0471.bin")
+                    default=ROOT / "dist-probe-0472-tree-ppl" / "Z_8_0472.bin")
     ap.add_argument("--card", type=pathlib.Path, required=True)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
@@ -1648,11 +1702,11 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0471.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0472.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0471.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0472.bin"]["sha256"]))
 
     stock_seed = None
     if args.fresh_card:
@@ -1708,7 +1762,7 @@ def main() -> int:
             print(f"half-press phase skipped: {exc!r}", flush=True)
         g.qmp.command("stop")
         ctl = control_dict(g.read_bytes(CONTROL_VA, 0x4000))
-        # 04.71 Pure Hardware NPU+IPU: CPU1 service task + L2 must be alive;
+        # 04.72 Pure Hardware NPU+IPU: CPU1 service task + L2 must be alive;
         # CPU2 VetoNet is intentionally NEVER spawned (0 CPU neural networks!).
         for _ in range(40):
             if (ctl["worker_alive"] == 1 and ctl["slim_alive"] == 1 and
@@ -1956,13 +2010,21 @@ def main() -> int:
             np2k_dual_obs["fuse"]["bird_p3"][1] == 2752 and
             np2k_dual_obs["fuse"]["stats"][2] >= 1 and
             np2k_dual_obs["fuse"]["stats"][11] >= 1),
+        "np2k_v2_upstream_ipu700_ok": (
+            np2k_dual_obs["upstream"]["done0"] == 1 and
+            np2k_dual_obs["upstream"]["done4"] == 1 and
+            np2k_dual_obs["upstream"]["bkt_cnts"] == [1, 1, 1, 0, 1] and
+            np2k_dual_obs["upstream"]["pose_guard"] == [0, 0, 1]),
         "np2k_v2_fus1_parsed_ok": (
             np2k_parsed is not None and
             np2k_parsed.get("fuse", {}).get("present") is True and
             np2k_parsed["fuse"]["ppl_synth_p4"] >= 1 and
             np2k_parsed["fuse"]["bird_refine_p3"] >= 1 and
             np2k_parsed.get("skm", {}).get("present") is True and
-            np2k_parsed.get("hz60", {}).get("present") is True),
+            np2k_parsed.get("hz60", {}).get("present") is True and
+            np2k_parsed.get("upin", {}).get("present") is True and
+            np2k_parsed["upin"]["up_inject_total"] >= 1 and
+            np2k_parsed["upin"]["up_inject_odd60"] >= 1),
         "np2k_v2_parsed_fields_ok": (
             np2k_parsed is not None and
             np2k_parsed["h1"]["hits"] >= 2 and
@@ -1982,8 +2044,8 @@ def main() -> int:
         "fsck_no_errors": fsck["fsck_exit"] == 0,
 
         # ---- firmware / runtime identity -----------------------------
-        "runtime_identity_04_71_00": runtime_id == IDENTITY.encode(),
-        # ---- 04.71 Pure Hardware NPU+IPU: CPU1 service live, CPU2 untouched --
+        "runtime_identity_04_72_00": runtime_id == IDENTITY.encode(),
+        # ---- 04.72 Pure Hardware NPU+IPU: CPU1 service live, CPU2 untouched --
         "cpu1_service_task_live": (ctl["slim_task_id"] != 0 and
                                    ctl["slim_smp_spawned"] == 1 and
                                    ctl["slim_heartbeat"] > 0 and
@@ -2018,9 +2080,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0471-60hz-partC/v1",
+        "schema": "z8-probe-0472-tree-ppl-partC/v1",
         "status": status,
-        "stage": "REL0471_60HZ_NP2K",
+        "stage": "REL0472_TREE_PPL_NP2K",
         "part": "C",
         "np2k_dual_el1": np2k_dual_obs,
         "np2k_v2_parsed": np2k_parsed,

@@ -51,6 +51,8 @@ SKM_OFF = 0x3A0
 SKM_MAGIC = 0x314D4B53   # "SKM1"
 HZ60_OFF = 0x400
 HZ60_MAGIC = 0x30365A48  # "HZ60"
+UPIN_OFF = 0x420
+UPIN_MAGIC = 0x4E495055  # "UPIN"
 
 FLAGS = {
     0x0001: "LIVE",
@@ -100,6 +102,12 @@ SKM_FIELDS = (
 HZ60_FIELDS = (
     "h1_ppl_60hz_skips", "shoot_mode_last", "shoot_mode_mask",
     "sched_cfg_last", "sched_cfg_alt", "h1_ppl_60hz_elig", "h1_ppl_60hz_bail",
+)
+
+# 04.72 `UPIN` block: magic at 0x420, then 7 u32 upstream IPU-700 injection fields.
+UPIN_FIELDS = (
+    "up_calls", "up_inject_total", "up_inject_odd60", "up_inject_miss",
+    "up_inject_promote", "up_tier_pack", "up_skip_pack",
 )
 
 
@@ -311,6 +319,19 @@ def parse(data: bytes) -> dict:
         for name in HZ60_FIELDS:
             hz60[name] = 0
 
+    # ---- 04.72 UPIN upstream IPU-700 bucket injection (0x420..0x43F) --
+    upin_magic = u32(data, UPIN_OFF)
+    if upin_magic == UPIN_MAGIC:
+        upin = {"present": True, "magic": upin_magic}
+        for i, name in enumerate(UPIN_FIELDS):
+            upin[name] = u32(data, UPIN_OFF + 4 + 4 * i)
+    elif any(data[UPIN_OFF:0x440]):
+        raise Np2kError(f"bad UPIN magic 0x{upin_magic:08x}")
+    else:
+        upin = {"present": False, "magic": 0}
+        for name in UPIN_FIELDS:
+            upin[name] = 0
+
     people = [decode_box(data[ANI_BOX_OFF + 16 * i:
                                ANI_BOX_OFF + 16 * (i + 1)], i,
                          PEOPLE_KP, "people") for i in range(ani_count)]
@@ -374,6 +395,7 @@ def parse(data: bytes) -> dict:
         "fuse": fuse,
         "skm": skm,
         "hz60": hz60,
+        "upin": upin,
         "crc32": {"stored": crc_stored, "calculated": crc_calc, "ok": True},
     }
 
@@ -478,6 +500,16 @@ def print_report(r: dict, views: bool) -> None:
               f"bail={hz['h1_ppl_60hz_bail']} shoot_mode=0x{hz['shoot_mode_last']:x} "
               f"mask=0x{hz['shoot_mode_mask']:08x} sched=0x{hz['sched_cfg_last']:08x} "
               f"alt=0x{hz['sched_cfg_alt']:08x}")
+    up = r["upin"]
+    if up.get("present"):
+        tp = up["up_tier_pack"]
+        sp = up["up_skip_pack"]
+        print(f"UPIN upstream IPU-700 @0x420: magic=0x{up['magic']:08x} "
+              f"calls={up['up_calls']} inject={up['up_inject_total']} "
+              f"(odd60={up['up_inject_odd60']} miss={up['up_inject_miss']} "
+              f"promote={up['up_inject_promote']}) "
+              f"tiers[T1={tp & 255} T2={(tp >> 8) & 255} T3={(tp >> 16) & 255} eyes={(tp >> 24) & 255}] "
+              f"skip[ptr={sp & 255} d0_0={(sp >> 8) & 255} ipu_ok={(sp >> 16) & 255} nopose={(sp >> 24) & 255}]")
     if views:
         print("raw box bytes:")
         for tag, boxes in (("0x1F", r["h2"]["boxes"]),

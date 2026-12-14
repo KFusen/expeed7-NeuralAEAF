@@ -158,6 +158,40 @@ static int np2k_ld8(uint64_t va, uint8_t *out)
 }
 
 __attribute__((noinline))
+static int np2k_ld8_u(uint64_t va, uint8_t *out)
+{
+    const uint8_t *s;
+    if (np2k_ram_ok_m(va, 1u, 0ull) == 0) return 0;
+#ifdef Z8_PROBE_HOST_TEST
+    s = z8p_test_np2k_map(va);
+    if (s == 0) return 0;
+#else
+    s = (const uint8_t *)(uintptr_t)va;
+#endif
+    *out = *s;
+    return 1;
+}
+
+__attribute__((noinline))
+static int np2k_st8(uint64_t va, uint8_t v)
+{
+    if (np2k_ram_ok_m(va, 1u, 0ull) == 0) return 0;
+    np2k_dmb();
+#ifdef Z8_PROBE_HOST_TEST
+    {
+        const uint8_t *m = z8p_test_np2k_map(va);
+        uint8_t *p = (uint8_t *)(uintptr_t)m;
+        if (p == 0) return 0;
+        *p = v;
+    }
+#else
+    *(volatile uint8_t *)(uintptr_t)va = v;
+#endif
+    np2k_dmb();
+    return 1;
+}
+
+__attribute__((noinline))
 static int np2k_st32(uint64_t va, uint32_t v)
 {
     if (np2k_ram_ok(va, 4u) == 0) return 0;
@@ -354,10 +388,364 @@ static void np2k_stat(z8p_np2k_dual_t *d, const uint8_t b16[16], uint32_t which)
 }
 
 /* ------------------------------------------------------------------ */
+/* 04.72 Upstream Native IPU-700 People Bucket Injection (Zero Hooks)  */
+/*                                                                     */
+/* Verified against Nikon C 3.11 (0x40FE6B04 / 0x40FE7128 / 0x40FE76A8 */
+/* / 0x40FE9E10 / 0x40FEEDF4 / 0x40FF8A48 / 0x4100B004):               */
+/*   H2 x0          = frame_ctx + 0x29A8                               */
+/*   [H2 x0 + 0x10] = u16 img_w, [H2 x0 + 0x12] = u16 img_h            */
+/*   [H2 x0 + 0x20] = s64 off_x, +0x28 = s64 off_y, +0x30 = s64 scale  */
+/*   [H2 x0 + 0x40] = buckets_base (== frame_ctx + 0x60)               */
+/*   Bucket 0 (FaceInd, raw_cls=1), Bucket 1 (BodyInd, raw_cls=0),     */
+/*   Bucket 2 (HeadInd, raw_cls=2), Bucket 4 (LEyeInd, raw_cls=0),     */
+/*   Bucket 5 (REyeInd, raw_cls=1); stride 0x148, count at +0x140.     */
+/*   done_flags[0..4] live at frame_ctx + 0x26D0..0x26D4.              */
+/* ------------------------------------------------------------------ */
+static z8p_np2k_live_t *np2k_live_ready(void);
+static uint32_t np2k_dist(uint32_t x1, uint32_t y1, uint32_t x2, uint32_t y2);
+static uint32_t np2k_absdiff(uint32_t a, uint32_t b);
+static uint32_t np2k_max32(uint32_t a, uint32_t b);
+static uint32_t np2k_clamp32(uint32_t v, uint32_t lo, uint32_t hi);
+
+static void np2k_inc_pack(uint32_t *w, uint32_t shift)
+{
+    uint32_t cur = (*w >> shift) & 0xFFu;
+    if (cur < 255u) *w = (*w & ~(0xFFu << shift)) | ((cur + 1u) << shift);
+}
+
+/* Exact Nikon Q10 round-half-away-from-zero / 1024 (pure GPR, zero div/UB). */
+static int32_t np2k_q10_round(int64_t v)
+{
+    int neg = (v < 0);
+    uint64_t mag = neg ? (uint64_t)(-v) : (uint64_t)v;
+    mag = (mag + 512ull) >> 10;
+    return neg ? -(int32_t)mag : (int32_t)mag;
+}
+
+__attribute__((noinline))
+static int np2k_bkt_append(uint64_t buckets_va, uint32_t bkt_idx,
+                           uint32_t raw_cls, int32_t rx, int32_t ry,
+                           int32_t rw, int32_t rh, int64_t off_x,
+                           int64_t off_y, int64_t scale, int32_t img_w,
+                           int32_t img_h, uint32_t score, uint32_t is_eye)
+{
+    uint64_t bkt_va = buckets_va + (uint64_t)bkt_idx * 0x148ull;
+    uint32_t cnt = 0u;
+    uint64_t e_va;
+    int32_t cx, cy, bw, bh;
+
+    if (np2k_ld32(bkt_va + 0x140ull, &cnt) == 0 || cnt >= 10u) return 0;
+    cx = np2k_q10_round((int64_t)rx * scale + off_x);
+    cy = np2k_q10_round((int64_t)ry * scale + off_y);
+    if (cx < 1) cx = 1;
+    if (cx > img_w - 2) cx = img_w - 2;
+    if (cy < 1) cy = 1;
+    if (cy > img_h - 2) cy = img_h - 2;
+    if (is_eye != 0u) {
+        bw = 0;
+        bh = 0;
+    } else {
+        int32_t max_hw = (cx < (img_w - 1 - cx)) ? cx : (img_w - 1 - cx);
+        int32_t max_hh = (cy < (img_h - 1 - cy)) ? cy : (img_h - 1 - cy);
+        bw = np2k_q10_round((int64_t)rw * scale);
+        bh = np2k_q10_round((int64_t)rh * scale);
+        if (bw > max_hw * 2) bw = max_hw * 2;
+        if (bh > max_hh * 2) bh = max_hh * 2;
+        if (bw < 12) bw = 12;
+        if (bh < 12) bh = 12;
+    }
+    e_va = bkt_va + (uint64_t)cnt * 32ull;
+    if (np2k_st32(e_va + 0x00ull, (uint32_t)cx) == 0) return 0;
+    (void)np2k_st32(e_va + 0x04ull, (uint32_t)cy);
+    (void)np2k_st32(e_va + 0x08ull, (uint32_t)bw);
+    (void)np2k_st32(e_va + 0x0Cull, (uint32_t)bh);
+    (void)np2k_st32(e_va + 0x10ull, 0u);
+    (void)np2k_st32(e_va + 0x14ull, score);
+    (void)np2k_st32(e_va + 0x18ull, bkt_idx);
+    (void)np2k_st32(e_va + 0x1Cull, raw_cls);
+    (void)np2k_st32(bkt_va + 0x140ull, cnt + 1u);
+    if (is_eye != 0u) (void)np2k_st16(bkt_va + 0x144ull, 500u);
+    return 1;
+}
+
+__attribute__((noinline))
+static void np2k_upstream_people_inject(z8p_np2k_dual_t *d, uint64_t h2_arg,
+                                        uint32_t n,
+                                        const uint16_t lb[Z8P_NP2K_MAX_BOXES][6])
+{
+    z8p_np2k_live_t *live;
+    z8p_np2k_upin_stats_t *up;
+    uint64_t frame_ctx, buckets_va = 0ull, u_ox = 0ull, u_oy = 0ull, u_sc = 0ull;
+    int64_t off_x, off_y, scale;
+    uint16_t raw_w = 0u, raw_h = 0u;
+    uint32_t ctx_mask = 0u, cnt0 = 0u, cnt1 = 0u, cnt2 = 0u, cnt4 = 0u, cnt5 = 0u;
+    uint32_t ipu_sched, eyes_safe, i, j;
+    uint8_t done0 = 0u, done4 = 0u;
+    /* Selected corroborated person in 384x256 input coords. */
+    uint32_t tier = 0u, best_rank = 0u;
+    uint32_t hx = 0u, hy = 0u, hw = 0u, hh = 0u, has_face = 0u;
+    uint32_t has_le = 0u, lex = 0u, ley = 0u;
+    uint32_t has_re = 0u, rex = 0u, rey = 0u;
+    uint32_t bx = 0u, by = 0u, bw = 0u, bh = 0u, has_body = 0u;
+    uint32_t wrote = 0u, wrote_eye = 0u;
+
+    if (d == 0 || h2_arg == 0ull || n == 0u) return;
+    if (d->mode_2c94 != 2u && d->mode_2c94 != 1u) return;
+    live = np2k_live_ready();
+    if (live == 0) return;
+    up = &live->upin;
+    up->up_calls++;
+
+    /* Triple structural proof: h2_arg == h1_last_ctx + 0x29A8 AND
+     * *(u64*)(h2_arg + 0x40) == frame_ctx + 0x60. */
+    if (h2_arg < 0x29A8ull || np2k_ram_ok(h2_arg, 0x50u) == 0) {
+        np2k_inc_pack(&up->up_skip_pack, 0u);
+        return;
+    }
+    frame_ctx = h2_arg - 0x29A8ull;
+    if (frame_ctx != d->h1_last_ctx ||
+        np2k_ram_ok(frame_ctx, 0x2A00u) == 0 ||
+        np2k_ld64(h2_arg + 0x40ull, &buckets_va) == 0 ||
+        buckets_va != frame_ctx + 0x60ull ||
+        np2k_ld16(h2_arg + 0x10ull, &raw_w) == 0 ||
+        np2k_ld16(h2_arg + 0x12ull, &raw_h) == 0 ||
+        raw_w < 160u || raw_w > 16384u || raw_h < 120u || raw_h > 16384u ||
+        np2k_ld64(h2_arg + 0x20ull, &u_ox) == 0 ||
+        np2k_ld64(h2_arg + 0x28ull, &u_oy) == 0 ||
+        np2k_ld64(h2_arg + 0x30ull, &u_sc) == 0 ||
+        np2k_ld32(frame_ctx + 0x28ull, &ctx_mask) == 0 ||
+        np2k_ld8_u(frame_ctx + 0x26D0ull, &done0) == 0 ||
+        np2k_ld8_u(frame_ctx + 0x26D4ull, &done4) == 0 ||
+        np2k_ld32(buckets_va + 0ull * 0x148ull + 0x140ull, &cnt0) == 0 ||
+        np2k_ld32(buckets_va + 1ull * 0x148ull + 0x140ull, &cnt1) == 0 ||
+        np2k_ld32(buckets_va + 2ull * 0x148ull + 0x140ull, &cnt2) == 0 ||
+        np2k_ld32(buckets_va + 4ull * 0x148ull + 0x140ull, &cnt4) == 0 ||
+        np2k_ld32(buckets_va + 5ull * 0x148ull + 0x140ull, &cnt5) == 0 ||
+        cnt0 > 10u || cnt1 > 10u || cnt2 > 10u || cnt4 > 10u || cnt5 > 10u) {
+        np2k_inc_pack(&up->up_skip_pack, 0u);
+        return;
+    }
+    off_x = (int64_t)u_ox;
+    off_y = (int64_t)u_oy;
+    scale = (int64_t)u_sc;
+    if (scale <= 0ll || scale > 0x40000ll) {
+        np2k_inc_pack(&up->up_skip_pack, 0u);
+        return;
+    }
+
+    ipu_sched = (ctx_mask & 0x02u) != 0u ? 1u : 0u;
+    /* Yield cleanly whenever IPU 700 already found a Face or Head! */
+    if (cnt0 != 0u || cnt2 != 0u) {
+        np2k_inc_pack(&up->up_skip_pack, 16u);
+        return;
+    }
+    if (ipu_sched != 0u && done0 == 0u) {
+        np2k_inc_pack(&up->up_skip_pack, 8u);
+    }
+
+    /* Tier 1: corroborated eye (cls 0/1 >= 340 + second human part >= 310). */
+    for (i = 0u; i < n; i++) {
+        uint32_t cl = lb[i][5], sc = lb[i][4], corr = 0u, rank;
+        uint32_t mh_sc = 0u, mhx = 0u, mhy = 0u, mhw = 0u, mhh = 0u;
+        uint32_t oe_sc = 0u, oex = 0u, oey = 0u;
+        if (cl > 1u || sc < 340u) continue;
+        for (j = 0u; j < n; j++) {
+            uint32_t c2 = lb[j][5], s2 = lb[j][4];
+            if (j == i || s2 < 310u) continue;
+            if (c2 > 6u && c2 != 9u) continue;
+            if (np2k_dist(lb[j][0], lb[j][1], lb[i][0], lb[i][1]) > 96u) continue;
+            corr = 1u;
+            if (c2 == 9u && s2 > mh_sc &&
+                np2k_dist(lb[j][0], lb[j][1], lb[i][0], lb[i][1]) <= 64u) {
+                mh_sc = s2; mhx = lb[j][0]; mhy = lb[j][1];
+                mhw = lb[j][2]; mhh = lb[j][3];
+            } else if (c2 == (1u - cl) && s2 > oe_sc &&
+                       np2k_dist(lb[j][0], lb[j][1], lb[i][0], lb[i][1]) <= 48u) {
+                oe_sc = s2; oex = lb[j][0]; oey = lb[j][1];
+            }
+        }
+        if (corr == 0u) continue;
+        rank = sc + (mh_sc != 0u ? 60u : 0u) + (oe_sc != 0u ? 40u : 0u);
+        if (tier == 0u || rank > best_rank) {
+            tier = 1u; best_rank = rank; has_face = 1u;
+            has_le = 0u; has_re = 0u;
+            if (cl == 0u) {
+                has_le = 1u; lex = lb[i][0]; ley = lb[i][1];
+                if (oe_sc != 0u) { has_re = 1u; rex = oex; rey = oey; }
+            } else {
+                has_re = 1u; rex = lb[i][0]; rey = lb[i][1];
+                if (oe_sc != 0u) { has_le = 1u; lex = oex; ley = oey; }
+            }
+            if (mh_sc != 0u) {
+                hx = mhx; hy = mhy; hw = mhw; hh = mhh;
+            } else {
+                uint32_t sz = np2k_clamp32(np2k_max32((uint32_t)lb[i][2] * 4u, 28u), 24u, 96u);
+                hx = (oe_sc != 0u) ? ((lb[i][0] + oex) >> 1) : lb[i][0];
+                hy = (oe_sc != 0u) ? ((lb[i][1] + oey) >> 1) : lb[i][1];
+                hw = sz; hh = sz;
+            }
+        }
+    }
+
+    /* Tier 2: corroborated head_box (cls 9 >= 360 + nose/ear/shoulder/elbow >= 310). */
+    if (tier == 0u) {
+        for (i = 0u; i < n; i++) {
+            uint32_t sc = lb[i][4], corr = 0u, fcue = 0u;
+            if (lb[i][5] != 9u || sc < 360u) continue;
+            for (j = 0u; j < n; j++) {
+                uint32_t c2 = lb[j][5], s2 = lb[j][4];
+                if (c2 < 2u || c2 > 8u || s2 < 310u) continue;
+                if (np2k_dist(lb[j][0], lb[j][1], lb[i][0], lb[i][1]) > 108u) continue;
+                corr = 1u;
+                if (c2 <= 4u) fcue = 1u;
+            }
+            if (corr == 0u) continue;
+            if (tier == 0u || sc > best_rank) {
+                tier = 2u; best_rank = sc; has_face = fcue;
+                hx = lb[i][0]; hy = lb[i][1]; hw = lb[i][2]; hh = lb[i][3];
+            }
+        }
+    }
+
+    /* Tier 3: heavy tree occlusion via both shoulders (>= 330, spx >= 8)
+     * plus either min(ls,rs) >= 360 OR a 3rd human part (ear/elbow/nose/head). */
+    if (tier == 0u) {
+        uint32_t ls = 0u, rs = 0u, lx = 0u, ly = 0u, rx2 = 0u, ry2 = 0u;
+        for (i = 0u; i < n; i++) {
+            if (lb[i][5] == 5u && lb[i][4] >= 330u && lb[i][4] > ls) {
+                ls = lb[i][4]; lx = lb[i][0]; ly = lb[i][1];
+            } else if (lb[i][5] == 6u && lb[i][4] >= 330u && lb[i][4] > rs) {
+                rs = lb[i][4]; rx2 = lb[i][0]; ry2 = lb[i][1];
+            }
+        }
+        if (ls != 0u && rs != 0u) {
+            uint32_t spx = np2k_absdiff(lx, rx2);
+            uint32_t spy = np2k_absdiff(ly, ry2);
+            if (spx >= 8u && spx <= 220u && spy <= np2k_max32(spx, 48u)) {
+                uint32_t mx = (lx + rx2) >> 1;
+                uint32_t my = (ly + ry2) >> 1;
+                uint32_t third = 0u, has_ear = 0u, ex2 = 0u, ey2 = 0u, es2 = 0u;
+                for (j = 0u; j < n; j++) {
+                    uint32_t c2 = lb[j][5], s2 = lb[j][4];
+                    if (s2 < 310u || c2 == 5u || c2 == 6u) continue;
+                    if (np2k_dist(lb[j][0], lb[j][1], mx, my) > 96u) continue;
+                    third = 1u;
+                    if ((c2 == 3u || c2 == 4u) && s2 > es2 &&
+                        np2k_dist(lb[j][0], lb[j][1], mx, my) <= 64u) {
+                        has_ear = 1u; ex2 = lb[j][0]; ey2 = lb[j][1]; es2 = s2;
+                    }
+                }
+                if ((ls >= 360u && rs >= 360u) || third != 0u) {
+                    uint32_t up_dy = np2k_clamp32((spx * 140u) >> 8, 12u, 72u);
+                    tier = 3u; has_face = 0u;
+                    hx = (has_ear != 0u) ? ((mx + ex2) >> 1) : mx;
+                    hy = (has_ear != 0u) ? ey2
+                                         : ((my > up_dy) ? (my - up_dy) : 0u);
+                    hw = np2k_clamp32(np2k_max32(spx, 24u), 24u, 96u);
+                    hh = hw;
+                    has_body = 1u;
+                    bx = mx; by = my + (spx >> 1);
+                    bw = np2k_clamp32(spx * 2u, 36u, 180u);
+                    bh = bw;
+                }
+            }
+        }
+    }
+
+    if (tier == 0u) {
+        np2k_inc_pack(&up->up_skip_pack, 24u);
+        return;
+    }
+
+    /* Derive Body box from matching shoulders if not already computed. */
+    if (has_body == 0u && cnt1 == 0u) {
+        uint32_t ls = 0u, rs = 0u, lx = 0u, ly = 0u, rx2 = 0u, ry2 = 0u;
+        for (i = 0u; i < n; i++) {
+            if (np2k_dist(lb[i][0], lb[i][1], hx, hy) > 140u) continue;
+            if (lb[i][5] == 5u && lb[i][4] >= 310u && lb[i][4] > ls) {
+                ls = lb[i][4]; lx = lb[i][0]; ly = lb[i][1];
+            } else if (lb[i][5] == 6u && lb[i][4] >= 310u && lb[i][4] > rs) {
+                rs = lb[i][4]; rx2 = lb[i][0]; ry2 = lb[i][1];
+            }
+        }
+        if (ls != 0u && rs != 0u) {
+            uint32_t spx = np2k_absdiff(lx, rx2);
+            bx = (lx + rx2) >> 1;
+            by = ((ly + ry2) >> 1) + (spx >> 1);
+            bw = np2k_clamp32(np2k_max32(spx * 2u, hw * 2u), 36u, 200u);
+            bh = bw;
+            has_body = 1u;
+        } else {
+            bx = hx; by = hy + hh;
+            bw = np2k_clamp32(hw * 2u, 36u, 200u);
+            bh = np2k_clamp32(hh * 2u, 36u, 200u);
+            has_body = 1u;
+        }
+    }
+
+    /* Write Nikon native buckets: Face(0), Head(2), Body(1). */
+    if (has_face != 0u) {
+        wrote |= (uint32_t)np2k_bkt_append(
+            buckets_va, 0u, 1u, (int32_t)hx, (int32_t)hy, (int32_t)hw,
+            (int32_t)hh, off_x, off_y, scale, (int32_t)raw_w, (int32_t)raw_h,
+            (tier == 1u) ? 920u : 900u, 0u);
+    }
+    wrote |= (uint32_t)np2k_bkt_append(
+        buckets_va, 2u, 2u, (int32_t)hx, (int32_t)hy, (int32_t)hw,
+        (int32_t)hh, off_x, off_y, scale, (int32_t)raw_w, (int32_t)raw_h,
+        (tier <= 2u) ? 920u : 900u, 0u);
+    if (cnt1 == 0u && has_body != 0u) {
+        wrote |= (uint32_t)np2k_bkt_append(
+            buckets_va, 1u, 0u, (int32_t)bx, (int32_t)by, (int32_t)bw,
+            (int32_t)bh, off_x, off_y, scale, (int32_t)raw_w, (int32_t)raw_h,
+            940u, 0u);
+    }
+
+    /* Eyes (Buckets 4/5): ONLY when Stage 2 0x40FE7128 cannot overwrite them! */
+    eyes_safe = (ipu_sched == 0u || (done0 != 0u && cnt0 == 0u) ||
+                 done4 != 0u) ? 1u : 0u;
+    if (tier == 1u && eyes_safe != 0u && cnt4 == 0u && cnt5 == 0u) {
+        if (has_le != 0u) {
+            wrote_eye |= (uint32_t)np2k_bkt_append(
+                buckets_va, 4u, 0u, (int32_t)lex, (int32_t)ley, 0, 0,
+                off_x, off_y, scale, (int32_t)raw_w, (int32_t)raw_h, 920u, 1u);
+        }
+        if (has_re != 0u) {
+            wrote_eye |= (uint32_t)np2k_bkt_append(
+                buckets_va, 5u, 1u, (int32_t)rex, (int32_t)rey, 0, 0,
+                off_x, off_y, scale, (int32_t)raw_w, (int32_t)raw_h, 920u, 1u);
+        }
+    }
+
+    if (wrote == 0u && wrote_eye == 0u) return;
+
+    /* Arm Nikon completion flags so 0x40FE9E10 -> 0x40FEEDF4 consumes them! */
+    if (ipu_sched == 0u) {
+        (void)np2k_st8(frame_ctx + 0x26D0ull, 1u);
+    }
+    if (wrote_eye != 0u && done4 == 0u) {
+        /* Pose guard for 0x40FF8A48: conf(0) < thr(1) -> safe 0x7FFF pose. */
+        (void)np2k_st16(frame_ctx + 0x2780ull, 0u);
+        (void)np2k_st32(frame_ctx + 0x2784ull, 0u);
+        (void)np2k_st16(frame_ctx + 0x2788ull, 1u);
+        (void)np2k_st8(frame_ctx + 0x26D4ull, 1u);
+    }
+
+    up->up_inject_total++;
+    if (ipu_sched == 0u) up->up_inject_odd60++;
+    else if (cnt1 != 0u) up->up_inject_promote++;
+    else up->up_inject_miss++;
+    if (tier == 1u) np2k_inc_pack(&up->up_tier_pack, 0u);
+    else if (tier == 2u) np2k_inc_pack(&up->up_tier_pack, 8u);
+    else np2k_inc_pack(&up->up_tier_pack, 16u);
+    if (wrote_eye != 0u) np2k_inc_pack(&up->up_tier_pack, 24u);
+}
+
+/* ------------------------------------------------------------------ */
 /* Shared H2 (0x1F People) / H3 (0x20 Bird) capture + UI suppression  */
 /* ------------------------------------------------------------------ */
 __attribute__((noinline))
-static void np2k_capture_common(uint32_t which)
+static void np2k_capture_common(uint32_t which, uint64_t h2_arg)
 {
     z8p_control_t *c = z8p_get_control();
     z8p_np2k_dual_t *d;
@@ -445,11 +833,14 @@ static void np2k_capture_common(uint32_t which)
         }
     }
     np2k_live_publish(which, z8p_read_cv(), lpub, lb);
+    if (which == 1u && h2_arg != 0ull && lpub != 0u) {
+        np2k_upstream_people_inject(d, h2_arg, lpub, lb);
+    }
     (void)np2k_st16(desc, 0u);
 }
 
-void z8p_h2_people_capture(void) { np2k_capture_common(1u); }
-void z8p_h3_bird_capture(void)   { np2k_capture_common(2u); }
+void z8p_h2_people_capture(uint64_t h2_arg) { np2k_capture_common(1u, h2_arg); }
+void z8p_h3_bird_capture(void)              { np2k_capture_common(2u, 0ull); }
 
 /* ------------------------------------------------------------------ */
 /* H1 @ 0x40FEBA20: native bitmask injector (zero Nikon calls!)        */
@@ -562,8 +953,9 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
             if ((mask & 0x34u) == 0u) {
                 next_mask = mask | 0x10u;
                 launch = 1u;
-                if (booted != 0u && d->h2_nonzero_hits != 0u &&
-                    live != 0 && live->saved_ppl_has_tmpl != 0u &&
+                if (booted != 0u && d->h2_nonzero_hits != 0u && live != 0 &&
+                    (live->saved_ppl_has_tmpl != 0u ||
+                     live->upin.up_inject_total != 0u) &&
                     live->n_1f != 0u && np2k_fresh(c, live->cv_1f, 120u) != 0) {
                     live->hz60.h1_ppl_60hz_elig++;
                     if ((d->h1_launch_1f & 1u) != 0u && (mask & 0x02u) != 0u) {
@@ -817,15 +1209,6 @@ static int np2k_ppl_part(const uint8_t *rec, uint32_t slot,
     return ((fl == 0u || fl == 512u) && *w != 0u && *h != 0u) ? 1 : 0;
 }
 
-/* Nikon writes flag==1 on empty P0..P4 slots. */
-static int np2k_is_idle_bg(const uint8_t *result)
-{
-    const uint8_t *rec = result + 0x10u;
-    return (np2k_get32(rec + 0x14u) == 6u &&
-            np2k_get32(rec + 0x18u) == 0u &&
-            np2k_get32(rec + 0x10u) == 7u) ? 1 : 0;
-}
-
 static int np2k_ppl_anchor(const uint8_t *rec, uint32_t *cx, uint32_t *cy,
                            uint32_t *w, uint32_t *h, uint32_t *score,
                            uint32_t *slot_out)
@@ -893,15 +1276,27 @@ static void np2k_write_p4(uint8_t *rec, uint32_t ex, uint32_t ey,
 }
 
 __attribute__((noinline))
-static void np2k_reconstruct_rec(uint8_t *result, const uint8_t saved[0x100],
-                                 uint32_t cls)
+static void np2k_reconstruct_rec(uint8_t *result, const uint8_t *saved,
+                                 uint32_t cls, uint32_t score)
 {
     uint8_t *rec = result + 0x10u;
     uint32_t seq = np2k_get32(result + 0x04u);
-    np2k_memcpy(rec, saved, 0x100u);
+    if (saved != 0) {
+        np2k_memcpy(rec, saved, 0x100u);
+    } else {
+        uint32_t k;
+        np2k_memzero(rec, 0x100u);
+        for (k = 0u; k < 5u; k++) {
+            np2k_set16(rec + 0x24u + 0x14u * k + 0x0Au, 1u);
+        }
+    }
     np2k_set32(rec + 0x00u, seq);
+    rec[8] = 0u;                     /* CRITICAL: clear Nikon drop_flag! */
+    np2k_set32(rec + 0x0Cu, 0u);     /* CRITICAL: clear Nikon state!     */
+    np2k_set32(rec + 0x10u, 2u);     /* type = 2                         */
     np2k_set32(rec + 0x14u, cls);
     np2k_set32(rec + 0x18u, 1u);
+    if (score != 0u) np2k_set16(rec + 0x1Cu, np2k_clamp32(score, 420u, 999u));
     np2k_set32(result + 0x08u, 0x00010101u);
 }
 
@@ -973,20 +1368,18 @@ static uint32_t np2k_ppl_pose_solve(const np2k_fbox_t *b, uint32_t n,
         if (np2k_in_roi(roi, ex, ey, 0u) == 0) continue;
         for (j = 0u; j < n; j++) {
             uint32_t c2 = b[j].cls;
-            if (c2 != 9u && (c2 < 2u || c2 > 6u)) continue;
+            if (j == i) continue;
+            if (c2 != 9u && c2 > 6u) continue;
             if (np2k_dist(b[j].x, b[j].y, b[i].x, b[i].y) > corr_rad) continue;
-            if (c2 == 9u && b[j].score >= 360u) {
+            if (c2 == 9u && b[j].score >= 320u) {
                 corr = 1u;
                 if (b[j].score > hsc) {
                     hsc = b[j].score;
                     hx = z8p_np2k_map_x(b[j].x); hy = z8p_np2k_map_y(b[j].y);
                     hw = z8p_np2k_map_x(b[j].w); hh = z8p_np2k_map_y(b[j].h);
                 }
-            } else if (b[j].score >= 340u) {
-                if (req_corr == 0u ||
-                    ((c2 == 2u || c2 == 5u || c2 == 6u) && b[j].score >= 360u)) {
-                    corr = 1u;
-                }
+            } else if (b[j].score >= 310u) {
+                corr = 1u;
             }
         }
         if (corr == 0u && (req_corr != 0u || b[i].score < 360u)) continue;
@@ -1001,12 +1394,12 @@ static uint32_t np2k_ppl_pose_solve(const np2k_fbox_t *b, uint32_t n,
     }
     if (out->tier != 0u) return 1u;
 
-    /* Tier 2: semi-occluded / profile face via head_box + nose/ear/shoulder.
+    /* Tier 2: semi-occluded / profile face via head_box + nose/ear/shoulder/elbow.
      * Also tracks lone head_box (tier 4) in the same pass when lone_yhi != 0. */
     for (i = 0u; i < n; i++) {
         uint32_t hx, hy, hw, hh, corr = 0u, nx = 0u, ey_384, ex_384;
         uint32_t has_nose = 0u, has_ear = 0u, ear_y = 0u;
-        if (b[i].cls != 9u || b[i].score < 380u) continue;
+        if (b[i].cls != 9u || b[i].score < 360u) continue;
         hx = z8p_np2k_map_x(b[i].x);
         hy = z8p_np2k_map_y(b[i].y);
         if (np2k_in_roi(roi, hx, hy, 0u) == 0) continue;
@@ -1018,8 +1411,8 @@ static uint32_t np2k_ppl_pose_solve(const np2k_fbox_t *b, uint32_t n,
         }
         for (j = 0u; j < n; j++) {
             uint32_t c2 = b[j].cls;
-            if (c2 < 2u || c2 > 6u || b[j].score < 340u) continue;
-            if (np2k_dist(b[j].x, b[j].y, b[i].x, b[i].y) > 96u) continue;
+            if (c2 < 2u || c2 > 8u || b[j].score < 310u) continue;
+            if (np2k_dist(b[j].x, b[j].y, b[i].x, b[i].y) > 108u) continue;
             corr = 1u;
             if (c2 == 2u) { has_nose = 1u; nx = b[j].x; }
             else if (c2 == 3u || c2 == 4u) { has_ear = 1u; ear_y = b[j].y; }
@@ -1038,33 +1431,47 @@ static uint32_t np2k_ppl_pose_solve(const np2k_fbox_t *b, uint32_t n,
     }
     if (out->tier != 0u) return 2u;
 
-    /* Tier 3: back-turned / heavy tree occlusion via both shoulders -> neck-up
-     * head projection (~0.55 * shoulder_span straight above midpoint). */
+    /* Tier 3: back-turned / heavy tree occlusion via both shoulders (>= 330,
+     * spx >= 8) with ear-anchored head or neck-up projection. */
     {
         uint32_t ls = 0u, rs = 0u, lx = 0u, ly = 0u, rx2 = 0u, ry2 = 0u;
         for (i = 0u; i < n; i++) {
-            if (b[i].cls == 5u && b[i].score >= 420u && b[i].score > ls) {
+            if (b[i].cls == 5u && b[i].score >= 330u && b[i].score > ls) {
                 ls = b[i].score; lx = b[i].x; ly = b[i].y;
-            } else if (b[i].cls == 6u && b[i].score >= 420u && b[i].score > rs) {
+            } else if (b[i].cls == 6u && b[i].score >= 330u && b[i].score > rs) {
                 rs = b[i].score; rx2 = b[i].x; ry2 = b[i].y;
             }
         }
         if (ls != 0u && rs != 0u) {
             uint32_t spx = np2k_absdiff(lx, rx2);
             uint32_t spy = np2k_absdiff(ly, ry2);
-            if (spx >= 12u && spx <= 220u && spy <= np2k_max32(spx, 48u)) {
+            if (spx >= 8u && spx <= 220u && spy <= np2k_max32(spx, 48u)) {
                 uint32_t mx = (lx + rx2) >> 1;
                 uint32_t my = (ly + ry2) >> 1;
-                uint32_t up = np2k_clamp32((spx * 140u) >> 8, 12u, 72u);
-                uint32_t ex = z8p_np2k_map_x(mx);
-                uint32_t ey = z8p_np2k_map_y((my > up) ? (my - up) : 0u);
-                if (np2k_in_roi(roi, ex, ey, 0u) != 0) {
-                    uint32_t hw = np2k_clamp32(z8p_np2k_map_x(spx), 180u, 2200u);
-                    out->tier = 3u; out->ex = ex; out->ey = ey;
-                    out->score = (ls < rs) ? ls : rs;
-                    out->corr = 1u; out->has_head = 1u;
-                    out->hx = ex; out->hy = ey; out->hw = hw; out->hh = hw;
-                    return 3u;
+                uint32_t third = 0u, has_ear = 0u, ear_x = 0u, ear_y = 0u, es2 = 0u;
+                for (j = 0u; j < n; j++) {
+                    uint32_t c2 = b[j].cls;
+                    if (b[j].score < 310u || c2 == 5u || c2 == 6u) continue;
+                    if (np2k_dist(b[j].x, b[j].y, mx, my) > 96u) continue;
+                    third = 1u;
+                    if ((c2 == 3u || c2 == 4u) && b[j].score > es2 &&
+                        np2k_dist(b[j].x, b[j].y, mx, my) <= 64u) {
+                        has_ear = 1u; ear_x = b[j].x; ear_y = b[j].y; es2 = b[j].score;
+                    }
+                }
+                if ((ls >= 360u && rs >= 360u) || third != 0u) {
+                    uint32_t up = np2k_clamp32((spx * 140u) >> 8, 12u, 72u);
+                    uint32_t ex = z8p_np2k_map_x((has_ear != 0u) ? ((mx + ear_x) >> 1) : mx);
+                    uint32_t ey = z8p_np2k_map_y((has_ear != 0u) ? ear_y
+                                                 : ((my > up) ? (my - up) : 0u));
+                    if (np2k_in_roi(roi, ex, ey, 0u) != 0) {
+                        uint32_t hw = np2k_clamp32(z8p_np2k_map_x(np2k_max32(spx, 24u)), 180u, 2200u);
+                        out->tier = 3u; out->ex = ex; out->ey = ey;
+                        out->score = (ls < rs) ? ls : rs;
+                        out->corr = 1u; out->has_head = 1u;
+                        out->hx = ex; out->hy = ey; out->hw = hw; out->hh = hw;
+                        return 3u;
+                    }
                 }
             }
         }
@@ -1104,8 +1511,10 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
     valid = np2k_get32(rec + 0x18u);
     mode = np2k_get32(result);
 
-    /* Case 1: active People record. */
-    if (cls == 1u && valid != 0u) {
+    /* Case 1: genuinely active People record (has_rec0 != 0 && drop_flag == 0).
+     * 04.72 fix: when Nikon drops a subject behind a tree, 0x40DFEBE0 leaves
+     * stale rec0 bytes with result[8]==0 and rec[8]==1; never treat that as live! */
+    if (result[8] != 0u && rec[8] == 0u && cls == 1u && valid != 0u) {
         rec_score = np2k_get16(rec + 0x1Cu);
         np2k_memcpy(live->saved_ppl_rec, rec, 0x100u);
         live->saved_ppl_cv = z8p_read_cv();
@@ -1125,19 +1534,24 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
             live->saved_ppl_cy = (uint16_t)native_cy;
             np2k_roi_init(&roi, 1u, native_cx, native_cy, 2200u, 1600u);
             if (np2k_snap_boxes(c, 1u, b, &n) != 0 && n != 0u &&
-                np2k_ppl_pose_solve(b, n, &roi, 400u, 1u, 120u, &pose) == 1u) {
+                np2k_ppl_pose_solve(b, n, &roi, 360u, 1u, 120u, &pose) == 1u) {
                 int32_t avx = live->vel_ppl.vx < 0 ? -live->vel_ppl.vx : live->vel_ppl.vx;
                 int32_t avy = live->vel_ppl.vy < 0 ? -live->vel_ppl.vy : live->vel_ppl.vy;
                 uint32_t spd = (uint32_t)(avx + avy);
                 uint32_t div = np2k_dist(pose.ex, pose.ey, native_cx, native_cy);
                 if ((spd >= 70u && div >= 140u) ||
-                    (div >= 320u && pose.score >= 460u)) {
+                    (div >= 320u && pose.score >= 420u)) {
+                    uint32_t ew_tk = np2k_clamp32(nw, 48u, 256u);
+                    uint32_t sc_tk = np2k_max32(rec_score, pose.score);
                     st->ppl_fresh_1f++;
                     np2k_vel_step(&live->vel_ppl, c, pose.ex, pose.ey,
                                   &px, &py, &sk->ppl_vel_lead,
                                   &sk->last_ppl_vxy, 0);
-                    np2k_write_p4(rec, px, py, np2k_clamp32(nw, 48u, 256u),
-                                  np2k_max32(rec_score, pose.score));
+                    np2k_write_p4(rec, px, py, ew_tk, sc_tk);
+                    if (mode == 2u) {
+                        np2k_write_part(rec, 3u, px, py, ew_tk, ew_tk,
+                                        np2k_clamp32(sc_tk, 420u, 999u), 0u);
+                    }
                     live->saved_ppl_cx = (uint16_t)px;
                     live->saved_ppl_cy = (uint16_t)py;
                     sk->ppl_master_takeover++;
@@ -1182,10 +1596,15 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
             if (tier == 1u || tier == 2u) {
                 uint32_t ew = np2k_ppl_eye_width(aw, aslot);
                 uint32_t es = pose.score + (pose.corr ? 60u : 0u);
+                uint32_t sc_w = np2k_max32(rec_score, es);
                 np2k_vel_step(&live->vel_ppl, c, pose.ex, pose.ey,
                               &px, &py, &sk->ppl_vel_lead,
                               &sk->last_ppl_vxy, 0);
-                np2k_write_p4(rec, px, py, ew, np2k_max32(rec_score, es));
+                np2k_write_p4(rec, px, py, ew, sc_w);
+                if (mode == 2u) {
+                    np2k_write_part(rec, 3u, px, py, ew, ew,
+                                    np2k_clamp32(sc_w, 420u, 999u), 0u);
+                }
                 if (tier == 2u) {
                     sk->ppl_tier2_head++;
                     if (aslot == 1u && pose.has_head != 0u) {
@@ -1213,18 +1632,20 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
         return 0;
     }
 
-    /* Case 2: persistent 30-frame Skeleton-Master lock + Cold Peek-Out.
-     * Unlocked for BOTH mode==0 and mode==1 when camera is in People mode
-     * (mode_2c94 == 2), guaranteeing zero interference with Bird/Animal! */
+    /* Case 2: 04.72 continuous Skeleton-Master lock + 3-tier Cold Peek-Out.
+     * Unlocked for mode==0 AND mode==1/2 when camera is in People mode
+     * (mode_2c94 == 2), catching result[8]==0, rec[8]==1, idle-bg, valid==0,
+     * and stale non-People rec0 while guaranteeing zero Bird interference! */
     ppl_bg_ok = (mode == 0u ||
-                 (mode == 1u && c->np2k_dual.mode_2c94 == 2u)) ? 1u : 0u;
-    if (ppl_bg_ok != 0u && (np2k_is_idle_bg(result) != 0 || valid == 0u)) {
+                 ((mode == 1u || mode == 2u) &&
+                  c->np2k_dual.mode_2c94 == 2u)) ? 1u : 0u;
+    if (ppl_bg_ok != 0u) {
         uint32_t bridge = live->saved_ppl_bridge_run;
-        uint32_t warm_ok = (live->saved_ppl_valid != 0u && bridge < 30u &&
-                            np2k_fresh(c, live->saved_ppl_cv, 1000u) != 0)
+        uint32_t warm_ok = (live->saved_ppl_valid != 0u && bridge < 240u &&
+                            np2k_fresh(c, live->saved_ppl_cv, 1500u) != 0)
                            ? 1u : 0u;
-        uint32_t cold_ok = (warm_ok == 0u && live->saved_ppl_has_tmpl != 0u &&
-                            live->saved_ppl_cold_run < 12u) ? 1u : 0u;
+        uint32_t cold_ok = (warm_ok == 0u && live->saved_ppl_cold_run < 240u)
+                           ? 1u : 0u;
         uint32_t tier = 0u;
 
         if (warm_ok == 0u && cold_ok == 0u) {
@@ -1240,20 +1661,22 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
         if (warm_ok != 0u) {
             np2k_roi_vel_init(&roi, &live->vel_ppl, live->saved_ppl_cx,
                               live->saved_ppl_cy, 3400u, 2200u);
-            tier = np2k_ppl_pose_solve(b, n, &roi, 380u, 1u, 140u, &pose);
-            if ((tier == 2u && pose.score < 400u) ||
-                (tier == 3u && pose.score < 440u)) tier = 0u;
+            tier = np2k_ppl_pose_solve(b, n, &roi, 340u, 1u, 140u, &pose);
         } else {
             np2k_roi_init(&roi, 0u, 0u, 0u, 0u, 0u);
-            tier = np2k_ppl_pose_solve(b, n, &roi, 460u, 1u, 96u, &pose);
-            if (tier != 1u) tier = 0u;
+            tier = np2k_ppl_pose_solve(b, n, &roi, 360u, 1u, 108u, &pose);
+            if (tier == 2u && pose.score < 380u) tier = 0u;
+            if (tier == 4u) tier = 0u;
         }
         if (tier == 0u) {
             st->ppl_reject_gate++; sk->ppl_rej_bridge++;
             return 0;
         }
 
-        np2k_reconstruct_rec(result, live->saved_ppl_rec, 1u);
+        np2k_reconstruct_rec(
+            result,
+            (live->saved_ppl_has_tmpl != 0u) ? live->saved_ppl_rec : 0,
+            1u, pose.score);
         px = pose.ex; py = pose.ey;
         if (tier <= 2u) {
             uint32_t acx2, acy2, aw2, ah2, asc2, asl2, ew = 84u;
@@ -1264,6 +1687,10 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
                 ew = np2k_ppl_eye_width(aw2, asl2);
             }
             np2k_write_p4(rec, px, py, ew, pose.score);
+            if (mode == 2u) {
+                np2k_write_part(rec, 3u, px, py, ew, ew,
+                                np2k_clamp32(pose.score, 420u, 999u), 0u);
+            }
             if (pose.has_head != 0u) {
                 np2k_write_p0(rec, pose.hx, pose.hy, pose.hw, pose.hh,
                               pose.score);
@@ -1272,6 +1699,9 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
             }
         } else {
             np2k_write_part(rec, 4u, 0u, 0u, 0u, 0u, 0u, 1u);
+            if (mode == 2u) {
+                np2k_write_part(rec, 3u, 0u, 0u, 0u, 0u, 0u, 1u);
+            }
             np2k_write_p0(rec, px, py, pose.hw, pose.hh, pose.score);
         }
         live->saved_ppl_cx = (uint16_t)px;
@@ -1281,15 +1711,17 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
         st->ppl_last_eye_score = pose.score;
         if (warm_ok != 0u) {
             live->saved_ppl_bridge_run = bridge + 1u;
-            if (tier <= 2u) live->saved_ppl_cv = z8p_read_cv();
+            live->saved_ppl_cv = z8p_read_cv();
             st->ppl_bridge_drop++;
-            if (mode == 1u) sk->ppl_bridge_m1++;
+            if (mode == 1u || mode == 2u) sk->ppl_bridge_m1++;
             if (tier == 2u) sk->ppl_tier2_head++;
             else if (tier == 3u) sk->ppl_tier3_shldr++;
         } else {
             live->saved_ppl_cold_run++;
             live->saved_ppl_cv = z8p_read_cv();
             sk->ppl_cold_peek++;
+            if (tier == 2u) sk->ppl_tier2_head++;
+            else if (tier == 3u) sk->ppl_tier3_shldr++;
         }
         return 1;
     }
@@ -1440,7 +1872,7 @@ int z8p_np2k_bird_fuse(z8p_control_t *c, uint8_t *result)
         np2k_vel_step(&live->vel_bird, c, pose.ex, pose.ey,
                       &px, &py, &sk->bird_vel_lead, &sk->last_bird_vxy, 0);
         np2k_reconstruct_rec(result, live->saved_bird_rec,
-                             (mode == 1u) ? 2u : 1u);
+                             (mode == 1u) ? 2u : 1u, pose.score);
         if (mode == 1u) {
             uint32_t ew = np2k_get16(rec + 0x78u);
             if (ew < 48u || ew > 256u) ew = 84u;
@@ -1670,16 +2102,18 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state)
     f->peak_score_20 = d->peak_score_20;
     np2k_memcpy(f->cls_hits_1f, d->cls_hits_1f, 10u);
     np2k_memcpy(f->cls_hits_20, d->cls_hits_20, 8u);
-    /* 04.68 FUS1 + 04.71 SKM1 + HZ60 telemetry (0x340..0x41F). */
+    /* 04.68 FUS1 + 04.71 SKM1 + HZ60 + 04.72 UPIN telemetry (0x340..0x43F). */
     {
         z8p_np2k_live_t *live = z8p_np2k_live();
         f->fuse_magic = Z8P_NP2K_FUSE_MAGIC;
         f->skm_magic = Z8P_NP2K_SKM_MAGIC;
         f->hz60_magic = Z8P_NP2K_HZ60_MAGIC;
+        f->upin_magic = Z8P_NP2K_UPIN_MAGIC;
         if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
             np2k_memcpy(&f->fuse, &live->fuse, (uint32_t)sizeof(f->fuse));
             np2k_memcpy(&f->skm, &live->skm, (uint32_t)sizeof(f->skm));
             np2k_memcpy(&f->hz60, &live->hz60, (uint32_t)sizeof(f->hz60));
+            np2k_memcpy(&f->upin, &live->upin, (uint32_t)sizeof(f->upin));
         }
     }
     f->ani_count = d->last_1f_count;

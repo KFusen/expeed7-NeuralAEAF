@@ -29,10 +29,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0471-60hz" / "Z_8_0471.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0471-60hz" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0471-60hz" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0471-60hz" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0472-tree-ppl" / "Z_8_0472.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0472-tree-ppl" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0472-tree-ppl" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0472-tree-ppl" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -40,11 +40,11 @@ OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
 
-BUILD_DIR = HERE.parent / "build_rel0471_60hz"
+BUILD_DIR = HERE.parent / "build_rel0472_tree_ppl"
 PROBE_BIN = BUILD_DIR / "z8_probe_linked.bin"
 PROBE_LINK = BUILD_DIR / "z8_probe_link.json"
-PROBE_ASM = BUILD_DIR / "stage_rel0471_60hz_asm_audit.json"
-PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0471_60hz_link_audit.json"
+PROBE_ASM = BUILD_DIR / "stage_rel0472_tree_ppl_asm_audit.json"
+PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0472_tree_ppl_link_audit.json"
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_link.json"
 
@@ -63,9 +63,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "04.71.00"
-PUBLIC = "04.71"
-EG_NAME = "eg2070_047100.bi"
+IDENTITY = "04.72.00"
+PUBLIC = "04.72"
+EG_NAME = "eg2070_047200.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -262,7 +262,7 @@ def audit_qdata_slot(slot_bytes: bytes, expected_convs: int, stock_path: pathlib
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0471_60hz_verify.json")
+                    default=HERE / "stage_rel0472_tree_ppl_verify.json")
     ap.add_argument("--firmware", type=pathlib.Path, default=FINAL)
     args = ap.parse_args()
 
@@ -280,7 +280,7 @@ def main() -> int:
     pkg = open_lax(raw)
     eg = pkg.eg
     check("eg_bytes_81807711", len(eg) == EG_LEN, len(eg))
-    check("eg_name_eg2070_047100_bi", pkg.modules[2]["name"] == EG_NAME,
+    check("eg_name_eg2070_047200_bi", pkg.modules[2]["name"] == EG_NAME,
           pkg.modules[2]["name"])
     check("identity_runtime_04_66_00",
           eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
@@ -462,7 +462,7 @@ def main() -> int:
     check("asm_audit_pass", asm.get("status") == "PASS", asm.get("failed"))
     check("link_audit_pass", link_audit.get("status") == "PASS", link_audit.get("failed"))
 
-    # 04.71 Pure Hardware NPU+IPU: ZERO CPU neural network blobs or NEON engine!
+    # 04.72 Pure Hardware NPU+IPU: ZERO CPU neural network blobs or NEON engine!
     check("slim_blob_retired_0471", "z8_probe_slim_blob" not in symbols)
     check("veto_blob_retired_0471", "z8_probe_veto_blob" not in symbols)
     check("land5_blob_retired_0466", "z8_probe_land5_blob" not in symbols)
@@ -470,8 +470,11 @@ def main() -> int:
 
     for log_name, needle in (
         ("host_test.log", "R0471 skelmaster+60Hz PASS"),
+        ("host_test.log", "R0472 tree+upstream PASS"),
         ("rel_host_test.log", "R0471 skelmaster+60Hz PASS"),
+        ("rel_host_test.log", "R0472 tree+upstream PASS"),
         ("dual_host_test.log", "R0471 skelmaster+60Hz PASS"),
+        ("dual_host_test.log", "R0472 tree+upstream PASS"),
         ("af_test.log", "failures=0 PASS"),
         ("rel_af_test.log", "failures=0 PASS"),
         ("p0_test.log", "failures=0 PASS"),
@@ -499,7 +502,7 @@ def main() -> int:
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0471.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0472.bin"]["sha256"] == sha(raw))
     check("manifest_qdata_sha_match",
           man["qdata"]["people_0x1f"]["sha256"] == p_info["sha256"]
           and man["qdata"]["bird_0x20"]["sha256"] == b_info["sha256"])
@@ -516,7 +519,7 @@ def main() -> int:
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0471-60hz-verify/v1",
+        "schema": "z8-probe-0472-tree-ppl-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw), "identity": IDENTITY,
                     "eg_name": EG_NAME, "public_version": PUBLIC},
@@ -532,7 +535,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0471_60HZ verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0472_TREE_PPL verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("FAILED:", failed)

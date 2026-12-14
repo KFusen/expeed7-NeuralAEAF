@@ -1064,32 +1064,43 @@ void z8p_result_hook(void *result, void *state)
         int af_applied = z8p_af_try_apply(c, (uint8_t *)r);
         if (mode == 2u) {
 #if Z8P_CPU_AI_ENABLED || defined(Z8_PROBE_HOST_TEST)
-            z8p_np2k_live_t *live = z8p_np2k_live();
-            uint32_t fast_pan = 0u;
-            if (af_applied != 0 && live != 0 &&
-                live->magic == Z8P_NP2K_LIVE_MAGIC) {
-                int32_t vx = live->vel_bird.vx;
-                int32_t vy = live->vel_bird.vy;
-                if (vx < 0) vx = -vx;
-                if (vy < 0) vy = -vy;
-                if ((uint32_t)(vx + vy) >= 90u) fast_pan = 1u;
-            }
-            if (af_applied != 0 && fast_pan == 0u) {
-                if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
+            if (c->np2k_dual.mode_2c94 == 2u) {
+                (void)af_applied;
+                if (z8p_np2k_people_fuse(c, (uint8_t *)r) == 1) {
+                    z8p_b2_vis_any(r);
+                }
+            } else {
+                z8p_np2k_live_t *live = z8p_np2k_live();
+                uint32_t fast_pan = 0u;
+                if (af_applied != 0 && live != 0 &&
+                    live->magic == Z8P_NP2K_LIVE_MAGIC) {
+                    int32_t vx = live->vel_bird.vx;
+                    int32_t vy = live->vel_bird.vy;
+                    if (vx < 0) vx = -vx;
+                    if (vy < 0) vy = -vy;
+                    if ((uint32_t)(vx + vy) >= 90u) fast_pan = 1u;
+                }
+                if (af_applied != 0 && fast_pan == 0u) {
+                    if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
+                        live->fuse.bird_yield_slim++;
+                    }
+                } else if (z8p_np2k_bird_fuse(c, (uint8_t *)r) == 1) {
+                    /* Hook #7 must lock onto the refined Bird eye on THIS frame. */
+                    z8p_b2_vis_any(r);
+                } else if (af_applied != 0 && live != 0 &&
+                           live->magic == Z8P_NP2K_LIVE_MAGIC) {
                     live->fuse.bird_yield_slim++;
                 }
-            } else if (z8p_np2k_bird_fuse(c, (uint8_t *)r) == 1) {
-                /* Hook #7 must lock onto the refined Bird eye on THIS frame. */
-                z8p_b2_vis_any(r);
-            } else if (af_applied != 0 && live != 0 &&
-                       live->magic == Z8P_NP2K_LIVE_MAGIC) {
-                live->fuse.bird_yield_slim++;
             }
 #else
-            /* 04.71 Pure Hardware NPU+IPU: CPU Slim is completely off, so
-             * 61.7 fps NeuPro-S 0x20 Skeleton-Master owns 100% of Bird mode. */
+            /* 04.72 Pure Hardware NPU+IPU: route mode==2 (Wide/3D/Auto) by
+             * live camera subject mode so People mode never starves into Bird! */
             (void)af_applied;
-            if (z8p_np2k_bird_fuse(c, (uint8_t *)r) == 1) {
+            if (c->np2k_dual.mode_2c94 == 2u) {
+                if (z8p_np2k_people_fuse(c, (uint8_t *)r) == 1) {
+                    z8p_b2_vis_any(r);
+                }
+            } else if (z8p_np2k_bird_fuse(c, (uint8_t *)r) == 1) {
                 z8p_b2_vis_any(r);
             }
 #endif

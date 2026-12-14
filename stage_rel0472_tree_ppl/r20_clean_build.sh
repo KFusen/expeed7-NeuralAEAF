@@ -12,10 +12,10 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0471_60hz/src
-OUT=build_rel0471_60hz
-STAGE=stage_rel0471_60hz
-DIST=../../dist-probe-0471-60hz
+SRC=stage_rel0472_tree_ppl/src
+OUT=build_rel0472_tree_ppl
+STAGE=stage_rel0472_tree_ppl
+DIST=../../dist-probe-0472-tree-ppl
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -28,7 +28,7 @@ CF=(
   "$CARD_DEF" "$REL_DEF"
   -I../z8_fw_module -I../c_engine -I"$SRC"
 )
-# Firmware-only: 04.71 Pure Hardware NPU+IPU — ALL CPU neural networks (Slim,
+# Firmware-only: 04.72 Pure Hardware NPU+IPU — ALL CPU neural networks (Slim,
 # VetoNet-64, land5), the NEON inference engine, and the retired Z8BRPPL.BIN
 # serializer are compiled out.  Host suites keep all of them enabled.
 FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0 -DZ8P_CPU_AI_ENABLED=0)
@@ -185,14 +185,14 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0471_60hz_asm_audit.json" \
+  --json "$OUT/stage_rel0472_tree_ppl_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
 
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0471_60hz_link_audit.json" \
+  --json "$OUT/stage_rel0472_tree_ppl_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
 
@@ -310,15 +310,15 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 04.71.00 Skeleton-Master 60Hz firmware (dist-probe-0471-60hz) =="
+echo "== pack 04.72.00 Skeleton-Master 60Hz firmware (dist-probe-0472-tree-ppl) =="
 mkdir -p "$DIST"
-python3 "$STAGE/pack_0471_60hz.py" --out-dir "$DIST" \
+python3 "$STAGE/pack_0472_tree.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
 tail -30 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0471_60hz_verify.json" \
+  --json "$STAGE/stage_rel0472_tree_ppl_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0

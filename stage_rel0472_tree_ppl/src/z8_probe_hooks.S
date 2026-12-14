@@ -493,6 +493,7 @@ z8_probe_r19_err_trampoline:
         .type   z8_probe_h2_trampoline,%function
 z8_probe_h2_trampoline:
         SAVE_ALL
+        ldr     x0, [sp, #0x000]        /* exact H2_x0 = frame_ctx + 0x29A8 */
         bl      z8p_h2_people_capture
         RESTORE_ALL
         sub     sp, sp, #0xa0           /* displaced: sub sp, sp, #0xa0 */

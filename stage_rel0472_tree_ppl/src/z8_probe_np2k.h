@@ -60,6 +60,7 @@
 #define Z8P_NP2K_FUSE_MAGIC   0x31535546u  /* "FUS1" */
 #define Z8P_NP2K_SKM_MAGIC    0x314D4B53u  /* "SKM1" */
 #define Z8P_NP2K_HZ60_MAGIC   0x30365A48u  /* "HZ60" */
+#define Z8P_NP2K_UPIN_MAGIC   0x4E495055u  /* "UPIN" */
 #define Z8P_NP2K_MAGIC        "NP2K"
 #define Z8P_NP2K_VERSION      2u
 #define Z8P_NP2K_HDR_BYTES    0x40u
@@ -210,6 +211,21 @@ typedef struct z8p_np2k_hz60_stats {
 _Static_assert(sizeof(z8p_np2k_hz60_stats_t) == 28u,
                "NP2K HZ60 stats layout");
 
+/* 04.72 upstream native IPU-700 People bucket injection telemetry
+ * (`UPIN` at 0x420..0x43F: magic 4 B + 28 B = 32 B). */
+typedef struct z8p_np2k_upin_stats {
+    uint32_t up_calls;          /* H2 People frames evaluated for upstream   */
+    uint32_t up_inject_total;   /* total frames injected into Buckets 0/1/2  */
+    uint32_t up_inject_odd60;   /* injections on 60 Hz odd-skip frames       */
+    uint32_t up_inject_miss;    /* injections when IPU 700 returned 0 People */
+    uint32_t up_inject_promote; /* injections adding Head/Face to Body-only  */
+    uint32_t up_tier_pack;      /* u8 t1 | (t2<<8) | (t3<<16) | (eyes<<24)   */
+    uint32_t up_skip_pack;      /* u8 badptr|(done0_0<<8)|(ipuok<<16)|(np<<24)*/
+} z8p_np2k_upin_stats_t;
+
+_Static_assert(sizeof(z8p_np2k_upin_stats_t) == 28u,
+               "NP2K UPIN stats layout");
+
 /* Pure-integer kinematic eye velocity tracker (sensor coords 8256x5504). */
 typedef struct z8p_np2k_vel {
     uint64_t last_cv;
@@ -258,6 +274,7 @@ typedef struct z8p_np2k_live {
     uint32_t depth_cls;
     z8p_np2k_skm_stats_t skm;
     z8p_np2k_hz60_stats_t hz60;
+    z8p_np2k_upin_stats_t upin;
 } z8p_np2k_live_t;
 
 _Static_assert(sizeof(z8p_np2k_live_t) <= Z8P_NP2K_LIVE_BYTES,
@@ -343,7 +360,10 @@ typedef struct z8p_np2k_file {
     /* 04.71 `HZ60` 60 Hz H1 & H20 cadence telemetry, 0x400..0x41F. */
     uint32_t hz60_magic;                  /* 0x400 "HZ60"               */
     z8p_np2k_hz60_stats_t hz60;           /* 0x404..0x41F               */
-    uint8_t  reserved3[0x7FCu - 0x420u];  /* 0x420..0x7FB               */
+    /* 04.72 `UPIN` upstream IPU-700 bucket injection telemetry, 0x420..0x43F.*/
+    uint32_t upin_magic;                  /* 0x420 "UPIN"               */
+    z8p_np2k_upin_stats_t upin;           /* 0x424..0x43F               */
+    uint8_t  reserved3[0x7FCu - 0x440u];  /* 0x440..0x7FB               */
     uint32_t crc32;                       /* 0x7FC */
 } z8p_np2k_file_t;
 
@@ -414,7 +434,11 @@ _Static_assert(__builtin_offsetof(z8p_np2k_file_t, hz60_magic) == 0x400u,
                "NP2K v2 HZ60 magic offset");
 _Static_assert(__builtin_offsetof(z8p_np2k_file_t, hz60) == 0x404u,
                "NP2K v2 HZ60 stats offset");
-_Static_assert(__builtin_offsetof(z8p_np2k_file_t, reserved3) == 0x420u,
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, upin_magic) == 0x420u,
+               "NP2K v2 UPIN magic offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, upin) == 0x424u,
+               "NP2K v2 UPIN stats offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, reserved3) == 0x440u,
                "NP2K v2 reserved3 offset");
 _Static_assert(0x340u + 4u + sizeof(z8p_np2k_fuse_stats_t) + 0x14u == 0x3A0u,
                "NP2K v2 FUS1 block span");
@@ -434,7 +458,7 @@ int z8p_np2k_bird_fuse(struct z8p_control *c, uint8_t *result);
 
 /* 04.66.00 H2/H3 NeuPro-S consumers and H1 native-mask injector.  The three
  * assembly trampolines call exactly these functions. */
-void z8p_h2_people_capture(void);
+void z8p_h2_people_capture(uint64_t h2_arg);
 void z8p_h3_bird_capture(void);
 void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21);
 #else
@@ -450,7 +474,7 @@ static inline int z8p_np2k_people_fuse(struct z8p_control *c, uint8_t *r)
 { (void)c; (void)r; return 0; }
 static inline int z8p_np2k_bird_fuse(struct z8p_control *c, uint8_t *r)
 { (void)c; (void)r; return 0; }
-static inline void z8p_h2_people_capture(void) {}
+static inline void z8p_h2_people_capture(uint64_t h2_arg) { (void)h2_arg; }
 static inline void z8p_h3_bird_capture(void) {}
 static inline void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
 { (void)ctx; (void)x21; }
