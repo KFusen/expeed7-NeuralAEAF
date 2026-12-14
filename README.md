@@ -114,17 +114,20 @@ nikon-z8-neural-af/
 ├── LICENSE                           # MIT License
 ├── .gitignore                        # 严格屏蔽固件 .bin / 构建产物 / 原始采样
 ├── docs/
+│   ├── CHANGELOG.md                  # C 4.77 -> C 5.10 完整演进日志（双骨架、H20、Neural PDAF）
 │   ├── ARCHITECTURE.md               # 架构详解：14-Hook 管线、Neural PDAF 与多镜头路由
 │   └── neural_pdaf_re_spec.md        # Nikon Z 8 EXPEED 7 PDAF 一期逆向规格书
 ├── firmware/
-│   ├── src/                          # C 5.10 探针、Batch-8 NEON 核、权重头文件与全套单测
-│   └── scripts/                      # 编译、ASM/Link 审计、打包、验证与 QEMU Part C 脚本
+│   ├── src/                          # C 5.10 完整探针（含 C 4.77..4.83）、Batch-8 NEON 核与单测
+│   ├── capture_0484/                 # C 4.84 原始 PDAF 波形采集版（Z8NPD00..23.BIN）源码
+│   └── scripts/                      # 编译、ASM/Link 审计、打包、qdata_codec 与 QEMU Part C
 ├── neural_pdaf/
 │   ├── train/                        # Z8-NPDNet-v1 数据集增强、QAT 训练与评估报告
 │   └── parity/                       # parity_vectors.bin（16 帧实机盲测位精确校验向量）
 └── tools/
     ├── parse_z8npdshd.py             # Z8NPDSHD.BIN (NSH1 v1/v2/v3) 遥测与镜头探针解析器
-    └── parse_z8brnp2k_v2.py          # Z8BRNP2K.BIN v2 主体识别遥测解析器
+    ├── parse_z8npd.py                # Z8NPD00..23.BIN 原始 PDAF 波形与线性化校验解析器
+    └── parse_z8brnp2k_v2.py          # Z8BRNP2K.BIN v2 双骨架主体识别遥测解析器
 ```
 
 ---
