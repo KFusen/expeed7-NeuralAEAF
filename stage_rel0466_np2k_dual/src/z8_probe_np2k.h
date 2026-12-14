@@ -1,0 +1,203 @@
+/* 04.66.00 Dual-Skeleton Concurrent NeuPro-S probe (`Z8BRNP2K.BIN` v2).
+ *
+ * PURE DDR-ONLY, VALIDATED: every dereference is checked for the Nikon DDR
+ * aperture 0xA00000000..0xA80000000, 4-byte alignment and whole-range fit.
+ * No MMIO, no `at s1e1r`, no `par_el1`, no NEON/FP, no division.
+ *
+ * v2 is exactly 2,048 bytes.  It carries both live skeleton box arrays
+ * (16 x 16 B `0x1F` People and 16 x 16 B `0x20` Bird), the live RAM threshold
+ * tables, the H1/H2/H3 counters and the mode/context telemetry.
+ *
+ * File layout (little endian):
+ *   0x000  magic "NP2K", version=2, hdr_bytes=0x40, total=2048, flags
+ *   0x010  cntfrq, mode_2c94, mode_seen_mask, ctx_mask
+ *   0x020  np2k_ptr0 u64, sample_ticks u64
+ *   0x030  init_flag, stream_w, stream_h, writes
+ *   0x040  h1_hits, h1_cmd1d_calls, h1_launch_1f, h1_launch_20   (u64)
+ *   0x060  h2_hits, h2_nonzero_hits, h3_hits, h3_nonzero_hits   (u64)
+ *   0x080  min_dt_1f, min_dt_20                                  (u64)
+ *   0x090  last_1f_count, last_20_count                           (u32)
+ *   0x098  last_1f_cv, last_20_cv                                (u64)
+ *   0x0A8  np2k_0x1d_loaded, max_1f_seen, max_20_seen, reserved0 (u32)
+ *   0x0B8  desc_1f, desc_20                                      (u64)
+ *   0x0C8  thr_1f[10] (u16, live +0x598 copy)
+ *   0x0DC  thr_20[8]  (u16, live +0x760 copy)
+ *   0x0EC  reserved1
+ *   0x0F0  ani_count, veh_count
+ *   0x0F8  reserved2 u64
+ *   0x100  ani_boxes[16][16]  (`0x1F` People skeleton keypoints)
+ *   0x200  veh_boxes[16][16]  (`0x20` Bird skeleton keypoints)
+ *   0x300 .. 0x7FB reserved / diagnostic
+ *   0x7FC  IEEE CRC32 over 0x000..0x7FB
+ */
+#ifndef Z8_PROBE_NP2K_H
+#define Z8_PROBE_NP2K_H
+
+#include <stdint.h>
+
+#ifndef Z8P_NP2K_ENABLED
+#define Z8P_NP2K_ENABLED 1
+#endif
+
+#define Z8P_NP2K_FILE_BYTES   2048u
+/* 04.66: the retired PPL 4 KiB workspace at DMA+0x7000 is the only window
+ * that never overlaps a live 96x64 NV12 crop (ends at 0x6F44). */
+#define Z8P_NP2K_IMAGE_OFF    0x7000u  /* 2,048 B image inside Z8P_DMA */
+#define Z8P_NP2K_STATE_OFF    0x7800u  /* 256 B persistent writer state */
+#define Z8P_NP2K_STATE_BYTES  0x0100u
+#define Z8P_NP2K_MAGIC        "NP2K"
+#define Z8P_NP2K_VERSION      2u
+#define Z8P_NP2K_HDR_BYTES    0x40u
+
+#define Z8P_NP2K_PATH_A       "A:\\Z8BRNP2K.BIN"
+#define Z8P_NP2K_PATH_B       "B:\\Z8BRNP2K.BIN"
+
+/* Nikon Z8 C 3.11 verified 40-bit DDR addresses. */
+#define Z8P_NP2K_CTX_VA         0xA03BD1DE8ull
+#define Z8P_NP2K_STREAM_VA      0xA03BD4340ull
+#define Z8P_NP2K_STREAM_STRIDE  0x1A0ull
+#define Z8P_NP2K_STREAM_OFF     0x120ull
+#define Z8P_NP2K_CTX_STATE_VA   0xA029463B8ull
+#define Z8P_NP2K_FRAME_LO_VA    0xA03BD25D0ull
+/* NeuPro-S (w2==1) vs IPU (w2==0) selector & output descriptors inside
+ * 0xA03BD1DE8 (verified from 0x40FE73F4, 0x40FE76DC, 0x40FE7BB0, 0x40FE7E9C). */
+#define Z8P_NP2K_IS_NP2K_1F_OFF 0x3F0u   /* u32: 1=ELF3 0x1F, 0=IPU 740/744 */
+#define Z8P_NP2K_OUT_1F_OFF     0x410u   /* u64: ELF3 0x1F output desc VA   */
+#define Z8P_NP2K_DESC_1F_OFF    0x438u   /* u64: IPU 740/744 desc VA        */
+#define Z8P_NP2K_BOX_1F_OFF     0x490u   /* IPU 740/744 inline 16B boxes    */
+#define Z8P_NP2K_THR_1F_OFF     0x598u   /* IPU 740/744 RAM thresholds (RO) */
+#define Z8P_NP2K_IS_NP2K_20_OFF 0x5B8u   /* u32: 1=ELF3 0x20, 0=IPU 750/770 */
+#define Z8P_NP2K_OUT_20_OFF     0x5D8u   /* u64: ELF3 0x20 output desc VA   */
+#define Z8P_NP2K_DESC_20_OFF    0x600u   /* u64: IPU 750/770 desc VA        */
+#define Z8P_NP2K_BOX_20_OFF     0x658u   /* IPU 750/770 inline 16B boxes    */
+#define Z8P_NP2K_THR_20_OFF     0x760u   /* IPU 750/770 RAM thresholds (RO) */
+#define Z8P_NP2K_DESC_COUNT     0x40u
+#define Z8P_NP2K_BOOT_FLAG_OFF  5576u    /* u8 at 0xA03BD25D0+5576          */
+#define Z8P_NP2K_PEND_1D_OFF    0x1D50u  /* u8 at 0xA03BD25D0+0x1D50        */
+#define Z8P_NP2K_MAX_BOXES      16u
+
+/* Writer policy: at most four tiny card writes per boot; re-emit on a mode
+ * change or after ~5 s so the file stays fresh. */
+#define Z8P_NP2K_MAX_WRITES   4u
+#define Z8P_NP2K_REFRESH_S    5u
+#define Z8P_NP2K_H1_IDLE_HITS 30u
+
+/* Header flags. */
+#define Z8P_NP2K_FL_LIVE      0x0001u
+#define Z8P_NP2K_FL_INIT      0x0002u
+#define Z8P_NP2K_FL_H1        0x0004u
+#define Z8P_NP2K_FL_H2        0x0008u
+#define Z8P_NP2K_FL_H3        0x0010u
+#define Z8P_NP2K_FL_CAP1F     0x0020u
+#define Z8P_NP2K_FL_CAP20     0x0040u
+#define Z8P_NP2K_FL_THR1F     0x0080u
+#define Z8P_NP2K_FL_THR20     0x0100u
+#define Z8P_NP2K_FL_STREAM    0x0200u
+
+/* Live calibrated RAM thresholds written by H1. */
+#define Z8P_NP2K_THR1F_COUNT  10u
+#define Z8P_NP2K_THR20_COUNT  8u
+
+/* ---- the 2,048-byte file image (naturally aligned) ----------------- */
+typedef struct z8p_np2k_file {
+    uint8_t  magic[4];                    /* 0x000 */
+    uint16_t version;                     /* 0x004 */
+    uint16_t hdr_bytes;                   /* 0x006 */
+    uint32_t total_bytes;                 /* 0x008 */
+    uint32_t flags;                       /* 0x00C */
+    uint32_t cntfrq;                      /* 0x010 */
+    uint32_t mode_2c94;                   /* 0x014 */
+    uint32_t mode_seen_mask;              /* 0x018 */
+    uint32_t ctx_mask;                    /* 0x01C */
+    uint64_t np2k_ptr0;                   /* 0x020 */
+    uint64_t sample_ticks;                /* 0x028 */
+    uint32_t init_flag_1d50;              /* 0x030 */
+    uint32_t stream_w;                    /* 0x034 */
+    uint32_t stream_h;                    /* 0x038 */
+    uint32_t writes;                      /* 0x03C */
+    uint64_t h1_hits;                     /* 0x040 */
+    uint64_t h1_cmd1d_calls;              /* 0x048 */
+    uint64_t h1_launch_1f;                /* 0x050 */
+    uint64_t h1_launch_20;                /* 0x058 */
+    uint64_t h2_hits;                     /* 0x060 */
+    uint64_t h2_nonzero_hits;             /* 0x068 */
+    uint64_t h3_hits;                     /* 0x070 */
+    uint64_t h3_nonzero_hits;             /* 0x078 */
+    uint64_t min_dt_1f;                   /* 0x080 */
+    uint64_t min_dt_20;                   /* 0x088 */
+    uint32_t last_1f_count;               /* 0x090 */
+    uint32_t last_20_count;               /* 0x094 */
+    uint64_t last_1f_cv;                  /* 0x098 */
+    uint64_t last_20_cv;                  /* 0x0A0 */
+    uint32_t np2k_0x1d_loaded;            /* 0x0A8 */
+    uint32_t max_1f_seen;                 /* 0x0AC */
+    uint32_t max_20_seen;                 /* 0x0B0 */
+    uint32_t reserved0;                   /* 0x0B4 */
+    uint64_t desc_1f;                     /* 0x0B8 */
+    uint64_t desc_20;                     /* 0x0C0 */
+    uint16_t thr_1f[Z8P_NP2K_THR1F_COUNT];/* 0x0C8 */
+    uint16_t thr_20[Z8P_NP2K_THR20_COUNT];/* 0x0DC */
+    uint32_t reserved1;                   /* 0x0EC */
+    uint32_t ani_count;                   /* 0x0F0 */
+    uint32_t veh_count;                   /* 0x0F4 */
+    uint64_t reserved2;                   /* 0x0F8 */
+    uint8_t  ani_boxes[Z8P_NP2K_MAX_BOXES][16]; /* 0x100 */
+    uint8_t  veh_boxes[Z8P_NP2K_MAX_BOXES][16]; /* 0x200 */
+    uint8_t  reserved3[0x7FCu - 0x300u];  /* 0x300..0x7FB */
+    uint32_t crc32;                       /* 0x7FC */
+} z8p_np2k_file_t;
+
+/* ---- persistent writer state in the DMA hole ---------------------- */
+typedef struct z8p_np2k_state {
+    uint32_t magic;
+    uint32_t writes;
+    uint32_t last_mode;
+    uint32_t pad0;
+    uint64_t first_live;
+    uint64_t last_write_cv;
+    uint64_t pad1[15];
+} z8p_np2k_state_t;
+
+#define Z8P_NP2K_STATE_MAGIC  0x4B324E50u   /* "PN2K" */
+
+_Static_assert(sizeof(z8p_np2k_file_t) == Z8P_NP2K_FILE_BYTES,
+               "NP2K v2 file block");
+_Static_assert(sizeof(z8p_np2k_state_t) <= Z8P_NP2K_STATE_BYTES,
+               "NP2K v2 state block");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, h1_hits) == 0x040u,
+               "NP2K v2 H1 offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, h2_hits) == 0x060u,
+               "NP2K v2 H2 offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, thr_1f) == 0x0C8u,
+               "NP2K v2 threshold offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, ani_boxes) == 0x100u,
+               "NP2K v2 0x1F boxes offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, veh_boxes) == 0x200u,
+               "NP2K v2 0x20 boxes offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, crc32) == 0x7FCu,
+               "NP2K v2 CRC offset");
+
+struct z8p_control;
+
+#if Z8P_NP2K_ENABLED
+uint64_t z8p_np2k_ticks(void);
+uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state);
+void z8p_np2k_poll(struct z8p_control *c);
+
+/* 04.66.00 H2/H3 NeuPro-S consumers and H1 native-mask injector.  The three
+ * assembly trampolines call exactly these functions. */
+void z8p_h2_people_capture(void);
+void z8p_h3_bird_capture(void);
+void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21);
+#else
+static inline uint64_t z8p_np2k_ticks(void) { return 0ull; }
+static inline uint32_t z8p_np2k_build(uint8_t *d, uint8_t *s)
+{ (void)d; (void)s; return 0u; }
+static inline void z8p_np2k_poll(struct z8p_control *c) { (void)c; }
+static inline void z8p_h2_people_capture(void) {}
+static inline void z8p_h3_bird_capture(void) {}
+static inline void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
+{ (void)ctx; (void)x21; }
+#endif
+
+#endif /* Z8_PROBE_NP2K_H */
