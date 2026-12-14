@@ -57,7 +57,8 @@ TRAMPOLINES = ("z8_probe_result_trampoline",
                "z8_probe_h1_trampoline",
                "z8_probe_h2_trampoline",
                "z8_probe_h3_trampoline",
-               "z8_probe_s2_trampoline")
+               "z8_probe_s2_trampoline",
+               "z8_probe_npd_trampoline")
 RETIRED = ("z8_probe_gui_theme_trampoline", "fw_gui_theme_resume",
            "z8p_r7_palette_tick", "z8p_r7_palette_sync",
            "z8_probe_theme_color_trampoline",
@@ -81,16 +82,29 @@ NP2K_PATH_B = b"B:\\Z8BRNP2K.BIN"
 
 
 def _no_legacy_card_paths(probe: bytes) -> bool:
-    """04.83.00 clean-daily: ZERO card path/file strings may survive in the
-    release firmware probe.  The NP2K and PPL serializers are compiled out
-    and every Z8BR* file writer is absent."""
+    """04.84.00 NPD-only card output: ZERO legacy Z8BR card strings may
+    survive; the only card path templates are A:/B:\\Z8NPD00.BIN (digits
+    patched at run time without division).  Z8BRNP2K/PPL stay compiled out."""
     if any(s in probe for s in CARD_FILE_STRINGS):
         return False
     for s in (PPL_PATH_A, PPL_PATH_B, NP2K_PATH_A, NP2K_PATH_B):
         if s in probe:
             return False
-    return (b".BIN" not in probe and b"A:\\" not in probe and
-            b"B:\\" not in probe and b"Z8BRNP2K.BIN" not in probe)
+    if b"Z8BRNP2K.BIN" in probe or b"Z8BRPPL.BIN" in probe:
+        return False
+    if (b"A:\\Z8NPD00.BIN" not in probe or
+            b"B:\\Z8NPD00.BIN" not in probe):
+        return False
+    # No other .BIN filename may remain besides the two Z8NPD templates.
+    start = 0
+    while True:
+        i = probe.find(b".BIN", start)
+        if i < 0:
+            break
+        if probe[i - 7:i + 4] != b"Z8NPD00.BIN":
+            return False
+        start = i + 4
+    return True
 
 
 def blob(doc, data, name, n):
@@ -101,10 +115,10 @@ def blob(doc, data, name, n):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0483_clean_daily" /
+                    default=HERE.parent / "build_rel0484_npd_cap" /
                     "z8_probe_linked.bin")
     ap.add_argument("--link", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0483_clean_daily" /
+                    default=HERE.parent / "build_rel0484_npd_cap" /
                     "z8_probe_link.json")
     ap.add_argument("--base-bin", type=pathlib.Path,
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
@@ -113,7 +127,7 @@ def main() -> int:
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
                     "z8_probe_link.json")
     ap.add_argument("--offsets", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0483_clean_daily" / "offsets.txt")
+                    default=HERE.parent / "build_rel0484_npd_cap" / "offsets.txt")
     ap.add_argument("--json", type=pathlib.Path, default=None)
     args = ap.parse_args()
 
@@ -145,6 +159,7 @@ def main() -> int:
                 "z8p_static_af_decide", "z8p_static_af_damp",
                 "z8p_af_damp_gain", "z8p_rev_brake_hook",
                 "z8p_np2k_poll",
+                "z8p_npd_init", "z8p_npd_poll", "z8p_npd_on_grid_done",
                 "z8p_h1_safe_launch", "z8p_h2_people_capture",
                 "z8p_h3_bird_capture", "z8p_s2_should_skip")
     checks = {
@@ -165,8 +180,8 @@ def main() -> int:
         "no_writable_section": not any(
             s.get("writable") for s in link["sections"]),
         "no_tile_symbol": "z8_probe_tile" not in syms,
-        "all_thirteen_trampolines": all(n in syms for n in TRAMPOLINES),
-        "thirteen_distinct_trampolines": len(
+        "all_fourteen_trampolines": all(n in syms for n in TRAMPOLINES),
+        "fourteen_distinct_trampolines": len(
             {syms[n]["va"] for n in TRAMPOLINES if n in syms}) == len(
                 TRAMPOLINES),
         "retired_symbols_absent": not any(n in syms for n in RETIRED),
@@ -181,7 +196,9 @@ def main() -> int:
                                          b"Z8BRNP2K.BIN" not in probe),
         "release_z8brppl_path_absent": (PPL_PATH_A not in probe and
                                         PPL_PATH_B not in probe),
-        "z8p_card_emit_absent": "z8p_card_emit" not in syms,
+        "release_npd_paths_present": (b"A:\\Z8NPD00.BIN" in probe and
+                                      b"B:\\Z8NPD00.BIN" in probe),
+        "z8p_card_emit_present": "z8p_card_emit" in syms,
         "release_no_card_telemetry_magics": not any(m in probe
                                                     for m in CARD_MAGICS),
         "long_names_absent": not any(n in probe for n in LONG_NAMES),
@@ -214,12 +231,14 @@ def main() -> int:
             "land5_retired": True,
             "neon_engine_retired": True,
         },
-        "card_logs": ("compiled out (Z8P_RELEASE_NO_CARD_LOGS=1, "
+        "card_logs": ("NPD1 capture only (Z8P_NPD_CAP_ENABLED=1, "
                       "Z8P_CARD_LOGS_ENABLED=0, Z8P_NP2K_CARD_LOG_ENABLED=0)"),
-        "card_path_strings_in_probe": 0,
+        "card_path_strings_in_probe": 2,
         "ppl_probe_paths": [],
         "np2k_probe_paths": [],
-        "silent_card": True,
+        "npd_probe_paths": ["A:\\\\Z8NPD00.BIN", "B:\\\\Z8NPD00.BIN"],
+        "np2k_silent_card": True,
+        "silent_card": False,
     }
     if args.json is not None:
         args.json.parent.mkdir(parents=True, exist_ok=True)

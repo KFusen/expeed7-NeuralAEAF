@@ -77,7 +77,7 @@ NON_WORKER_OBJECTS = (
     "z8_probe.o", "z8_probe_crop.o", "z8_probe_af.o", "z8_probe_l2af.o",
     "z8_probe_b2p.o", "z8_probe_r19.o", "z8_probe_r19_animal.o",
     "z8_probe_r20.o", "z8_probe_static_af.o", "z8_probe_rev.o",
-    "z8_probe_np2k.o", "z8_probe_hooks.o",
+    "z8_probe_np2k.o", "z8_probe_npd.o", "z8_probe_hooks.o",
 )
 HOOK_SYMBOLS = (
     "z8_probe_result_trampoline", "z8_probe_publish_trampoline",
@@ -87,6 +87,7 @@ HOOK_SYMBOLS = (
     "z8_probe_r19_vote_trampoline", "z8_probe_r19_err_trampoline",
     "z8_probe_h1_trampoline", "z8_probe_h2_trampoline",
     "z8_probe_h3_trampoline", "z8_probe_s2_trampoline",
+    "z8_probe_npd_trampoline",
 )
 RETIRED = (
     "z8_probe_gui_theme_trampoline", "fw_gui_theme_resume",
@@ -282,6 +283,75 @@ def hook_s2(lines):
     }
 
 
+def hook_npd(lines):
+    body = "\n".join(lines)
+    return {
+        "frame_0x50": bool(re.search(r"sub\s+sp,\s*sp,\s*#(?:0x50|80)", body)),
+        "saves_x0_x1": bool(re.search(r"stp\s+x0,\s*x1,\s*\[sp", body)),
+        "saves_x2_x3": bool(re.search(r"stp\s+x2,\s*x3,\s*\[sp", body)),
+        "saves_x4_x5": bool(re.search(r"stp\s+x4,\s*x5,\s*\[sp", body)),
+        "saves_x6_x7": bool(re.search(r"stp\s+x6,\s*x7,\s*\[sp", body)),
+        "saves_x30_sp40": bool(re.search(
+            r"str\s+x30,\s*\[sp(?:,\s*#(?:0x40|64))?\]", body)),
+        "arg_ctx_x19": bool(re.search(r"mov\s+x0,\s*x19", body)),
+        "calls_on_grid_done": bool(re.search(
+            r"bl\s+.*z8p_npd_on_grid_done", body)),
+        "restores_x0_x1": bool(re.search(r"ldp\s+x0,\s*x1,\s*\[sp", body)),
+        "restores_x6_x7": bool(re.search(r"ldp\s+x6,\s*x7,\s*\[sp", body)),
+        "restores_x30_sp40": bool(re.search(
+            r"ldr\s+x30,\s*\[sp(?:,\s*#(?:0x40|64))?\]", body)),
+        "restores_sp_0x50": bool(re.search(
+            r"add\s+sp,\s*sp,\s*#(?:0x50|80)", body)),
+        "tail_stock_40d2d664": bool(re.search(r"b\s+40d2d664", body)),
+    }
+
+
+def _function_blocks(disasm):
+    blocks = {}
+    cur = None
+    for line in disasm.splitlines():
+        fm = FUNC_RE.match(line.strip())
+        if fm:
+            cur = fm.group(2)
+            blocks.setdefault(cur, [])
+            continue
+        if cur is not None:
+            blocks[cur].append(line)
+    return blocks
+
+
+def hook_npd_no_nikon(disasm, graph, probe_lo, probe_hi):
+    """Hook #14 C body must never call a Nikon address outside the cave."""
+    blocks = _function_blocks(disasm)
+    reach = reachable(graph, "z8p_npd_on_grid_done")
+    bad = []
+    for name in sorted(reach):
+        for line in blocks.get(name, []):
+            m = LINE_RE.match(line)
+            if not m:
+                continue
+            rest = COMMENT_RE.sub("", m.group(3).strip())
+            if not rest:
+                continue
+            parts = rest.split(None, 1)
+            mnemonic = parts[0].lower().split(".")[0]
+            operands = parts[1] if len(parts) > 1 else ""
+            if mnemonic == "blr":
+                bad.append({"function": name, "insn": rest,
+                            "reason": "indirect call"})
+                continue
+            if mnemonic not in ("bl", "b"):
+                continue
+            tm = re.match(r"(?:#)?(?:0x)?([0-9a-f]+)\b", operands.strip())
+            if not tm:
+                continue
+            target = int(tm.group(1), 16)
+            if target < probe_lo or target >= probe_hi:
+                bad.append({"function": name, "insn": rest,
+                            "reason": "branch/call outside probe cave"})
+    return reach, bad
+
+
 def hook_vote(lines):
     body = "\n".join(lines)
     return {
@@ -431,6 +501,9 @@ def main() -> int:
     np2k_obj = args.objdir / "z8_probe_np2k.o"
     div_hits_np2k = (audit_division(objdump(np2k_obj))
                      if np2k_obj.exists() else ["z8_probe_np2k.o missing"])
+    npd_obj = args.objdir / "z8_probe_npd.o"
+    div_hits_npd = (audit_division(objdump(npd_obj))
+                    if npd_obj.exists() else ["z8_probe_npd.o missing"])
 
     hook_text = objdump(hooks)
     _, hook_bad, _ = audit_text(hook_text)
@@ -476,6 +549,8 @@ def main() -> int:
                     ("sp, sp, #0xb0",), "40fe7e6c")
     s2_bad, s2_lines = sym_lines("z8_probe_s2_trampoline")
     h13s = hook_s2(s2_lines)
+    npd_bad, npd_lines = sym_lines("z8_probe_npd_trampoline")
+    h14s = hook_npd(npd_lines)
 
     elf_ins = 0
     elf_bad_outside = []
@@ -514,7 +589,8 @@ def main() -> int:
 
     # --- static call graph: no hook may reach z8ai_* -------------------
     ranges = symbol_ranges(args.elf) if args.elf.exists() else {}
-    graph = _edge_graph(objdump(args.elf), ranges) if args.elf.exists() else {}
+    elf_disasm = objdump(args.elf) if args.elf.exists() else ""
+    graph = _edge_graph(elf_disasm, ranges) if args.elf.exists() else {}
     hook_reach = {}
     hook_reaches_ai = []
     for hname in HOOK_SYMBOLS:
@@ -523,6 +599,11 @@ def main() -> int:
         hook_reach[hname] = {"reachable": len(reach), "z8ai": ai}
         if ai:
             hook_reaches_ai.append(hname)
+    probe_len = len(args.bin.read_bytes()) if args.bin.exists() else 0
+    npd_reach, npd_nikon_bad = (
+        hook_npd_no_nikon(elf_disasm, graph, 0x40BA0000,
+                          0x40BA0000 + probe_len)
+        if args.elf.exists() else (set(), ["elf missing"]))
 
     # 04.71 Pure Hardware NPU+IPU: zero z8ai_* symbols or callers in ELF!
     z8ai_syms = sorted(n for n in ranges if n.startswith("z8ai_"))
@@ -564,6 +645,7 @@ def main() -> int:
         "zero_division_static_af_object": not div_hits_static,
         "zero_division_rev_brake_object": not div_hits_rev,
         "zero_division_np2k_object": not div_hits_np2k,
+        "zero_division_npd_object": not div_hits_npd,
         "hook_vote_structural": all(hv.values()),
         "zero_simd_fp_hook_coast": not coast_bad,
         "hook_coast_structural": all(hc.values()),
@@ -576,6 +658,11 @@ def main() -> int:
         "hook_h3_structural": all(h3s.values()),
         "zero_simd_fp_hook_s2": not s2_bad,
         "hook_s2_structural": all(h13s.values()),
+        "zero_simd_fp_hook_npd": not npd_bad,
+        "hook_npd_structural": all(h14s.values()),
+        "hook_npd_zero_nikon_calls": not npd_nikon_bad,
+        "hook_npd_reaches_on_grid_done":
+            "z8p_npd_on_grid_done" in npd_reach,
         "neon_object_retired_0471": neon_ok and not neon_obj.exists(),
         "neon_zero_fp": not neon["fp"],
         "neon_zero_sdot_udot": not neon["sdot_udot"],
@@ -628,6 +715,8 @@ def main() -> int:
                                "hits": div_hits_rev[:10]},
         "np2k_division": {"count": len(div_hits_np2k),
                           "hits": div_hits_np2k[:10]},
+        "npd_division": {"count": len(div_hits_npd),
+                         "hits": div_hits_npd[:10]},
         "r19_vote_division": {"count": len(div_hits),
                               "instructions": div_hits[:20]},
         "hook6": h6,
@@ -639,6 +728,11 @@ def main() -> int:
         "hook_h2": h2s,
         "hook_h3": h3s,
         "hook_s2": h13s,
+        "hook_npd": h14s,
+        "hook_npd_zero_nikon_calls": {
+            "bad": npd_nikon_bad[:20],
+            "reachable": sorted(npd_reach) if npd_reach else [],
+        },
         "hook_call_graph": hook_reach,
         "hook_reaches_z8ai": hook_reaches_ai,
         "ai_infer_guarded_callers": callers,
@@ -666,6 +760,7 @@ def main() -> int:
           f"at_s1e1r={len(elf_at_s1e1r)}, par_el1={len(elf_par_el1)}, "
           f"hook_vote={sum(hv.values())}/{len(hv)}, "
           f"r19_div={len(div_hits)}, np2k_div={len(div_hits_np2k)}, "
+          f"npd_div={len(div_hits_npd)}, "
           f"hook_coast={sum(hc.values())}/{len(hc)}, "
           f"hook_servo={sum(hs.values())}/{len(hs)}, "
           f"static_af_div={len(div_hits_static)}, "

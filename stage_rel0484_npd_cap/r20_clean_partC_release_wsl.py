@@ -68,13 +68,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0483-clean-daily" / "MANIFEST.json"
-LINK_JSON = HERE.parent / "build_rel0483_clean_daily" / "z8_probe_link.json"
+MANIFEST = ROOT / "dist-probe-0484-npd-cap" / "MANIFEST.json"
+LINK_JSON = HERE.parent / "build_rel0484_npd_cap" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.83.00"
+IDENTITY = "04.84.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -260,7 +260,8 @@ HOOKS = ((0x40DFF680, "z8_probe_result_trampoline"),
          (0x40FE76A8, "z8_probe_h2_trampoline"),
          (0x40FE7E68, "z8_probe_h3_trampoline"),
          (0x40FEBA20, "z8_probe_h1_trampoline"),
-         (0x40FEA1E0, "z8_probe_s2_trampoline"))
+         (0x40FEA1E0, "z8_probe_s2_trampoline"),
+         (0x40E2C1A4, "z8_probe_npd_trampoline"))
 STOCK_SITES = ((0x40695D28, 0xD29A1608),
                (0x40695D40, 0xD29A1608),
                (0x40217CB4, 0xB8287934),
@@ -1667,17 +1668,17 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0483-clean-daily" / "Z_8_0483.bin")
+                    default=ROOT / "dist-probe-0484-npd-cap" / "Z_8_0484.bin")
     ap.add_argument("--card", type=pathlib.Path, default=None)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
     ap.add_argument("--out", type=pathlib.Path, default=None)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0483_clean_daily_partC.json")
+                    default=HERE / "stage_rel0484_npd_cap_partC.json")
     args = ap.parse_args()
 
     if args.out is None:
-        out = pathlib.Path(f"/tmp/z8_partC_0483_out_{os.getpid()}")
+        out = pathlib.Path(f"/tmp/z8_partC_0484_out_{os.getpid()}")
     else:
         out = args.out
     out = out.resolve()
@@ -1697,11 +1698,11 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0483.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0484.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0483.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0484.bin"]["sha256"]))
 
     stock_seed = None
     if fresh_card:
@@ -1785,28 +1786,142 @@ def main() -> int:
             int(symbols["z8p_read_cv"]["va"], 16),
             injection["result_va_int"])
         b2_injection = inject_b2(g, symbols, ctl)
-        # 04.83 clean-daily calibrated dual-skeleton NP2K: exercise linked
-        # H1/H2/H3 on EL1, then resume the live RTOS.  The silent firmware
-        # never emits Z8BRNP2K.BIN; verify writes stay 0 and read the live
-        # np2k_dual / np2k_live control/DMA fields directly over GDB.
+        # 04.84 NPD-Cap: save private NPD state across inject_np2k_dual (which
+        # borrows 0xA101CC000..0xA101D3FFF as test scratch), then drive the
+        # real linked Hook #14 @ 0x40E2C1A4 for 8 frames x 16 windows so real
+        # CPU1 z8p_npd_poll flushes A:\Z8NPD00.BIN (74,824 B) to the FAT32 card.
+        saved_npd_st = g.read_bytes(0xA101D2480, 0x40)
         np2k_dual_obs = inject_np2k_dual(g, symbols, int(symbols["z8p_read_cv"]["va"], 16))
+        qtest_write_bytes(g, 0xA101D2480, saved_npd_st)
+
+        # Exercise Hook #14 @ 0x40E2C1A4 on real EL1 (8 frames x 16 windows).
+        npd_ctx_va = 0xA03870C80
+        npd_lp_va = 0xA037D963C
+        npd_st_va = 0xA101D2480
+        npd_saved = [
+            (npd_ctx_va + 0x000, g.read_bytes(npd_ctx_va + 0x000, 4 + 16 * 0x3BC)),
+            (npd_ctx_va + 0x74898, g.read_bytes(npd_ctx_va + 0x74898, 493 * 2)),
+            (npd_ctx_va + 0x7504C, g.read_bytes(npd_ctx_va + 0x7504C, 493 * 2)),
+            (npd_ctx_va + 0x89E8E, g.read_bytes(npd_ctx_va + 0x89E8E, 2)),
+            (npd_ctx_va + 0x89F2C, g.read_bytes(npd_ctx_va + 0x89F2C, 4)),
+            (npd_ctx_va + 0x8AEE8, g.read_bytes(npd_ctx_va + 0x8AEE8, 0x80)),
+            (npd_ctx_va + 0x8AFA2, g.read_bytes(npd_ctx_va + 0x8AFA2, 2)),
+            (npd_ctx_va + 0x8B038, g.read_bytes(npd_ctx_va + 0x8B038, 4)),
+            (npd_lp_va, g.read_bytes(npd_lp_va, 8)),
+        ]
+        npd_el1_obs = {}
+        try:
+            k_lens = 512
+            g_off70 = -1200
+            scale_0c = 1
+            mode6_shift = 0
+            w2_4e = 100
+            grid_c = bytearray(493 * 2)
+            grid_e = bytearray(493 * 2)
+            recs = bytearray(4 + 16 * 0x3BC)
+            struct.pack_into("<H", recs, 0, 16)
+            for idx_w in range(16):
+                dr, dc = divmod(idx_w, 4)
+                r, c_col = 6 + dr, 12 + dc
+                gidx = r * 29 + c_col
+                struct.pack_into("<H", grid_c, 2 * gidx, idx_w)
+                struct.pack_into("<H", grid_e, 2 * gidx, 0x10 | (idx_w & 3))
+                base = 4 + idx_w * 0x3BC
+                is_bad = idx_w in (14, 15)
+                k_ch = 256
+                disp_q8 = 0x3E700 if is_bad else ((idx_w - 7) * 64)
+                off10 = 16
+                k_eff = (k_lens * k_ch) >> 8
+                if is_bad:
+                    raw_c0 = 0x7FFFFFFF
+                    lin_14 = 0x7FFFFFFF
+                    final_a = 0x7FFFFFFF
+                    st_d = 3
+                    mt = 0
+                else:
+                    x12 = disp_q8 * scale_0c + off10
+                    num = -(x12 * k_eff)
+                    raw_c0 = (num + 255) >> 8 if num < 0 else num >> 8
+                    lin_14 = raw_c0
+                    fc = idx_w * 5
+                    final_a = lin_14 + fc + g_off70
+                    st_d = 0
+                    mt = 1
+                struct.pack_into("<HH", recs, base + 0x000, c_col, r)
+                struct.pack_into("<I", recs, base + 0x004, 2)
+                struct.pack_into("<iI", recs, base + 0x014, lin_14, st_d)
+                struct.pack_into("<iiii", recs, base + 0x01C, k_ch, k_ch, k_ch, k_ch)
+                struct.pack_into("<i", recs, base + 0x04C, 0 if is_bad else idx_w * 5)
+                struct.pack_into("<H", recs, base + 0x054, 8)
+                struct.pack_into("<i", recs, base + 0x088, final_a)
+                struct.pack_into("<i", recs, base + 0x0C0, raw_c0)
+                struct.pack_into("<i", recs, base + 0x340, 1000 + idx_w)
+                struct.pack_into("<H", recs, base + 0x3AA, mt)
+                struct.pack_into("<i", recs, base + 0x3AC, off10)
+                struct.pack_into("<i", recs, base + 0x3B4, disp_q8)
+                for s_i in range(65):
+                    vl = 30000 - 400 * (s_i == (32 + (idx_w % 5))) + 10 * s_i
+                    vr = 20000 - 300 * (s_i == (32 - (idx_w % 5))) + 10 * s_i
+                    struct.pack_into("<i", recs, base + 0x138 + 4 * s_i, vl)
+                    struct.pack_into("<i", recs, base + 0x23C + 4 * s_i, vr)
+            qtest_write_bytes(g, npd_ctx_va + 0x000, bytes(recs))
+            qtest_write_bytes(g, npd_ctx_va + 0x74898, bytes(grid_c))
+            qtest_write_bytes(g, npd_ctx_va + 0x7504C, bytes(grid_e))
+            qtest_write_bytes(g, npd_ctx_va + 0x89E8E, struct.pack("<H", w2_4e))
+            qtest_write_bytes(g, npd_ctx_va + 0x89F2C, struct.pack("<I", k_lens))
+            qtest_write_bytes(g, npd_ctx_va + 0x8AEE8, struct.pack("<hhhh", 12, 6, 16, 10))
+            qtest_write_bytes(g, npd_ctx_va + 0x8AF10, struct.pack("<I", 0))
+            qtest_write_bytes(g, npd_ctx_va + 0x8AF60, struct.pack("<HH", mode6_shift, scale_0c))
+            qtest_write_bytes(g, npd_ctx_va + 0x8AFA2, struct.pack("<H", 0))
+            qtest_write_bytes(g, npd_ctx_va + 0x8B038, struct.pack("<i", g_off70))
+
+            for f_i in range(8):
+                qtest_write_bytes(g, npd_lp_va, struct.pack("<ii", 10000 + f_i * 120, 11000 + f_i * 120))
+                if f_i > 0:
+                    # Backdate last_capture_ts by 200 ms so pacing fires on every frame
+                    st_cur = g.read_bytes(npd_st_va, 0x40)
+                    ts_prev = u64(st_cur, 0x28)
+                    qtest_write_bytes(g, npd_st_va + 0x28,
+                                      struct.pack("<Q", max(0, ts_prev - 5_000_000)))
+                call_hook_site(g, 0x40E2C1A4, 0x40E2C1A8, {19: npd_ctx_va}, B2_STACK_TOP)
+            st_after_h14 = g.read_bytes(npd_st_va, 0x40)
+            npd_el1_obs = {
+                "magic": f"0x{u32(st_after_h14, 0x00):08X}",
+                "state_after_h14": u32(st_after_h14, 0x04),
+                "file_idx_before_flush": u32(st_after_h14, 0x08),
+                "n_frames_after_h14": u32(st_after_h14, 0x0C),
+                "total_h14_hits": u32(st_after_h14, 0x10),
+                "total_captured": u32(st_after_h14, 0x18),
+            }
+        finally:
+            for va_s, blob_s in npd_saved:
+                qtest_write_bytes(g, va_s, blob_s)
+
         ctl = control_dict(g.read_bytes(CONTROL_VA, 0x4000))
-        # Resume the real RTOS so CPU1 publishes, the Gear engine polls and
-        # the B2 taps run.  No file wait: the silent release worker never writes.
-        for _it in range(24):
+        # Resume the real RTOS so CPU1 publishes, Gear engine polls, and
+        # z8p_npd_poll flushes A:\Z8NPD00.BIN (74,824 B) to the FAT32 card.
+        for _it in range(30):
             g.qmp.command("cont")
             time.sleep(2)
             g.qmp.command("stop")
             ctl = control_dict(g.read_bytes(CONTROL_VA, 0x4000))
             np2k_writes = u32(g.read_bytes(CONTROL_VA + 0x1A0 + 0x54, 4), 0)
-            if _it in (0, 2, 5, 11, 23):
+            npd_st_live = g.read_bytes(npd_st_va, 0x40)
+            npd_fidx = u32(npd_st_live, 0x08)
+            npd_state = u32(npd_st_live, 0x04)
+            if _it in (0, 2, 5, 11, 23, 29):
                 print(f"resume[{_it}]: slim_hb={ctl['slim_heartbeat']} "
                       f"lv_on={ctl['p0_lv_on']} np2k_w={np2k_writes} "
+                      f"npd_fidx={npd_fidx} npd_st={npd_state} "
                       f"l2_cnt={ctl['l2_count']} t9_w={ctl['l2_t9_writes']}",
                       flush=True)
             if (ctl["l2_count"] >= 1 and ctl["publish_calls"] >= 5 and
-                    ctl["l2_t9_writes"] >= 3):
+                    ctl["l2_t9_writes"] >= 3 and npd_fidx >= 1 and npd_state == 0):
                 break
+        npd_st_final = g.read_bytes(npd_st_va, 0x40)
+        npd_el1_obs["state_after_flush"] = u32(npd_st_final, 0x04)
+        npd_el1_obs["file_idx_after_flush"] = u32(npd_st_final, 0x08)
+        npd_el1_obs["n_frames_after_flush"] = u32(npd_st_final, 0x0C)
         ctl_raw = g.read_bytes(CONTROL_VA, 0x4000)
         ctl = control_dict(ctl_raw)
         # 04.83 silent-card direct EL1 telemetry read (no card file parse):
@@ -1918,11 +2033,29 @@ def main() -> int:
                  if pathlib.PurePosixPath(p).name.upper() == ppl_name]
     np2k_files = [p for p in z8br
                   if pathlib.PurePosixPath(p).name.upper() == np2k_name]
-    # 04.83 clean-daily silent card: only the harness-seeded stock Nikon
-    # entries are allowed; ZERO Z8BR* files may exist.
+    # 04.84 NPD-Cap: ONLY Z8NPD00.BIN (+ stock Nikon entries) may exist;
+    # ZERO Z8BR* files or bytes may appear on card.
+    npd_files = sorted(p for p in entries
+                       if pathlib.PurePosixPath(p).name.upper().startswith("Z8NPD"))
     allow = {"NIKON001.DSC", "DCIM", "DCIM/100NZ8",
-             "DCIM/100NZ8/_DSC0001.JPG", "NIKON", "NIKON/Z_8"}
+             "DCIM/100NZ8/_DSC0001.JPG", "NIKON", "NIKON/Z_8", "Z8NPD00.BIN"}
     unexpected = sorted(set(entries) - allow)
+    npd_parsed = {}
+    if "Z8NPD00.BIN" in entries:
+        extracted_npd = out / "Z8NPD00.BIN"
+        fat32.extract(card, "Z8NPD00.BIN", extracted_npd)
+        pr = subprocess.run(
+            [sys.executable, str(HERE.parent / "parse_z8npd.py"),
+             str(extracted_npd), "--json", str(out / "z8npd_partC.json")],
+            capture_output=True, text=True, check=False)
+        npd_parsed = {
+            "bytes": extracted_npd.stat().st_size,
+            "rc": pr.returncode,
+            "stdout": pr.stdout.strip(),
+            "stderr": pr.stderr.strip(),
+        }
+        if (out / "z8npd_partC.json").exists():
+            npd_parsed["report"] = json.loads((out / "z8npd_partC.json").read_text(encoding="utf-8"))
     # Raw byte scan: no Z8BR* card string may survive even in an orphaned
     # cluster or deleted directory entry.
     try:
@@ -2045,7 +2178,22 @@ def main() -> int:
         "fsck_no_errors": fsck["fsck_exit"] == 0,
 
         # ---- firmware / runtime identity -----------------------------
-        "runtime_identity_04_83_00": runtime_id == IDENTITY.encode(),
+        "runtime_identity_04_84_00": runtime_id == IDENTITY.encode(),
+        "npd_el1_hook14_captured_8": (
+            npd_el1_obs.get("magic") == "0x5344504E" and
+            npd_el1_obs.get("state_after_h14") == 1 and
+            npd_el1_obs.get("n_frames_after_h14") == 8 and
+            npd_el1_obs.get("total_h14_hits", 0) >= 8),
+        "npd_cpu1_flushed_reset": (
+            npd_el1_obs.get("file_idx_after_flush", 0) >= 1 and
+            npd_el1_obs.get("state_after_flush") == 0 and
+            npd_el1_obs.get("n_frames_after_flush") == 0),
+        "npd_card_file_exact_74824": (
+            npd_files == ["Z8NPD00.BIN"] and
+            npd_parsed.get("bytes") == 74824 and
+            npd_parsed.get("rc") == 0),
+        "hook14_npd_site_bl": (
+            int.from_bytes(hook_words["0x40e2c1a4"], "little") >> 26) == 0x25,
         # ---- 04.72 Pure Hardware NPU+IPU: CPU1 service live, CPU2 untouched --
         "cpu1_service_task_live": (ctl["slim_task_id"] != 0 and
                                    ctl["slim_smp_spawned"] == 1 and
@@ -2068,7 +2216,7 @@ def main() -> int:
         "probe_sha256": sha(probe) == manifest["probe"]["sha256"],
         "probe_tail_zero": not any(probe_tail),
         "second_128k_zero": not any(alias),
-        "thirteen_hooks_exact": hook_ok,
+        "fourteen_hooks_exact": hook_ok,
         "rev_brake_site_bl": (
             int.from_bytes(hook_words["0x40e0eb30"], "little") >> 26) == 0x25,
         "retired_stock_sites": stock_ok,
@@ -2081,10 +2229,12 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0483-clean-daily-partC/v1",
+        "schema": "z8-probe-0484-npd-cap-partC/v1",
         "status": status,
-        "stage": "REL0483_CLEAN_DAILY_NP2K",
+        "stage": "REL0484_NPD_CAP",
         "part": "C",
+        "npd_el1": npd_el1_obs,
+        "npd_card_parsed": npd_parsed,
         "np2k_dual_el1": np2k_dual_obs,
         "np2k_live_el1": np2k_live_obs,
         "elf3": elf3_obs,

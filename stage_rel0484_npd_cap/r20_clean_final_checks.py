@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""04.84.00 NPD-Cap final independent checks.
+
+Reads the packed image, linked probe, audits, host logs and optional QEMU
+Part C report and asserts every acceptance gate.  The deterministic re-pack is
+performed in an isolated temporary directory and must be byte-identical.
+"""
+from __future__ import annotations
+
+import binascii
+import hashlib
+import json
+import pathlib
+import shutil
+import struct
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path.insert(0, str(HERE))
+from r20_clean_pkg import open_package  # noqa: E402
+
+DIST = ROOT / "dist-probe-0484-npd-cap"
+PKG = DIST / "Z_8_0484.bin"
+MANIFEST = DIST / "MANIFEST.json"
+AUDIT = DIST / "packer_audit.json"
+SUMS = DIST / "SHA256SUMS.txt"
+NOTES = DIST / "RELEASE_NOTES.md"
+BUILD = HERE.parent / "build_rel0484_npd_cap"
+
+EG_LEN = 81_807_711
+PACKAGE_BYTES = 99_051_117
+EG_NAME = "eg2070_048400.bi"
+IDENTITY = "04.84.00"
+PUBLIC = "04.84"
+RUNTIME_ID_OFF = 0x14EAA90
+TRAILER_ID_OFF = EG_LEN - 11
+PUB_VER_OFF = 0xEB29FC
+HOOK_COUNT = 14
+HOOK14_SITE = 0x40E2C1A4
+HOOK14_STOCK = 0x97FC0530
+NPD_FILE_BYTES = 74_824
+NPD_FRAMES = 8
+NPD_FRAME_BYTES = 9_344
+NPD_WINDOWS = 16
+NPD_WIN_BYTES = 580
+NPD_MAX_FILES = 24
+
+
+def sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def u32(b: bytes, off: int) -> int:
+    return struct.unpack_from("<I", b, off)[0]
+
+
+def public_words(version: str) -> bytes:
+    raw = version.encode("ascii")
+    return struct.pack(
+        "<3I", 0x52800008 | (int.from_bytes(raw[:2], "little") << 5),
+        0x72A00008 | (int.from_bytes(raw[2:4], "little") << 5),
+        0x52800009 | (raw[4] << 5))
+
+
+def main() -> int:
+    checks: dict[str, bool] = {}
+    details: dict[str, object] = {}
+
+    def ck(name: str, ok: bool) -> None:
+        checks[name] = bool(ok)
+
+    raw = PKG.read_bytes()
+    man = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    aud = json.loads(AUDIT.read_text(encoding="utf-8"))
+    pkg = open_package(raw)
+    eg = pkg.eg
+
+    # ---- package identity / seal -------------------------------------
+    ck("package_exists", PKG.is_file())
+    ck("package_bytes", len(raw) == PACKAGE_BYTES)
+    pkg_sha = sha(raw)
+    ck("package_sha256_manifest",
+       man.get("outputs", {}).get("Z_8_0484.bin", {}).get("sha256") == pkg_sha)
+    ck("package_sums", pkg_sha in SUMS.read_text(encoding="utf-8"))
+    ck("eg_bytes", len(eg) == EG_LEN)
+    ck("eg_name", pkg.modules[2]["name"] == EG_NAME)
+    ck("runtime_identity", eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8] ==
+       IDENTITY.encode())
+    ck("trailer_identity", eg[TRAILER_ID_OFF:TRAILER_ID_OFF + 8] ==
+       IDENTITY.encode())
+    ck("eg_crc16", binascii.crc_hqx(eg, 0) == 0)
+    ck("public_display_04_84", eg[PUB_VER_OFF:PUB_VER_OFF + 12] ==
+       public_words(PUBLIC))
+    ck("manifest_identity", man.get("identity") == IDENTITY)
+    ck("manifest_eg_name",
+       man.get("eg_module", {}).get("name") == EG_NAME)
+    ck("manifest_output", "Z_8_0484.bin" in (man.get("outputs") or {}))
+    ck("packer_audit_pass", aud.get("package_sha256") == pkg_sha)
+    ck("notes_identity", IDENTITY in NOTES.read_text(encoding="utf-8"))
+    ck("notes_public_4_84", "C 4.84" in NOTES.read_text(encoding="utf-8"))
+
+    # ---- probe / cave / control --------------------------------------
+    probe = (BUILD / "z8_probe_linked.bin").read_bytes()
+    link = json.loads((BUILD / "z8_probe_link.json").read_text())
+    asm = json.loads((BUILD / "stage_rel0484_npd_cap_asm_audit.json").read_text())
+    lnk = json.loads((BUILD / "stage_rel0484_npd_cap_link_audit.json").read_text())
+    ck("probe_le_131072", len(probe) <= 131_072)
+    ck("probe_link_size", link["size"] == len(probe))
+    ck("probe_link_sha", link["sha256"] == sha(probe))
+    ck("probe_manifest_sha",
+       man.get("probe", {}).get("sha256") == sha(probe) and
+       man.get("probe", {}).get("bytes") == len(probe))
+    ck("probe_audit_sha",
+       aud.get("probe_sha256") == sha(probe) and
+       aud.get("probe_bytes") == len(probe))
+    ck("probe_undef_empty", link["undef"] == [])
+    ck("first_cave_exact",
+       eg[0x40BA0000 - 0x40160000:
+          0x40BA0000 - 0x40160000 + len(probe)] == probe and
+       not any(eg[0x40BA0000 - 0x40160000 + len(probe):
+                  0x40BC0000 - 0x40160000]))
+    ck("second_cave_zero", not any(
+        eg[0x40BC0000 - 0x40160000:0x40BE0000 - 0x40160000]))
+    ck("control_size_0x2000", (BUILD / "offsets.txt").read_text(
+        encoding="utf-8").splitlines()[0] == "sizeof=8192")
+    ck("no_writable_data_bss", not any(
+        s["name"] in (".data", ".bss") and s["bytes"] for s in link["sections"]))
+    ck("link_audit_pass", lnk.get("status") == "PASS")
+    ck("probe_spare_ge_2048", lnk["probe"]["spare_bytes"] >= 2048)
+    ck("fourteen_hooks", lnk["checks"].get(
+        "all_fourteen_trampolines") is True and
+       lnk["checks"].get("fourteen_distinct_trampolines") is True)
+    ck("hook14_bl_site",
+       (u32(eg, HOOK14_SITE - 0x40160000) & 0xFC000000) == 0x94000000)
+    ck("hook14_present_in_manifest",
+       any(r.get("site_va") == hex(HOOK14_SITE) and
+           r.get("stock_word") == f"{HOOK14_STOCK:08x}" and
+           r.get("symbol") == "z8_probe_npd_trampoline" and
+           r.get("instruction") == "bl" for r in aud.get("hooks", [])))
+    ck("hook_count_14_manifest", man["hooks"]["count"] == HOOK_COUNT and
+       aud.get("hook_count") == HOOK_COUNT and
+       aud.get("hook_count_exact") is True)
+
+    # ---- NPD-only card contract --------------------------------------
+    ck("probe_no_legacy_card_strings",
+       all(s not in probe for s in (
+           b"Z8BRNP2K.BIN", b"Z8BRPPL.BIN", b"Z8BR_BOOT.BIN",
+           b"Z8BR_AF6B.BIN", b"Z8BR_L2AF.BIN", b"Z8BR_B2P.BIN",
+           b"Z8BR_DUMP.BIN", b"Z8BR_CR", b"Z8BRB2P6", b"Z8R5REID",
+           b"R19T", b"Z8BRL2AF", b"Z8BRAF6B")))
+    ck("probe_no_z8brnp2k", b"Z8BRNP2K.BIN" not in probe)
+    ck("probe_z8npd_paths",
+       b"A:\\Z8NPD00.BIN" in probe and b"B:\\Z8NPD00.BIN" in probe)
+    ck("probe_card_emit_present", "z8p_card_emit" in link["symbols"])
+    ck("probe_npd_symbols",
+       all(n in link["symbols"] for n in (
+           "z8p_npd_init", "z8p_npd_poll", "z8p_npd_on_grid_done",
+           "z8_probe_npd_trampoline")))
+    ck("manifest_npd_flags",
+       man.get("npd_cap", {}).get("npd_cap_enabled") == 1 and
+       man.get("npd_cap", {}).get("np2k_card_log_enabled") == 0 and
+       man.get("npd_cap", {}).get("file_bytes") == NPD_FILE_BYTES and
+       man.get("npd_cap", {}).get("frames_per_file") == NPD_FRAMES and
+       man.get("npd_cap", {}).get("frame_bytes") == NPD_FRAME_BYTES and
+       man.get("npd_cap", {}).get("windows_per_frame") == NPD_WINDOWS and
+       man.get("npd_cap", {}).get("win_bytes") == NPD_WIN_BYTES and
+       man.get("npd_cap", {}).get("max_files") == NPD_MAX_FILES and
+       man.get("npd_cap", {}).get("windows_layout") == "4x4" and
+       man.get("npd_cap", {}).get("total_windows_max") == 3072)
+    ck("audit_npd_flags",
+       aud.get("npd_cap_enabled") is True and
+       aud.get("np2k_card_log_enabled") == 0 and
+       aud.get("npd_only_card_output") is True and
+       aud.get("probe_card_emit_symbol_present") is True and
+       aud.get("probe_z8npd_path_present") is True and
+       aud.get("probe_z8brnp2k_string_present") is False)
+
+    # ---- strict ASM audit --------------------------------------------
+    elf = asm.get("elf", {})
+    ck("asm_audit_pass", asm.get("status") == "PASS")
+    ck("asm_zero_at_s1e1r", elf.get("at_s1e1r_count") == 0)
+    ck("asm_zero_par_el1", elf.get("par_el1_count") == 0)
+    ck("asm_zero_nonworker_simd_fp",
+       asm["checks"].get("zero_simd_fp_nonworker_objects") is True)
+    ck("asm_zero_r19_div", asm["checks"].get(
+        "zero_division_r19_vote_object") is True)
+    ck("asm_zero_r20_div", asm["checks"].get(
+        "zero_division_r20_geometry_object") is True)
+    ck("asm_zero_rev_brake_div", asm["checks"].get(
+        "zero_division_rev_brake_object") is True)
+    ck("asm_zero_static_af_div", asm["checks"].get(
+        "zero_division_static_af_object") is True)
+    ck("asm_zero_np2k_div", asm["checks"].get(
+        "zero_division_np2k_object") is True)
+    ck("asm_zero_npd_div", asm["checks"].get(
+        "zero_division_npd_object") is True)
+    ck("asm_hook_s2_structural", asm["checks"].get(
+        "hook_s2_structural") is True)
+    ck("asm_hook_npd_structural", asm["checks"].get(
+        "hook_npd_structural") is True)
+    ck("asm_hook_npd_zero_nikon_calls", asm["checks"].get(
+        "hook_npd_zero_nikon_calls") is True)
+    ck("asm_hook_npd_reaches_grid_done", asm["checks"].get(
+        "hook_npd_reaches_on_grid_done") is True)
+    ck("asm_neon_zero_fp", asm["checks"].get("neon_zero_fp") is True)
+    ck("asm_neon_zero_dot", asm["checks"].get("neon_zero_sdot_udot") is True)
+    ck("asm_neon_zero_mmio", asm["checks"].get("neon_zero_mmio") is True)
+    ck("asm_no_hook_to_ai", asm.get("hook_reaches_z8ai") == [])
+
+    # ---- host ASan/UBSan/LSan suites ---------------------------------
+    def log(name: str) -> str:
+        return (BUILD / name).read_text(errors="ignore")
+
+    def clean(name: str) -> bool:
+        t = log(name)
+        return ("AddressSanitizer" not in t and "runtime error:" not in t
+                and "LeakSanitizer" not in t)
+
+    ck("host_core_pass", "R0483 clean-daily PASS" in log("host_test.log") and
+       "failures=0 PASS" in log("host_test.log"))
+    ck("host_af_pass", "failures=0 PASS" in log("af_test.log"))
+    ck("host_p0_pass", "failures=0 PASS" in log("p0_test.log"))
+    ck("host_r20_pass", "failures=0 PASS" in log("r20_test.log") and
+       "Static AF-C servo PASS" in log("r20_test.log"))
+    ck("host_reversal_brake_pass",
+       "Reversal Brake PASS" in log("rev_test.log") and
+       "failures=0 PASS" in log("rev_test.log"))
+    ck("release_host_pass", "R0483 clean-daily PASS" in
+       log("rel_host_test.log") and "failures=0 PASS" in log("rel_host_test.log"))
+    ck("release_af_pass", "failures=0 PASS" in log("rel_af_test.log"))
+    ck("dual_host_pass", "R0483 clean-daily PASS" in
+       log("dual_host_test.log") and "failures=0 PASS" in log("dual_host_test.log"))
+    ck("npd_host_pass",
+       "R0484 NPD recorder PASS" in log("npd_test.log") and
+       "failures=0" in log("npd_test.log"))
+    ck("np2k_parser_selftest",
+       "parse_z8brnp2k_v2 selftest PASS" in log("np2k_selftest.log"))
+    ck("np2k_host_parse_ok",
+       "Z8BRNP2K.BIN v2" in log("np2k_parse.log") and
+       "CRC32=" in log("np2k_parse.log") and
+       " OK" in log("np2k_parse.log") and
+       "DIG1 diagnostics" in log("np2k_parse.log"))
+    ck("npd_host_parse_ok",
+       "CRC32 OK" in log("npd_parse.log") and
+       "Nikon formula cross-check PASS" in log("npd_parse.log") and
+       "Z8NPD Z8NPD00.BIN PASS" in log("npd_parse.log"))
+    ck("neon_host_crc", "0x084F2EA9" in log("neon_host_test.log") and
+       "failures=0 PASS" in log("neon_host_test.log"))
+    ck("neon_a64_crc", "0x084F2EA9" in log("neon_a64_test.log") and
+       "failures=0 PASS" in log("neon_a64_test.log"))
+    for name in ("host_test.log", "af_test.log", "p0_test.log",
+                 "r20_test.log", "rev_test.log", "rel_host_test.log",
+                 "rel_af_test.log", "dual_host_test.log", "npd_test.log"):
+        ck(f"sanitizer_clean_{name}", clean(name))
+    iso = json.loads((BUILD / "r20_static_isolation.json").read_text())
+    ck("static_isolation", iso.get("status") == "PASS" and
+       not any(iso.get("forbidden_in_function", {}).values()))
+
+    # ---- host NPD JSON sanity ----------------------------------------
+    npdj = BUILD / "z8npd_host.json"
+    if npdj.exists():
+        nd = json.loads(npdj.read_text(encoding="utf-8"))
+        fcx = nd.get("formula_crosscheck", {})
+        ck("npd_json_ok",
+           nd.get("ok") is True and
+           nd.get("crc32", {}).get("ok") is True and
+           nd.get("header", {}).get("file_idx") == 0 and
+           nd.get("header", {}).get("n_frames") == NPD_FRAMES and
+           fcx.get("raw_bad") == 0 and fcx.get("final_bad") == 0 and
+           fcx.get("raw_checked", 0) > 0 and
+           fcx.get("final_checked", 0) > 0)
+    else:
+        ck("npd_json_ok", False)
+
+    # ---- independent verify ------------------------------------------
+    ver = json.loads((HERE / "stage_rel0484_npd_cap_verify.json").read_text())
+    ck("verify_pass", ver.get("status") == "PASS" and
+       ver.get("failed") == [])
+
+    # ---- optional QEMU Part C report (not run in this stage) ---------
+    partc_path = HERE / "stage_rel0484_npd_cap_partC.json"
+    details["qemu_partC"] = "not present (reviewer runs Part C separately)"
+    if partc_path.exists():
+        pc = json.loads(partc_path.read_text(encoding="utf-8"))
+        pcc = pc.get("checks", {})
+        ck("partC_pass", pc.get("status") == "PASS" and
+           pc.get("failed") == [])
+        ck("partC_zero_z8br_files", pcc.get("zero_z8br_card_files") is True)
+        ck("partC_fourteen_hooks", pcc.get("fourteen_hooks_exact") is True or
+           pcc.get("hooks_exact") is True)
+        details["qemu_partC"] = {"status": pc.get("status"),
+                                 "passed": pc.get("passed"),
+                                 "total": pc.get("total")}
+
+    # ---- deterministic re-pack in an isolated directory --------------
+    repack_root = BUILD / "repack_check"
+    if repack_root.exists():
+        shutil.rmtree(repack_root)
+    tgt = repack_root / "dist-probe-0484-npd-cap"
+    tgt.mkdir(parents=True)
+    r = subprocess.run([sys.executable, str(HERE / "pack_0484_npd_cap.py"),
+                        "--out-dir", str(tgt)],
+                       capture_output=True, text=True)
+    ck("repack_rc", r.returncode == 0)
+    ck("repack_byte_identical", (tgt / "Z_8_0484.bin").is_file() and
+       (tgt / "Z_8_0484.bin").read_bytes() == raw)
+    shutil.rmtree(repack_root, ignore_errors=True)
+
+    failed = sorted(k for k, v in checks.items() if not v)
+    status = "PASS" if not failed else "FAIL"
+    report = {
+        "schema": "z8-probe-0484-npd-cap-final-checks/v1",
+        "status": status,
+        "identity": IDENTITY,
+        "package": {"bytes": len(raw), "sha256": pkg_sha,
+                    "eg_name": EG_NAME, "public_display": PUBLIC},
+        "probe": {"bytes": len(probe), "sha256": sha(probe),
+                  "spare": lnk["probe"]["spare_bytes"],
+                  "limit": 131_072, "hooks": HOOK_COUNT,
+                  "npd_cap_enabled": True,
+                  "np2k_card_log_enabled": 0},
+        "qemu_partC": details["qemu_partC"],
+        "checks": checks,
+        "passed": sum(1 for v in checks.values() if v),
+        "total": len(checks),
+        "failed": failed,
+    }
+    out = HERE / "stage_rel0484_npd_cap_final_checks.json"
+    out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"FINAL {status}: {report['passed']}/{report['total']} checks, "
+          f"package={len(raw)} sha256={pkg_sha}")
+    print(f"probe={len(probe)} B spare={lnk['probe']['spare_bytes']} B "
+          f"hooks={HOOK_COUNT} npd_cap=1 np2k_card_log=0")
+    if failed:
+        print("failed:", failed)
+    return 0 if status == "PASS" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

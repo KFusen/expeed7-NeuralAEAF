@@ -1,8 +1,8 @@
-"""Release 04.83.00 package opener.
+"""Release 04.84.00 package opener.
 
 The shared toolkit's `Package` validates the embedded EG module name against
-`eg2070_\\d{4}[a-z]\\d\\.bi`.  The approved release identity is `04.83.00`,
-whose module is `eg2070_048300.bi`: that regex is the only gate that rejects
+`eg2070_\\d{4}[a-z]\\d\\.bi`.  The approved release identity is `04.84.00`,
+whose module is `eg2070_048400.bi`: that regex is the only gate that rejects
 it.  This helper suppresses ONLY that one validation message (never a CRC,
 layout, SHA1 or module-hash failure), then asserts the exact approved name.
 
@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "repos" / "z8-452v3-toolkit" / "toolkit"))
 
 import z8prores.package as _pkg  # noqa: E402
 
-REL0473_EG_NAME = "eg2070_048300.bi"
+REL0473_EG_NAME = "eg2070_048400.bi"
 _ORIG_REQUIRE = _pkg.require
 
 

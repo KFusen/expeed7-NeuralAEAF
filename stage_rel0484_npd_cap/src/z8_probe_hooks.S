@@ -59,6 +59,8 @@
         .global fw_h2_resume
         .global fw_h3_resume
         .global fw_s2_orig
+        .global z8_probe_npd_trampoline
+        .global fw_npd_stock
 
 /* R7 GPR-only frame: 0x100 bytes, 16-byte aligned.
  *   0x000..0x0EF  x0..x29
@@ -571,6 +573,38 @@ z8_probe_s2_trampoline:
         b       fw_s2_orig              /* tail-call 0x40FE6DF0 with exact regs */
         .size   z8_probe_s2_trampoline, .-z8_probe_s2_trampoline
 
+/* 04.84.00 Hook #14: read-only 4x4 16-window 2x65 Neural PDAF waveform recorder
+ * at 0x40E2C1A4 (EG offset 0xCCC1A4).
+ *
+ *   0x40E2C1A4  97FC0530  bl 0x40d2d664   <- displaced (patched as BL)
+ *   0x40E2C1A8  b9005be0  str w0, [sp, #88]
+ *
+ * The hook site is patched with BL (not B), so x30 enters as the stock
+ * continuation 0x40E2C1A8.  This 80-byte frame saves x0..x7 and x30, calls
+ * z8p_npd_on_grid_done(x19 = ctx 0xA03870C80), restores x0..x7 and x30,
+ * then tail-branches the displaced stock function 0x40d2d664 with x30 still
+ * 0x40E2C1A8.  Its `ret` therefore returns untouched w0 directly to
+ * 0x40E2C1A8, exactly as the stock `bl` would.  Pure GPR, no SIMD/FP. */
+        .balign 16
+        .type   z8_probe_npd_trampoline,%function
+z8_probe_npd_trampoline:
+        sub     sp, sp, #0x50           /* 80 B frame, 16-byte aligned */
+        stp     x0, x1, [sp, #0x00]
+        stp     x2, x3, [sp, #0x10]
+        stp     x4, x5, [sp, #0x20]
+        stp     x6, x7, [sp, #0x30]
+        str     x30,      [sp, #0x40]
+        mov     x0, x19                 /* live ctx 0xA03870C80 */
+        bl      z8p_npd_on_grid_done
+        ldp     x0, x1, [sp, #0x00]
+        ldp     x2, x3, [sp, #0x10]
+        ldp     x4, x5, [sp, #0x20]
+        ldp     x6, x7, [sp, #0x30]
+        ldr     x30,      [sp, #0x40]   /* 0x40E2C1A8 return address */
+        add     sp, sp, #0x50
+        b       fw_npd_stock            /* 0x40D2D664 with x30 = 0x40E2C1A8 */
+        .size   z8_probe_npd_trampoline, .-z8_probe_npd_trampoline
+
 
 /* ABS values are defined after their uses so GAS emits R_AARCH64_JUMP26
  * relocations instead of trying to fit a local absolute branch. */
@@ -594,6 +628,7 @@ z8_probe_s2_trampoline:
         .set    fw_h2_resume, 0x40FE76AC
         .set    fw_h3_resume, 0x40FE7E6C
         .set    fw_s2_orig, 0x40FE6DF0
+        .set    fw_npd_stock, 0x40D2D664
 
 
         .text

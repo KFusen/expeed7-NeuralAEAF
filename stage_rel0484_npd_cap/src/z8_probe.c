@@ -35,6 +35,7 @@
 #include "z8_probe.h"
 #include "z8_probe_crop.h"
 #include "z8_probe_np2k.h"
+#include "z8_probe_npd.h"
 #include "z8ai_infer.h"
 
 /* Stage 5A-2: the NEON translation unit exports this alongside the c_engine
@@ -1323,7 +1324,7 @@ static void ppl_put32le(uint8_t *p, uint32_t v)
 /* 04.64.00 shared dedicated-probe FAT32 emission.  In 04.66 firmware only the
  * NP2K v2 writer uses it; the legacy Z8BRPPL.BIN serializer is compiled out.
  * The legacy write_file() above stays compiled out. */
-#if Z8P_PPL_PROBE_ENABLED || Z8P_NP2K_ENABLED
+#if Z8P_PPL_PROBE_ENABLED || Z8P_NP2K_ENABLED || Z8P_NPD_CAP_ENABLED
 int z8p_card_emit(const char *pa, const char *pb, uint8_t *buf,
                   uint32_t len)
 {
@@ -1746,6 +1747,7 @@ static void z8p_slim_task(void *arg)
     (void)arg;
     ctl_init();
     z8p_ppl_init();
+    z8p_npd_init(c);
     my_epoch = c->r16.epoch;
 #if Z8P_CPU_AI_ENABLED
     z8p_enable_fp();
@@ -1941,6 +1943,8 @@ static void z8p_slim_task(void *arg)
         z8p_ppl_poll(c);
         /* 04.64.00 NP2K: pure read-only DDR snapshot + Z8BRNP2K.BIN. */
         z8p_np2k_poll(c);
+        /* 04.84.00 NPD capture: CPU1 flush of A:\/B:\Z8NPD00..19.BIN. */
+        z8p_npd_poll(c);
         z8p_sleep_ms(sleep_ms);
     }
 }
@@ -1955,6 +1959,7 @@ void z8p_worker(void *arg)
 
     (void)arg;
     ctl_init();
+    z8p_npd_init(c);
     Z8P_SLEEP(Z8P_SLEEP_MS);
 #if Z8P_CARD_LOGS_ENABLED
     read_ipu(c);
@@ -2051,6 +2056,7 @@ void z8p_worker(void *arg)
         (void)z8p_b2_poll(c);
         (void)z8p_l2_adapt_poll(c);
         z8p_np2k_poll(c);
+        z8p_npd_poll(c);
         /* Stage 6D-a3: Z8BR_DUMP.BIN (22 KiB) is compiled out of the live
          * worker; only BOOT and AF6B touch the card while tracking. */
 #if Z8P_ENABLE_DUMP_WRITES

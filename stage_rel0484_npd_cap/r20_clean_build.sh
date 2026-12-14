@@ -1,26 +1,29 @@
 #!/usr/bin/env bash
-# 04.83.00 Clean-Daily Silent Dual-Skeleton Concurrent NeuPro-S firmware build.
+# 04.84.00 NPD-Cap: C 4.83 clean-daily + 4x4 16-window 2x65 Neural PDAF recorder.
 #
-# Clean daily-use build based 100% on the proven C 4.82 runtime with ALL
-# CFexpress/SD card logging disabled:
+# Built cleanly on top of C 4.83:
+#   * ALL 13 C 4.83 hooks and ALL C 4.83 People/Bird AF & tracking behavior
+#     stay 100% intact; Hook #14 (0x40E2C1A4 -> z8_probe_npd_trampoline) is
+#     added as a 100% read-only observer (14 hooks total);
 #   * legacy Z8BRPPL.BIN / Z8BR_BOOT / Z8BR_AF6B / Z8BRL2 / Z8BR_B2P writers
 #     stay compiled out (Z8P_CARD_LOGS_ENABLED=0, Z8P_ENABLE_DUMP_WRITES=0);
-#   * Z8BRNP2K.BIN v2 serializer is compiled out in firmware
-#     (Z8P_NP2K_CARD_LOG_ENABLED=0); host suites keep it enabled;
-#   * Z8BRNP2K.BIN path string and z8p_card_emit are dead-code eliminated
-#     from the linked probe by --gc-sections;
-#   * every C 4.82 real-time AF / tracking / H1 / H2 / H3 / Hook #13 / UPIN /
-#     FUS1 / L2 behavior stays bit-for-bit identical (13 hooks total).
+#   * Z8BRNP2K.BIN v2 serializer is still compiled out in firmware
+#     (Z8P_NP2K_CARD_LOG_ENABLED=0, never emits Z8BRNP2K.BIN); host suites
+#     keep it enabled;
+#   * z8p_card_emit is retained for Z8P_NPD_CAP_ENABLED=1 so CPU1 can emit
+#     A:\/B:\Z8NPD00.BIN..Z8NPD23.BIN (8 x 9,344 B frames per file, 16 windows);
+#   * every C 4.83 real-time AF / tracking / H1 / H2 / H3 / Hook #13 / UPIN /
+#     FUS1 / L2 behavior stays bit-for-bit identical.
 #
 # Only the first 128 KiB cave 0x40BA0000..0x40BC0000 is ever written; the
 # second 128 KiB 0x40BC0000..0x40BE0000 stays 0 B.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0483_clean_daily/src
-OUT=build_rel0483_clean_daily
-STAGE=stage_rel0483_clean_daily
-DIST=../../dist-probe-0483-clean-daily
+SRC=stage_rel0484_npd_cap/src
+OUT=build_rel0484_npd_cap
+STAGE=stage_rel0484_npd_cap
+DIST=../../dist-probe-0484-npd-cap
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -33,10 +36,9 @@ CF=(
   "$CARD_DEF" "$REL_DEF"
   -I../z8_fw_module -I../c_engine -I"$SRC"
 )
-# Firmware-only: 04.72 Pure Hardware NPU+IPU  EALL CPU neural networks (Slim,
-# VetoNet-64, land5), the NEON inference engine, and the retired Z8BRPPL.BIN
-# serializer are compiled out.  Host suites keep all of them enabled.
-FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0 -DZ8P_CPU_AI_ENABLED=0 -DZ8P_CARD_LOGS_ENABLED=0 -DZ8P_ENABLE_DUMP_WRITES=0u -DZ8P_NP2K_CARD_LOG_ENABLED=0)
+# Firmware-only: 04.72 Pure Hardware NPU+IPU (ALL CPU neural networks built
+# out) plus 04.84 NPD card capture enabled and Z8BRNP2K.BIN still disabled.
+FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0 -DZ8P_CPU_AI_ENABLED=0 -DZ8P_CARD_LOGS_ENABLED=0 -DZ8P_ENABLE_DUMP_WRITES=0u -DZ8P_NP2K_CARD_LOG_ENABLED=0 -DZ8P_NPD_CAP_ENABLED=1)
 NCF=(
   -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
   -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -64,7 +66,7 @@ HOST_SRCS=(
   "$SRC/z8_probe.c" "$SRC/z8_probe_crop.c" "$SRC/z8_probe_af.c"
   "$SRC/z8_probe_l2af.c" "$SRC/z8_probe_b2p.c" "$SRC/z8_probe_r19.c"
   "$SRC/z8_probe_ppl.c"
-  "$SRC/z8_probe_np2k.c"
+  "$SRC/z8_probe_np2k.c" "$SRC/z8_probe_npd.c"
   "$SRC/z8_probe_r19_animal.c" "$SRC/z8_probe_r20.c"
   "$SRC/z8_probe_static_af.c"
   "$SRC/z8_probe_blobs.c" "$SRC/z8_probe_host_tile.c"
@@ -91,6 +93,11 @@ gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_r20" \
   ../c_engine/z8ai_infer.c \
   -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
   > "$OUT/r20_host_build.log" 2>&1 || { cat "$OUT/r20_host_build.log"; exit 1; }
+gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_npd" \
+  "$SRC/test_z8_probe_npd.c" "${HOST_SRCS[@]}" \
+  ../c_engine/z8ai_infer.c \
+  -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
+  > "$OUT/npd_host_build.log" 2>&1 || { cat "$OUT/npd_host_build.log"; exit 1; }
 gcc "${HOST_CF[@]}" -o "$OUT/test_z8ai_neon" \
   "$SRC/test_z8ai_neon.c" "$SRC/z8_probe_blobs.c" \
   "$SRC/z8_probe_host_tile.c" \
@@ -147,7 +154,7 @@ echo "FW_DEF=${FW_DEF[*]}"
 for f in z8_probe.c z8_probe_crop.c z8_probe_af.c z8_probe_l2af.c \
          z8_probe_b2p.c z8_probe_r19.c \
          z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c \
-         z8_probe_rev.c z8_probe_np2k.c; do
+         z8_probe_rev.c z8_probe_np2k.c z8_probe_npd.c; do
   case "$f" in
     z8_probe_b2p.c) fc=("${CF[@]}" "${FW_DEF[@]}" -fno-tree-forwprop -fno-ipa-modref) ;;
     *)              fc=("${CF[@]}" "${FW_DEF[@]}") ;;
@@ -166,12 +173,14 @@ aarch64-linux-gnu-ld -r --gc-sections -u z8_probe_entry \
   -u z8_probe_r19_vote_trampoline -u z8_probe_r19_err_trampoline \
   -u z8_probe_h1_trampoline -u z8_probe_h2_trampoline \
   -u z8_probe_h3_trampoline -u z8_probe_s2_trampoline \
+  -u z8_probe_npd_trampoline \
   -o "$OUT/z8_probe_combined.o" \
   "$OUT/z8_probe.o" "$OUT/z8_probe_crop.o" "$OUT/z8_probe_af.o" \
   "$OUT/z8_probe_l2af.o" "$OUT/z8_probe_b2p.o" "$OUT/z8_probe_r19.o" \
   "$OUT/z8_probe_r19_animal.o" "$OUT/z8_probe_r20.o" \
   "$OUT/z8_probe_static_af.o" "$OUT/z8_probe_rev.o" \
-  "$OUT/z8_probe_np2k.o" "$OUT/z8_probe_hooks.o" || exit 1
+  "$OUT/z8_probe_np2k.o" "$OUT/z8_probe_npd.o" \
+  "$OUT/z8_probe_hooks.o" || exit 1
 
 echo "== checked link at 0x40BA0000 (limit 0x40BC0000 = 128 KiB) =="
 python3 "$SRC/stage4b_link.py" "$OUT/z8_probe_combined.o" \
@@ -192,7 +201,7 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0483_clean_daily_asm_audit.json" \
+  --json "$OUT/stage_rel0484_npd_cap_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
 
@@ -208,20 +217,28 @@ fi
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0483_clean_daily_link_audit.json" \
+  --json "$OUT/stage_rel0484_npd_cap_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
 
-echo "== 04.83 silent-card probe contract =="
+echo "== 04.84 NPD-only card probe contract =="
 if grep -aqE 'Z8BRNP2K\.BIN|Z8BRPPL\.BIN' "$OUT/z8_probe_linked.bin"; then
-  echo "FAILED: card path string present in release probe"
+  echo "FAILED: legacy Z8BR card path string present in release probe"
   exit 1
 fi
-if aarch64-linux-gnu-nm "$OUT/z8_probe.elf" | grep -qE '(^|[[:space:]])z8p_card_emit$'; then
-  echo "FAILED: z8p_card_emit symbol present in release probe"
+if ! grep -aq 'Z8NPD00\.BIN' "$OUT/z8_probe_linked.bin"; then
+  echo "FAILED: Z8NPD path string missing from release probe"
   exit 1
 fi
-echo "silent-card probe PASS: no Z8BRNP2K.BIN/Z8BRPPL.BIN string, no z8p_card_emit symbol"
+if ! aarch64-linux-gnu-nm "$OUT/z8_probe.elf" | grep -qE '(^|[[:space:]])z8p_card_emit$'; then
+  echo "FAILED: z8p_card_emit symbol absent from release probe"
+  exit 1
+fi
+if ! aarch64-linux-gnu-nm "$OUT/z8_probe.elf" | grep -qE '(^|[[:space:]])z8p_npd_poll$'; then
+  echo "FAILED: z8p_npd_poll symbol absent from release probe"
+  exit 1
+fi
+echo "NPD-card probe PASS: Z8NPD00.BIN path + z8p_card_emit present, no Z8BR* residue"
 
 echo "== host core test =="
 ASAN_OPTIONS=detect_leaks=0 "$OUT/test_z8_probe_host" \
@@ -243,6 +260,19 @@ python3 ./parse_z8brnp2k_v2.py "$OUT/host_out/Z8BRNP2K.BIN" \
   cat "$OUT/np2k_parse.log"; exit 1; }
 tail -4 "$OUT/np2k_selftest.log"
 tail -3 "$OUT/np2k_parse.log"
+
+echo "== host NPD recorder suite (ASan+UBSan+LeakSanitizer) =="
+ASAN_OPTIONS=detect_leaks=1 "$OUT/test_z8_probe_npd" "$OUT/host_out" \
+  > "$OUT/npd_test.log" 2>&1
+rcnpd=$?
+echo "$rcnpd" > "$OUT/npd_test.exit"
+cat "$OUT/npd_test.log"
+
+echo "== NPD decoder + Nikon formula cross-check on host-emitted Z8NPD00.BIN =="
+python3 ./parse_z8npd.py "$OUT/host_out/Z8NPD00.BIN" \
+  --json "$OUT/z8npd_host.json" > "$OUT/npd_parse.log" 2>&1 || {
+  cat "$OUT/npd_parse.log"; exit 1; }
+cat "$OUT/npd_parse.log"
 
 echo "== host AF + L2 test (ASan+UBSan) =="
 ASAN_OPTIONS=detect_leaks=0 "$OUT/test_z8_probe_af" "$OUT/af_out" \
@@ -322,7 +352,17 @@ for hlog in host_test.log rel_host_test.log dual_host_test.log; do
     exit 1
   fi
 done
-echo "04.83 host marker PASS: R0483 clean-daily PASS in host/rel/dual logs"
+if ! grep -q "R0484 NPD recorder PASS" "$OUT/npd_test.log" || \
+   ! grep -q "failures=0" "$OUT/npd_test.log"; then
+  echo "FAILED: missing 'R0484 NPD recorder PASS' marker in npd_test.log"
+  exit 1
+fi
+if ! grep -q "CRC32 OK" "$OUT/npd_parse.log" || \
+   ! grep -q "Nikon formula cross-check PASS" "$OUT/npd_parse.log"; then
+  echo "FAILED: NPD parser CRC32/formula cross-check missing"
+  exit 1
+fi
+echo "04.84 host markers PASS: R0483 clean-daily PASS + R0484 NPD recorder PASS"
 
 if [ "$(cat "$OUT/host_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/af_test.exit")" != "0" ] || \
@@ -333,8 +373,9 @@ if [ "$(cat "$OUT/host_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/neon_a64_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/rel_host_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/rel_af_test.exit")" != "0" ] || \
-   [ "$(cat "$OUT/dual_host_test.exit")" != "0" ]; then
-  echo "FAILED: host=$rc af=$rc2 p0=$rcp0 r20=$rcr20 rev=$rcrev neon_host=$rc3 neon_a64=$rc4 rel_host=$rc5 rel_af=$rc6 dual=$rc7"
+   [ "$(cat "$OUT/dual_host_test.exit")" != "0" ] || \
+   [ "$(cat "$OUT/npd_test.exit")" != "0" ]; then
+  echo "FAILED: host=$rc af=$rc2 p0=$rcp0 r20=$rcr20 rev=$rcrev neon_host=$rc3 neon_a64=$rc4 rel_host=$rc5 rel_af=$rc6 dual=$rc7 npd=$rcnpd"
   exit 1
 fi
 
@@ -345,15 +386,15 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 04.83.00 Clean-Daily firmware (dist-probe-0483-clean-daily) =="
+echo "== pack 04.84.00 NPD-Cap firmware (dist-probe-0484-npd-cap) =="
 mkdir -p "$DIST"
-python3 "$STAGE/pack_0483_clean_daily.py" --out-dir "$DIST" \
+python3 "$STAGE/pack_0484_npd_cap.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
 tail -30 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0483_clean_daily_verify.json" \
+  --json "$STAGE/stage_rel0484_npd_cap_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0
