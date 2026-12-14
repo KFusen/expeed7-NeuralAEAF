@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 05.12.00 NPD-Shadow: C 4.83 clean-daily + live 4x4 16-window Batch-8 NEON
+# 05.13.00 NPD-Shadow: C 4.83 clean-daily + live 4x4 16-window Batch-8 NEON
 # Neural PDAF Shadow Mode (read-only Hook #14, Z8NPDSHD.BIN).
 #
 # Built cleanly on top of C 4.83 / C 4.84:
@@ -20,10 +20,10 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0512_npd_clean_rescue/src
-OUT=build_rel0512_npd_clean_rescue
-STAGE=stage_rel0512_npd_clean_rescue
-DIST=../../dist-probe-0512-npd-clean-rescue
+SRC=stage_rel0513_npd_silent_daily/src
+OUT=build_rel0513_npd_silent_daily
+STAGE=stage_rel0513_npd_silent_daily
+DIST=../../dist-probe-0513-npd-silent-daily
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -36,8 +36,8 @@ CF=(
   "$CARD_DEF" "$REL_DEF"
   -I../z8_fw_module -I../c_engine -I"$SRC"
 )
-# Firmware-only: 04.72 Pure Hardware NPU+IPU plus 05.12 NPD shadow enabled.
-FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0 -DZ8P_CPU_AI_ENABLED=0 -DZ8P_CARD_LOGS_ENABLED=0 -DZ8P_ENABLE_DUMP_WRITES=0u -DZ8P_NP2K_CARD_LOG_ENABLED=0 -DZ8P_NPD_CAP_ENABLED=1 -DZ8P_NPD_ACTIVE_ENABLED=1)
+# Firmware-only: 04.72 Pure Hardware NPU+IPU plus 05.13 NPD shadow enabled.
+FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0 -DZ8P_CPU_AI_ENABLED=0 -DZ8P_CARD_LOGS_ENABLED=0 -DZ8P_ENABLE_DUMP_WRITES=0u -DZ8P_NP2K_CARD_LOG_ENABLED=0 -DZ8P_NPD_CAP_ENABLED=1 -DZ8P_NPD_ACTIVE_ENABLED=1 -DZ8P_NPD_CARD_LOG_ENABLED=0)
 NCF=(
   -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
   -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -217,7 +217,7 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0512_npd_clean_rescue_asm_audit.json" \
+  --json "$OUT/stage_rel0513_npd_silent_daily_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
 
@@ -233,21 +233,17 @@ fi
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0512_npd_clean_rescue_link_audit.json" \
+  --json "$OUT/stage_rel0513_npd_silent_daily_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
 
-echo "== 05.12 NPD-shadow-only card probe contract =="
-if grep -aqE 'Z8BRNP2K\.BIN|Z8BRPPL\.BIN|Z8NPD00\.BIN' "$OUT/z8_probe_linked.bin"; then
-  echo "FAILED: legacy card path string present in release probe"
+echo "== 05.13 silent-daily zero-card-log probe contract =="
+if grep -aqE 'Z8BRNP2K\.BIN|Z8BRPPL\.BIN|Z8NPD00\.BIN|Z8NPDSHD\.BIN|\.BIN' "$OUT/z8_probe_linked.bin"; then
+  echo "FAILED: card path string present in silent-daily release probe"
   exit 1
 fi
-if ! grep -aq 'Z8NPDSHD\.BIN' "$OUT/z8_probe_linked.bin"; then
-  echo "FAILED: Z8NPDSHD path string missing from release probe"
-  exit 1
-fi
-if ! aarch64-linux-gnu-nm "$OUT/z8_probe.elf" | grep -qE '(^|[[:space:]])z8p_card_emit$'; then
-  echo "FAILED: z8p_card_emit symbol absent from release probe"
+if aarch64-linux-gnu-nm "$OUT/z8_probe.elf" | grep -qE '(^|[[:space:]])z8p_card_emit$'; then
+  echo "FAILED: z8p_card_emit symbol present in silent-daily release probe"
   exit 1
 fi
 if ! aarch64-linux-gnu-nm "$OUT/z8_probe.elf" | grep -qE '(^|[[:space:]])z8p_npd_poll$'; then
@@ -258,7 +254,7 @@ if ! aarch64-linux-gnu-nm "$OUT/z8_probe.elf" | grep -qE '(^|[[:space:]])z8_npd_
   echo "FAILED: z8_npd_infer_q7_neon symbol absent from release probe"
   exit 1
 fi
-echo "NPD-shadow probe PASS: Z8NPDSHD.BIN path + z8p_card_emit + NEON present, no legacy residue"
+echo "NPD-silent-daily probe PASS: ZERO card path strings + ZERO z8p_card_emit + live Active NEON PDAF present"
 
 echo "== host core test =="
 ASAN_OPTIONS=detect_leaks=0 "$OUT/test_z8_probe_host" \
@@ -392,7 +388,7 @@ if ! grep -q "CRC32 OK" "$OUT/npd_parse.log" || \
   echo "FAILED: NPD shadow parser CRC32/PASS missing"
   exit 1
 fi
-echo "05.12 host markers PASS: R0483 clean-daily PASS + R0512 NPD clean rescue PASS + NEON parity"
+echo "05.13 host markers PASS: R0483 clean-daily PASS + R0512 NPD clean rescue PASS + NEON parity"
 
 if [ "$(cat "$OUT/host_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/af_test.exit")" != "0" ] || \
@@ -417,15 +413,15 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 05.12.00 NPD-Shadow firmware (dist-probe-0512-npd-clean-rescue) =="
+echo "== pack 05.13.00 NPD-Shadow firmware (dist-probe-0513-npd-silent-daily) =="
 mkdir -p "$DIST"
-python3 "$STAGE/pack_0512_npd_clean_rescue.py" --out-dir "$DIST" \
+python3 "$STAGE/pack_0513_npd_silent_daily.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
 tail -30 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0512_npd_clean_rescue_verify.json" \
+  --json "$STAGE/stage_rel0513_npd_silent_daily_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0

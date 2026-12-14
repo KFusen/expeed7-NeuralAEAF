@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""05.12.00 NPD-Shadow final independent checks.
+"""05.13.00 NPD-Shadow final independent checks.
 
 Reads the packed image, linked probe, audits, host logs and optional QEMU
 Part C report and asserts every acceptance gate.  The deterministic re-pack is
@@ -21,19 +21,19 @@ ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 from r20_clean_pkg import open_package  # noqa: E402
 
-DIST = ROOT / "dist-probe-0512-npd-clean-rescue"
-PKG = DIST / "Z_8_0512.bin"
+DIST = ROOT / "dist-probe-0513-npd-silent-daily"
+PKG = DIST / "Z_8_0513.bin"
 MANIFEST = DIST / "MANIFEST.json"
 AUDIT = DIST / "packer_audit.json"
 SUMS = DIST / "SHA256SUMS.txt"
 NOTES = DIST / "RELEASE_NOTES.md"
-BUILD = HERE.parent / "build_rel0512_npd_clean_rescue"
+BUILD = HERE.parent / "build_rel0513_npd_silent_daily"
 
 EG_LEN = 81_807_711
 PACKAGE_BYTES = 99_051_117
-EG_NAME = "eg2070_051200.bi"
-IDENTITY = "05.12.00"
-PUBLIC = "05.12"
+EG_NAME = "eg2070_051300.bi"
+IDENTITY = "05.13.00"
+PUBLIC = "05.13"
 RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
@@ -81,7 +81,7 @@ def main() -> int:
     ck("package_bytes", len(raw) == PACKAGE_BYTES)
     pkg_sha = sha(raw)
     ck("package_sha256_manifest",
-       man.get("outputs", {}).get("Z_8_0512.bin", {}).get("sha256") == pkg_sha)
+       man.get("outputs", {}).get("Z_8_0513.bin", {}).get("sha256") == pkg_sha)
     ck("package_sums", pkg_sha in SUMS.read_text(encoding="utf-8"))
     ck("eg_bytes", len(eg) == EG_LEN)
     ck("eg_name", pkg.modules[2]["name"] == EG_NAME)
@@ -95,16 +95,16 @@ def main() -> int:
     ck("manifest_identity", man.get("identity") == IDENTITY)
     ck("manifest_eg_name",
        man.get("eg_module", {}).get("name") == EG_NAME)
-    ck("manifest_output", "Z_8_0512.bin" in (man.get("outputs") or {}))
+    ck("manifest_output", "Z_8_0513.bin" in (man.get("outputs") or {}))
     ck("packer_audit_pass", aud.get("package_sha256") == pkg_sha)
     ck("notes_identity", IDENTITY in NOTES.read_text(encoding="utf-8"))
-    ck("notes_public_5_12", "C 5.12" in NOTES.read_text(encoding="utf-8"))
+    ck("notes_public_5_13", "C 5.13" in NOTES.read_text(encoding="utf-8"))
 
     # ---- probe / cave / control --------------------------------------
     probe = (BUILD / "z8_probe_linked.bin").read_bytes()
     link = json.loads((BUILD / "z8_probe_link.json").read_text())
-    asm = json.loads((BUILD / "stage_rel0512_npd_clean_rescue_asm_audit.json").read_text())
-    lnk = json.loads((BUILD / "stage_rel0512_npd_clean_rescue_link_audit.json").read_text())
+    asm = json.loads((BUILD / "stage_rel0513_npd_silent_daily_asm_audit.json").read_text())
+    lnk = json.loads((BUILD / "stage_rel0513_npd_silent_daily_link_audit.json").read_text())
     ck("probe_le_131072", len(probe) <= 131_072)
     ck("probe_link_size", link["size"] == len(probe))
     ck("probe_link_sha", link["sha256"] == sha(probe))
@@ -150,11 +150,11 @@ def main() -> int:
            b"Z8BR_DUMP.BIN", b"Z8BR_CR", b"Z8BRB2P6", b"Z8R5REID",
            b"R19T", b"Z8BRL2AF", b"Z8BRAF6B")))
     ck("probe_no_z8brnp2k", b"Z8BRNP2K.BIN" not in probe)
-    ck("probe_z8npd_paths",
-       b"A:\\Z8NPDSHD.BIN" in probe and b"B:\\Z8NPDSHD.BIN" in probe)
+    ck("probe_z8npd_paths_absent_silent",
+       b"Z8NPDSHD.BIN" not in probe and b".BIN" not in probe)
     ck("probe_old_z8npd00_absent",
        b"Z8NPD00.BIN" not in probe)
-    ck("probe_card_emit_present", "z8p_card_emit" in link["symbols"])
+    ck("probe_card_emit_absent_silent", "z8p_card_emit" not in link["symbols"])
     ck("probe_npd_symbols",
        all(n in link["symbols"] for n in (
            "z8p_npd_init", "z8p_npd_poll", "z8p_npd_on_grid_done",
@@ -310,12 +310,12 @@ def main() -> int:
         ck("npd_json_ok", False)
 
     # ---- independent verify ------------------------------------------
-    ver = json.loads((HERE / "stage_rel0512_npd_clean_rescue_verify.json").read_text())
+    ver = json.loads((HERE / "stage_rel0513_npd_silent_daily_verify.json").read_text())
     ck("verify_pass", ver.get("status") == "PASS" and
        ver.get("failed") == [])
 
     # ---- optional QEMU Part C report (not run in this stage) ---------
-    partc_path = HERE / "stage_rel0512_npd_clean_rescue_partC.json"
+    partc_path = HERE / "stage_rel0513_npd_silent_daily_partC.json"
     details["qemu_partC"] = "not present (reviewer runs Part C separately)"
     if partc_path.exists():
         pc = json.loads(partc_path.read_text(encoding="utf-8"))
@@ -333,20 +333,20 @@ def main() -> int:
     repack_root = BUILD / "repack_check"
     if repack_root.exists():
         shutil.rmtree(repack_root)
-    tgt = repack_root / "dist-probe-0512-npd-clean-rescue"
+    tgt = repack_root / "dist-probe-0513-npd-silent-daily"
     tgt.mkdir(parents=True)
-    r = subprocess.run([sys.executable, str(HERE / "pack_0512_npd_clean_rescue.py"),
+    r = subprocess.run([sys.executable, str(HERE / "pack_0513_npd_silent_daily.py"),
                         "--out-dir", str(tgt)],
                        capture_output=True, text=True)
     ck("repack_rc", r.returncode == 0)
-    ck("repack_byte_identical", (tgt / "Z_8_0512.bin").is_file() and
-       (tgt / "Z_8_0512.bin").read_bytes() == raw)
+    ck("repack_byte_identical", (tgt / "Z_8_0513.bin").is_file() and
+       (tgt / "Z_8_0513.bin").read_bytes() == raw)
     shutil.rmtree(repack_root, ignore_errors=True)
 
     failed = sorted(k for k, v in checks.items() if not v)
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0512-npd-clean-rescue-final-checks/v1",
+        "schema": "z8-probe-0513-npd-silent-daily-final-checks/v1",
         "status": status,
         "identity": IDENTITY,
         "package": {"bytes": len(raw), "sha256": pkg_sha,
@@ -363,7 +363,7 @@ def main() -> int:
         "total": len(checks),
         "failed": failed,
     }
-    out = HERE / "stage_rel0512_npd_clean_rescue_final_checks.json"
+    out = HERE / "stage_rel0513_npd_silent_daily_final_checks.json"
     out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"FINAL {status}: {report['passed']}/{report['total']} checks, "
           f"package={len(raw)} sha256={pkg_sha}")

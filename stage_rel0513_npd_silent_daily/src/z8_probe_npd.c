@@ -52,8 +52,10 @@ _Alignas(64) static uint8_t g_npd_host_window[Z8P_NPD_WINDOW_BYTES];
 #define NPD_STATE_PTR ((z8p_npd_shadow_state_t *)(void *)(NPD_WINDOW_BASE + \
                                                           Z8P_NPD_STATE_OFF))
 
+#if Z8P_NPD_CARD_LOG_ENABLED
 static const char npd_path_a[16] = "A:\\Z8NPDSHD.BIN";
 static const char npd_path_b[16] = "B:\\Z8NPDSHD.BIN";
+#endif
 
 /* 4x4 probe order: (dr, dc) row-major relative to (r_base, c_base). */
 static const int8_t npd_offs[16][2] = {
@@ -1771,6 +1773,7 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
                     infer_us, hook_us, shoot_mode,
                     period_valid, af_period_us);
 
+#if Z8P_NPD_CARD_LOG_ENABLED
     /* Ring append: >=100 ms pacing or immediately on bimodal/red-box/H20. */
     if (did_infer != 0) {
         uint64_t gap = npd_ms_ticks(f, 100u);
@@ -1788,9 +1791,13 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
             }
         }
     }
+#else
+    (void)af_mode;
+#endif
     (void)n_valid_raw;
 }
 
+#if Z8P_NPD_CARD_LOG_ENABLED
 /* ------------------------------------------------------------------ */
 /* CPU1 snapshot -> NSH1 header + END5 + CRC32 + card emit            */
 /* ------------------------------------------------------------------ */
@@ -1905,6 +1912,8 @@ static void npd_hdr_write(uint8_t *img, const z8p_npd_shadow_state_t *st,
               st->active_tierbc_redbox_frames);
 }
 
+#endif /* Z8P_NPD_CARD_LOG_ENABLED */
+
 /* ------------------------------------------------------------------ */
 /* Public API                                                         */
 /* ------------------------------------------------------------------ */
@@ -1946,6 +1955,7 @@ void z8p_npd_init(struct z8p_control *c)
     npd_dmb();
 }
 
+#if Z8P_NPD_CARD_LOG_ENABLED
 void z8p_npd_poll(struct z8p_control *c)
 {
     z8p_npd_shadow_state_t *st = z8p_npd_state();
@@ -2003,5 +2013,14 @@ void z8p_npd_poll(struct z8p_control *c)
     st->flushing = 0u;
     npd_dmb();
 }
+#else /* !Z8P_NPD_CARD_LOG_ENABLED: silent daily-driver build (0 card writes) */
+void z8p_npd_poll(z8p_control_t *c)
+{
+    z8p_npd_shadow_state_t *st = z8p_npd_state();
+    if (st != 0 && st->magic != Z8P_NPD_STATE_MAGIC) {
+        z8p_npd_init(c);
+    }
+}
+#endif /* Z8P_NPD_CARD_LOG_ENABLED */
 
 #endif /* Z8P_NPD_CAP_ENABLED */
