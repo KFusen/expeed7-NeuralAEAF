@@ -10936,21 +10936,21 @@ static void test_rel0478_people_clean_af(void)
     live->f1_dt_min = 0x444u;
     live->f1_dt_max = 0x555u;
     live->f1_dt_last = 0x666u;
+    live->h1_hp_skips = 0x777u;
+    live->s1_stk_min = 0x888u;
+    live->s1_stk_max = 0x999u;
+    live->s1_stk_last = 0xAAAu;
     live->sp74_flags = 3u;
     for (k = 0u; k < 208u; k++) {
         live->sp74_buf2[k] = (uint8_t)(k ^ 0x5Au);
     }
     memset(g_np2k_d, 0, sizeof(g_np2k_d));
-    for (k = 0u; k < 2u; k++) {
-        put32le(g_np2k_d + 4u * k, 0xD0000000u + k);
-    }
-    for (k = 0u; k < 4u; k++) {
-        put32le(g_np2k_d + 0x200u + 0x40u + 4u * k, 0xD2000000u + k);
-    }
+    put32le(g_np2k_d + 0x244u, 0xD2440001u); /* D[2]+0x44 */
+    put32le(g_np2k_d + 0x24Cu, 0xD24C0002u); /* D[2]+0x4C */
     memset(fbuf, 0xA5, sizeof(fbuf));
     memset(z8p_test_dma + Z8P_NP2K_STATE_OFF, 0, Z8P_NP2K_STATE_BYTES);
     CHECK(z8p_np2k_build(fbuf, z8p_test_dma + Z8P_NP2K_STATE_OFF) ==
-          Z8P_NP2K_FILE_BYTES, "0479 H20D build size");
+          Z8P_NP2K_FILE_BYTES, "0478/0480 H20D build size");
     {
         const uint32_t b2o = 0x460u + 0x30u; /* SP74 buf2 file offset */
         CHECK(np2k_get32(fbuf + 0x460u) == Z8P_NP2K_SP74_MAGIC &&
@@ -10958,34 +10958,30 @@ static void test_rel0478_people_clean_af(void)
               np2k_get32(fbuf + b2o + 148u) == 0x713u &&
               np2k_get32(fbuf + b2o + 152u) == 17u &&
               np2k_get32(fbuf + b2o + 156u) == 5u,
-              "0479 H20D header magic=0x%08x tele=%u/%u/%u",
+              "0478/0480 H20D header magic=0x%08x tele=%u/%u/%u",
               np2k_get32(fbuf + b2o + 144u),
               np2k_get32(fbuf + b2o + 148u),
               np2k_get32(fbuf + b2o + 152u),
               np2k_get32(fbuf + b2o + 156u));
         CHECK(memcmp(fbuf + b2o, live->sp74_buf2, 144u) == 0,
-              "0479 H20D preserves SP74 buf2[0..143]");
+              "0478/0480 H20D preserves SP74 buf2[0..143]");
         CHECK(np2k_get32(fbuf + b2o + 160u) == 0x111u &&
               np2k_get32(fbuf + b2o + 164u) == 0x222u &&
               np2k_get32(fbuf + b2o + 168u) == 0x333u &&
               np2k_get32(fbuf + b2o + 172u) == 0x444u &&
               np2k_get32(fbuf + b2o + 176u) == 0x555u &&
               np2k_get32(fbuf + b2o + 180u) == 0x666u,
-              "0479 H20D serializes s1/f1 dt min/max/last");
-        {
-            uint32_t ok = 1u;
-            for (k = 0u; k < 2u; k++) {
-                if (np2k_get32(fbuf + b2o + 184u + 4u * k) !=
-                    0xD0000000u + k) ok = 0u;
-            }
-            for (k = 0u; k < 4u; k++) {
-                if (np2k_get32(fbuf + b2o + 192u + 4u * k) !=
-                    0xD2000000u + k) ok = 0u;
-            }
-            CHECK(ok != 0u, "0479 H20D guarded D[0]/D[2] reads");
-        }
+              "0478/0480 H20D serializes s1/f1 dt min/max/last");
+        CHECK(np2k_get32(fbuf + b2o + 184u) == 0x777u &&
+              np2k_get32(fbuf + b2o + 188u) == 0x888u &&
+              np2k_get32(fbuf + b2o + 192u) == 0x999u &&
+              np2k_get32(fbuf + b2o + 196u) == 0xAAAu,
+              "0478/0480 H20D serializes pressure-guard fields");
+        CHECK(np2k_get32(fbuf + b2o + 200u) == 0xD2440001u &&
+              np2k_get32(fbuf + b2o + 204u) == 0xD24C0002u,
+              "0478/0480 H20D guarded D[2]+0x44/+0x4C reads");
         CHECK(np2k_get32(fbuf + 0x7FCu) == z8p_crc32(fbuf, 0x7FCu),
-              "0479 H20D CRC32");
+              "0478/0480 H20D CRC32");
     }
     /* Live state not ready: H20D still written with zero telemetry and the
      * guarded D reads never fault. */
@@ -11003,8 +10999,12 @@ static void test_rel0478_people_clean_af(void)
           np2k_get32(fbuf + 0x460u + 0x30u + 168u) == 0u &&
           np2k_get32(fbuf + 0x460u + 0x30u + 172u) == 0u &&
           np2k_get32(fbuf + 0x460u + 0x30u + 176u) == 0u &&
-          np2k_get32(fbuf + 0x460u + 0x30u + 180u) == 0u,
-          "0479 H20D live-not-ready zero telemetry");
+          np2k_get32(fbuf + 0x460u + 0x30u + 180u) == 0u &&
+          np2k_get32(fbuf + 0x460u + 0x30u + 184u) == 0u &&
+          np2k_get32(fbuf + 0x460u + 0x30u + 188u) == 0u &&
+          np2k_get32(fbuf + 0x460u + 0x30u + 192u) == 0u &&
+          np2k_get32(fbuf + 0x460u + 0x30u + 196u) == 0u,
+          "0478/0480 H20D live-not-ready zero telemetry");
 
     printf("R0478 people-clean-af PASS H4/H7/H9 People-stock-bypass, "
            "H1-continuous-0x1F+telemetry, H13-rule2-removed, "
@@ -11364,6 +11364,327 @@ static void test_rel0479_clean_merge_af(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* 04.80.00 h20-pressure-guard: closed-loop silicon DDR-pressure      */
+/* pacing on H20 frames, pure-stock relief frames & 64-byte H20D.    */
+/* ------------------------------------------------------------------ */
+static void np2k_0480_setup(z8p_control_t *c, uint64_t cv0)
+{
+    uint8_t *fc = g_np2k_ctx2;
+    uint8_t *a = g_np2k_arena;
+
+    memset(z8p_test_control, 0, 16384u);
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    b2_setup();
+    np2k_setup_v2();
+    c->cntfrq = 24000000ull;           /* real-Z8 24 MHz CNTPCT */
+    c->r16.lv_on = 1u;
+    z8p_test_cv = cv0;
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    np2k_put64(g_np2k_ctx + 0x000u, 0x0E19421800ull);
+    put32le(a + 0x1000u + 0x2C94u, 2u);
+    np2k_put64(fc + 0x10u, NP2K_ARENA_VA_T + 0xE00u);
+    put32le(a + 0xE04u, 0x20Du);
+    put32le(g_np2k_frame + 0x218u, 1u);
+    put32le(g_np2k_frame + 0x21Cu, 1u);
+    put32le(g_np2k_frame + 0x220u, 0u);
+    g_np2k_frame[0x224u] = 0u;
+    np2k_init_h2_frame(0x703u, 1u, 0u);
+    put32le(fc + 0x60u + 0x140u, 1u);  /* native IPU-700 cnt0 = 1 */
+}
+
+static void test_rel0480_h20_pressure_guard(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_live_t *live;
+    uint8_t *fc = g_np2k_ctx2;
+    uint8_t fbuf[Z8P_NP2K_FILE_BYTES];
+    np2k_tbox_t bb[6];
+    const uint32_t ms = 24000u;        /* 24 MHz: 1 ms = 24,000 ticks */
+    uint64_t h2_va = Z8P_NP2K_CTX_STATE_VA + 0x29A8ull;
+    uint32_t i, before, before_dt, stk_start, exp_dt;
+
+    /* ---- 1. Low DDR pressure (5 ms <= 11 ms): 100% 0x1F ------------ */
+    np2k_0480_setup(c, 0x10000000ull);
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->s1_dt_last = 5u * ms;
+    live->s1_dt_cv = z8p_test_cv;
+    live->native_case1_cv = z8p_test_cv;
+    live->h1_hp_skip_next = 0u;
+    live->h1_hp_skips = 0u;
+    for (i = 0u; i < 6u; i++) {
+        put32le(fc + 0x28u, 0x703u);
+        z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+        CHECK(np2k_get32(fc + 0x28u) == 0x713u &&
+              live->h1_start_was_1f == 1u &&
+              live->h1_hp_skip_next == 0u &&
+              live->h1_hp_skips == 0u,
+              "0480 low-pressure frame %u mask=0x%x skips=%u was1f=%u", i,
+              np2k_get32(fc + 0x28u), live->h1_hp_skips,
+              (unsigned)live->h1_start_was_1f);
+        z8p_test_cv += 2000ull;
+        CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+              live->s1_dt_cv == z8p_test_cv &&
+              live->s1_stk_last == 0u &&
+              live->h1_hp_skips == 0u,
+              "0480 low-pressure H13 dt=%u cv=0x%llx", live->s1_dt_last,
+              (unsigned long long)live->s1_dt_cv);
+    }
+
+    /* ---- 2. High DDR pressure (14 ms > 11 ms) + fresh native: strict
+     *         1-on/1-off alternating 0x713 -> 0x703 -> 0x713 -> 0x703 -- */
+    np2k_0480_setup(c, 0x20000000ull);
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->s1_dt_last = 14u * ms;
+    live->s1_dt_cv = z8p_test_cv;
+    live->native_case1_cv = z8p_test_cv;
+    live->h1_hp_skip_next = 0u;
+    live->h1_hp_skips = 0u;
+    live->s1_dt_min = 0u;
+    live->s1_dt_max = 0u;
+    live->s1_stk_min = 0u;
+    live->s1_stk_max = 0u;
+    live->s1_stk_last = 0u;
+    for (i = 0u; i < 8u; i++) {
+        before = live->h1_hp_skips;
+        before_dt = live->s1_dt_last;
+        put32le(fc + 0x28u, 0x703u);
+        z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+        if ((i & 1u) == 0u) {
+            CHECK(np2k_get32(fc + 0x28u) == 0x713u &&
+                  live->h1_start_was_1f == 1u &&
+                  live->h1_hp_skip_next == 1u &&
+                  live->h1_hp_skips == before,
+                  "0480 high-pressure frame %u launches 0x1F mask=0x%x "
+                  "skips=%u/%u", i, np2k_get32(fc + 0x28u),
+                  live->h1_hp_skips, before);
+            z8p_test_cv += 400000ull; /* ~16.67 ms > 11 ms */
+            CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+                  live->s1_dt_cv == z8p_test_cv &&
+                  live->s1_dt_last > 11u * ms &&
+                  live->native_case1_cv == z8p_test_cv,
+                  "0480 high-pressure H13 1F dt=%u s1dtcv=0x%llx",
+                  live->s1_dt_last,
+                  (unsigned long long)live->s1_dt_cv);
+        } else {
+            stk_start = live->h1_start_cv_lo;
+            CHECK(np2k_get32(fc + 0x28u) == 0x703u &&
+                  live->h1_start_was_1f == 0u &&
+                  live->h1_hp_skip_next == 0u &&
+                  live->h1_hp_skips == before + 1u,
+                  "0480 high-pressure frame %u relief 0x703 skips=%u/%u",
+                  i, live->h1_hp_skips, before);
+            z8p_test_cv += 100000ull; /* ~4.17 ms pure-stock Stage-1 */
+            exp_dt = (uint32_t)z8p_test_cv - stk_start;
+            CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+                  live->s1_dt_last == before_dt &&
+                  live->s1_stk_last == exp_dt &&
+                  live->s1_stk_min > 0u &&
+                  live->s1_stk_max >= live->s1_stk_min &&
+                  live->s1_stk_last <= live->s1_stk_max,
+                  "0480 high-pressure relief stk=%u/%u/%u dt_last=%u/%u",
+                  live->s1_stk_min, live->s1_stk_max, live->s1_stk_last,
+                  live->s1_dt_last, before_dt);
+        }
+    }
+    CHECK(live->h1_hp_skips == 4u &&
+          live->s1_stk_min == 99999u &&
+          live->s1_stk_max == 99999u &&
+          live->s1_stk_last == 99999u &&
+          live->s1_dt_last > 11u * ms,
+          "0480 alternating totals skips=%u stk=%u/%u/%u dt_last=%u",
+          live->h1_hp_skips, live->s1_stk_min, live->s1_stk_max,
+          live->s1_stk_last, live->s1_dt_last);
+
+    /* H2 0x1F completion must NOT update f1_dt on a pure-stock relief frame. */
+    np2k_0480_setup(c, 0x30000000ull);
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->s1_dt_last = 14u * ms;
+    live->s1_dt_cv = z8p_test_cv;
+    live->native_case1_cv = z8p_test_cv;
+    live->h1_hp_skip_next = 1u;
+    live->h1_hp_skips = 0u;
+    live->f1_dt_min = 0x1234u;
+    live->f1_dt_max = 0x1234u;
+    live->f1_dt_last = 0x1234u;
+    put32le(fc + 0x28u, 0x703u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(np2k_get32(fc + 0x28u) == 0x703u &&
+          live->h1_start_was_1f == 0u && live->h1_hp_skips == 1u,
+          "0480 relief H1 mask=0x%x was1f=%u skips=%u",
+          np2k_get32(fc + 0x28u), (unsigned)live->h1_start_was_1f,
+          live->h1_hp_skips);
+    z8p_test_cv += 5000ull;
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 10u; bb[0].h = 8u;
+    bb[0].score = 500u; bb[0].cls = 0u;
+    np2k_init_h2_frame(0x703u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK(live->f1_dt_min == 0x1234u && live->f1_dt_max == 0x1234u &&
+          live->f1_dt_last == 0x1234u && live->h1_start_was_1f == 0u,
+          "0480 H2 skips f1_dt on pure-stock relief frame f1=%u/%u/%u",
+          live->f1_dt_min, live->f1_dt_max, live->f1_dt_last);
+
+    /* ---- 3. Behind-tree occlusion during high pressure: ZERO skips -- */
+    np2k_0480_setup(c, 0x40000000ull);
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->h1_hp_skips = 0u;
+    for (i = 0u; i < 4u; i++) {
+        live->s1_dt_last = 14u * ms;
+        live->s1_dt_cv = z8p_test_cv;
+        live->native_case1_cv = 0ull;          /* native missed behind tree */
+        live->h1_hp_skip_next = 1u;            /* armed, must NOT skip */
+        put32le(fc + 0x28u, 0x703u);
+        z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+        CHECK(np2k_get32(fc + 0x28u) == 0x713u &&
+              live->h1_hp_skips == 0u &&
+              live->h1_hp_skip_next == 0u &&
+              live->h1_start_was_1f == 1u,
+              "0480 occlusion native=0 frame %u mask=0x%x skips=%u",
+              i, np2k_get32(fc + 0x28u), live->h1_hp_skips);
+        z8p_test_cv += 1000ull;
+    }
+    /* Stale native_case1_cv (> 60 ms old) during high pressure. */
+    live->s1_dt_last = 14u * ms;
+    live->s1_dt_cv = z8p_test_cv;
+    live->native_case1_cv = z8p_test_cv - (60u * ms + 1u);
+    live->h1_hp_skip_next = 1u;
+    put32le(fc + 0x28u, 0x703u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(np2k_get32(fc + 0x28u) == 0x713u &&
+          live->h1_hp_skips == 0u &&
+          live->h1_hp_skip_next == 0u &&
+          live->h1_start_was_1f == 1u,
+          "0480 occlusion stale-native(>60ms) mask=0x%x skips=%u",
+          np2k_get32(fc + 0x28u), live->h1_hp_skips);
+
+    /* ---- 4. Stale pressure (> 200 ms old / never sampled): no skip -- */
+    np2k_0480_setup(c, 0x50000000ull);
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->h1_hp_skips = 0u;
+    live->s1_dt_last = 14u * ms;
+    live->s1_dt_cv = z8p_test_cv - (200u * ms + 1u);
+    live->native_case1_cv = z8p_test_cv;
+    live->h1_hp_skip_next = 1u;
+    put32le(fc + 0x28u, 0x703u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(np2k_get32(fc + 0x28u) == 0x713u &&
+          live->h1_hp_skips == 0u &&
+          live->h1_hp_skip_next == 0u &&
+          live->h1_start_was_1f == 1u,
+          "0480 stale-pressure(>200ms) mask=0x%x skips=%u",
+          np2k_get32(fc + 0x28u), live->h1_hp_skips);
+    z8p_test_cv += 1000ull;
+    live->s1_dt_last = 14u * ms;
+    live->s1_dt_cv = 0ull;
+    live->native_case1_cv = z8p_test_cv;
+    live->h1_hp_skip_next = 1u;
+    put32le(fc + 0x28u, 0x703u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(np2k_get32(fc + 0x28u) == 0x713u &&
+          live->h1_hp_skips == 0u &&
+          live->h1_hp_skip_next == 0u &&
+          live->h1_start_was_1f == 1u,
+          "0480 pressure-never-sampled mask=0x%x skips=%u",
+          np2k_get32(fc + 0x28u), live->h1_hp_skips);
+
+    /* ---- 5. Auto-recovery at s1_dt_last <= 11 ms: 100% 0x1F -------- */
+    np2k_0480_setup(c, 0x60000000ull);
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->h1_hp_skips = 0u;
+    live->s1_dt_last = 11u * ms;           /* exactly threshold: NOT > */
+    live->s1_dt_cv = z8p_test_cv;
+    live->native_case1_cv = z8p_test_cv;
+    live->h1_hp_skip_next = 1u;            /* armed from prior high-pressure */
+    put32le(fc + 0x28u, 0x703u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(np2k_get32(fc + 0x28u) == 0x713u &&
+          live->h1_hp_skips == 0u &&
+          live->h1_hp_skip_next == 0u &&
+          live->h1_start_was_1f == 1u,
+          "0480 auto-recovery at 11ms threshold mask=0x%x skips=%u",
+          np2k_get32(fc + 0x28u), live->h1_hp_skips);
+    for (i = 0u; i < 4u; i++) {
+        put32le(fc + 0x28u, 0x703u);
+        z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+        CHECK(np2k_get32(fc + 0x28u) == 0x713u &&
+              live->h1_hp_skips == 0u &&
+              live->h1_hp_skip_next == 0u &&
+              live->h1_start_was_1f == 1u,
+              "0480 auto-recovery frame %u mask=0x%x skips=%u", i,
+              np2k_get32(fc + 0x28u), live->h1_hp_skips);
+        z8p_test_cv += 5u * ms;
+        CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+              live->s1_dt_last <= 11u * ms &&
+              live->s1_dt_cv == z8p_test_cv,
+              "0480 auto-recovery H13 dt=%u cv=0x%llx",
+              live->s1_dt_last, (unsigned long long)live->s1_dt_cv);
+    }
+
+    /* ---- 6. H20D serializes h1_hp_skips + s1_stk_* at [184..199] --- */
+    np2k_0480_setup(c, 0x70000000ull);
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->h1_mask_or = 0x713u;
+    live->h1_d2_on_hits = 19u;
+    live->h1_d2_mask80_hits = 7u;
+    live->s1_dt_min = 0x101u;
+    live->s1_dt_max = 0x202u;
+    live->s1_dt_last = 0x303u;
+    live->f1_dt_min = 0x404u;
+    live->f1_dt_max = 0x505u;
+    live->f1_dt_last = 0x606u;
+    live->h1_hp_skips = 0x707u;
+    live->s1_stk_min = 0x808u;
+    live->s1_stk_max = 0x909u;
+    live->s1_stk_last = 0xA0Au;
+    for (i = 0u; i < 208u; i++) {
+        live->sp74_buf2[i] = (uint8_t)(i ^ 0x3Cu);
+    }
+    memset(g_np2k_d, 0, sizeof(g_np2k_d));
+    put32le(g_np2k_d + 0x244u, 0xD2440044u);
+    put32le(g_np2k_d + 0x24Cu, 0xD24C004Cull);
+    memset(fbuf, 0xA5, sizeof(fbuf));
+    memset(z8p_test_dma + Z8P_NP2K_STATE_OFF, 0, Z8P_NP2K_STATE_BYTES);
+    CHECK(z8p_np2k_build(fbuf, z8p_test_dma + Z8P_NP2K_STATE_OFF) ==
+          Z8P_NP2K_FILE_BYTES, "0480 H20D build");
+    {
+        const uint32_t b2o = 0x460u + 0x30u;
+        CHECK(np2k_get32(fbuf + b2o + 144u) == Z8P_NP2K_H20D_MAGIC &&
+              np2k_get32(fbuf + b2o + 148u) == 0x713u &&
+              np2k_get32(fbuf + b2o + 152u) == 19u &&
+              np2k_get32(fbuf + b2o + 156u) == 7u &&
+              np2k_get32(fbuf + b2o + 160u) == 0x101u &&
+              np2k_get32(fbuf + b2o + 164u) == 0x202u &&
+              np2k_get32(fbuf + b2o + 168u) == 0x303u &&
+              np2k_get32(fbuf + b2o + 172u) == 0x404u &&
+              np2k_get32(fbuf + b2o + 176u) == 0x505u &&
+              np2k_get32(fbuf + b2o + 180u) == 0x606u &&
+              np2k_get32(fbuf + b2o + 184u) == 0x707u &&
+              np2k_get32(fbuf + b2o + 188u) == 0x808u &&
+              np2k_get32(fbuf + b2o + 192u) == 0x909u &&
+              np2k_get32(fbuf + b2o + 196u) == 0xA0Au &&
+              np2k_get32(fbuf + b2o + 200u) == 0xD2440044u &&
+              np2k_get32(fbuf + b2o + 204u) == 0xD24C004Cull,
+              "0480 H20D pressure fields [184..199] + D[2] reads");
+        CHECK(memcmp(fbuf + b2o, live->sp74_buf2, 144u) == 0 &&
+              np2k_get32(fbuf + 0x7FCu) == z8p_crc32(fbuf, 0x7FCu),
+              "0480 H20D preserves buf2[0..143] + CRC32");
+    }
+
+    printf("R0480 h20-pressure-guard PASS low-100%%-1F, "
+           "high-1on1off-0x713/0x703, occlusion-zero-skip, "
+           "stale-pressure-no-skip, auto-recovery, H20D-pressure-fields\n");
+}
+
+/* ------------------------------------------------------------------ */
 /* Release 04.53.00: zero card FS emission, RAM logic unchanged        */
 /* ------------------------------------------------------------------ */
 #if !Z8P_CARD_LOGS_ENABLED
@@ -11438,6 +11759,7 @@ int main(int argc, char **argv)
     test_rel0477_h20_fixes();
     test_rel0478_people_clean_af();
     test_rel0479_clean_merge_af();
+    test_rel0480_h20_pressure_guard();
     printf("r20_clean_dual_host checks=%d failures=%d %s\n",
            g_checks, g_failures, (g_failures == 0) ? "PASS" : "FAIL");
     return (g_failures == 0) ? 0 : 1;
@@ -11465,6 +11787,7 @@ int main(int argc, char **argv)
     test_rel0477_h20_fixes();
     test_rel0478_people_clean_af();
     test_rel0479_clean_merge_af();
+    test_rel0480_h20_pressure_guard();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();
@@ -11537,6 +11860,7 @@ int main(int argc, char **argv)
     test_rel0477_h20_fixes();
     test_rel0478_people_clean_af();
     test_rel0479_clean_merge_af();
+    test_rel0480_h20_pressure_guard();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();

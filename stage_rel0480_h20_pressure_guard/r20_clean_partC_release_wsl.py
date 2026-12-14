@@ -101,13 +101,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0479-clean-merge-af" / "MANIFEST.json"
-LINK_JSON = HERE.parent / "build_rel0479_clean_merge_af" / "z8_probe_link.json"
+MANIFEST = ROOT / "dist-probe-0480-h20-pressure-guard" / "MANIFEST.json"
+LINK_JSON = HERE.parent / "build_rel0480_h20_pressure_guard" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.79.00"
+IDENTITY = "04.80.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -965,6 +965,11 @@ def inject_np2k_dual(g, symbols: dict, read_cv_va: int):
     # Zero private np2k_dual state in control page (offset 0x1A0, size 0x2C8) and DMA state
     qtest_write_bytes(g, CONTROL_VA + 0x1A0, bytes(0x2C8))
     qtest_write_bytes(g, NP2K_DMA_VA + 0x7800, bytes(0x100))
+    # 04.80: clear the appended H1/H13 latency-pressure tail of the live state
+    # (s1_dt_cv at live+0x6C0 .. h1_pad80 end at 0x6E0) so the EL1 H1/H2/H3
+    # probes start from a calm, deterministic zero-pressure state; all 04.79
+    # live fusion/prototype state is left untouched.
+    qtest_write_bytes(g, NP2K_DMA_VA + 0x7900 + 0x6C0, bytes(0x20))
 
     # Save live Nikon 0xA03BD1DE8 slots we temporarily populate for H1/H2/H3
     saved_np2k = {}
@@ -1684,18 +1689,29 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0479-clean-merge-af" / "Z_8_0479.bin")
-    ap.add_argument("--card", type=pathlib.Path, required=True)
+                    default=ROOT / "dist-probe-0480-h20-pressure-guard" / "Z_8_0480.bin")
+    ap.add_argument("--card", type=pathlib.Path, default=None)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
-    ap.add_argument("--out", type=pathlib.Path, required=True)
-    ap.add_argument("--json", type=pathlib.Path, required=True)
+    ap.add_argument("--out", type=pathlib.Path, default=None)
+    ap.add_argument("--json", type=pathlib.Path,
+                    default=HERE / "stage_rel0480_h20_pressure_guard_partC.json")
     args = ap.parse_args()
 
-    out = args.out.resolve()
+    if args.out is None:
+        out = pathlib.Path(f"/tmp/z8_partC_0480_out_{os.getpid()}")
+    else:
+        out = args.out
+    out = out.resolve()
     if out.exists():
         raise SystemExit(f"output exists: {out}")
-    card = args.card.resolve()
+    fresh_card = args.fresh_card
+    if args.card is None:
+        card = pathlib.Path(f"/tmp/z8_partC_0480_card_{os.getpid()}.raw")
+        fresh_card = True
+    else:
+        card = args.card
+    card = card.resolve()
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     if manifest.get("identity") != IDENTITY:
         raise SystemExit(f"manifest identity {manifest.get('identity')} != "
@@ -1703,14 +1719,14 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0479.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0480.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0479.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0480.bin"]["sha256"]))
 
     stock_seed = None
-    if args.fresh_card:
+    if fresh_card:
         if card.exists():
             raise SystemExit(f"--fresh-card but card exists: {card}")
         fat32.create(card, 8192 * 1024 * 1024)
@@ -2086,9 +2102,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0479-clean-merge-af-partC/v1",
+        "schema": "z8-probe-0480-h20-pressure-guard-partC/v1",
         "status": status,
-        "stage": "REL0479_CLEAN_MERGE_AF_NP2K",
+        "stage": "REL0480_H20_PRESSURE_GUARD_NP2K",
         "part": "C",
         "np2k_dual_el1": np2k_dual_obs,
         "np2k_v2_parsed": np2k_parsed,

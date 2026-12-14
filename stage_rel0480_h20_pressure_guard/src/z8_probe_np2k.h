@@ -408,6 +408,16 @@ typedef struct z8p_np2k_live {
     uint32_t f1_dt_min;          /* H1 -> H2 0x1F completion min             */
     uint32_t f1_dt_max;          /* H1 -> H2 0x1F completion max             */
     uint32_t f1_dt_last;         /* H1 -> H2 0x1F completion last            */
+    /* 04.80 h20-pressure-guard closed-loop silicon DDR-pressure pacing
+     * (appended so every previously asserted live offset is unchanged). */
+    uint64_t s1_dt_cv;           /* freshness stamp of last parallel s1_dt   */
+    uint32_t h1_hp_skips;        /* high-pressure alternating 0x1F skips     */
+    uint32_t s1_stk_min;         /* pure-stock 0x703 Stage-1 latency min     */
+    uint32_t s1_stk_max;         /* pure-stock 0x703 Stage-1 latency max     */
+    uint32_t s1_stk_last;        /* pure-stock 0x703 Stage-1 latency last    */
+    uint8_t  h1_start_was_1f;    /* 1 = last H1 launch was 0x1F, 0 = stock   */
+    uint8_t  h1_hp_skip_next;    /* 1 = next pressurized H20 frame -> relief */
+    uint8_t  h1_pad80[2];
 } z8p_np2k_live_t;
 
 _Static_assert(sizeof(z8p_np2k_live_t) <= Z8P_NP2K_LIVE_BYTES,

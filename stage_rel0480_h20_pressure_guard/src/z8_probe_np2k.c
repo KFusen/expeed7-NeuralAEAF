@@ -1410,9 +1410,10 @@ static void np2k_capture_common(uint32_t which, uint64_t h2_arg)
         min_dt = &d->min_dt_20; dst_boxes = d->last_20_boxes;
     }
     now = (uint32_t)z8p_np2k_ticks();
-    if (which == 1u && live != 0 && live->h1_start_cv_lo != 0u) {
+    if (which == 1u && live != 0 && live->h1_start_cv_lo != 0u &&
+        live->h1_start_was_1f != 0u) {
         uint32_t dt = now - live->h1_start_cv_lo;
-        if (dt > 0u && dt < 24000000u) {
+        if (dt > 0u && (uint64_t)dt < np2k_ms_ticks(c, 1000u)) {
             if (live->f1_dt_min == 0u || dt < live->f1_dt_min)
                 live->f1_dt_min = dt;
             if (dt > live->f1_dt_max) live->f1_dt_max = dt;
@@ -1585,7 +1586,10 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
     d = &c->np2k_dual;
     d->h1_hits++;
     live = np2k_live_ready();
-    if (live != 0) live->h1_start_cv_lo = 0u;
+    if (live != 0) {
+        live->h1_start_cv_lo = 0u;
+        live->h1_start_was_1f = 0u;
+    }
 
     /* 04.68 REAL-Z8 FIX H1: record the entry context immediately and take
      * the side-band snapshots BEFORE any early return on ctx/frame/cfg.
@@ -1698,9 +1702,44 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
                  * 0x1F + Stage 2 runs at 16.68 ms (59.95 fps); the old open
                  * view suppression dropped the skeleton exactly when the
                  * perched-bird hooks were active.  Keep the continuous
-                 * skeleton active for half-head behind-tree occlusion. */
-                next_mask = mask | 0x10u;
-                launch = 1u;
+                 * skeleton active for half-head behind-tree occlusion.
+                 *
+                 * 04.80 h20-pressure-guard: closed-loop silicon DDR-pressure
+                 * pacing.  Only a real measured Stage-1 latency (H1 -> Hook
+                 * #13) above 11.0 ms arms a pure-stock 0x703 relief frame,
+                 * strictly alternating 1-on/1-off so the 0x1F skeleton stays
+                 * continuously hot.  Behind-tree occlusion (native_case1_cv
+                 * == 0 or stale > 60 ms) never skips.  Zero shoot_mode
+                 * guessing, zero division. */
+                uint64_t hp_thr = np2k_ms_ticks(c, 11u);
+                uint32_t pressure_hi =
+                    (live != 0 && live->s1_dt_cv != 0ull &&
+                     np2k_fresh(c, live->s1_dt_cv, 200u) != 0 &&
+                     (uint64_t)live->s1_dt_last > hp_thr) ? 1u : 0u;
+                uint32_t native_ok =
+                    (live != 0 && live->native_case1_cv != 0ull &&
+                     np2k_fresh(c, live->native_case1_cv, 60u) != 0) ? 1u : 0u;
+                if (pressure_hi != 0u && native_ok != 0u &&
+                    live->h1_hp_skip_next != 0u) {
+                    /* Pure-stock relief frame: ctx_mask 0x703 stays intact.
+                     * Strict 1-on/1-off: clear the arm so the very next
+                     * frame ALWAYS launches 0x1F. */
+                    live->h1_hp_skip_next = 0u;
+                    live->h1_hp_skips++;
+                    live->h1_start_cv_lo =
+                        ((uint32_t)z8p_np2k_ticks()) | 1u;
+                    live->h1_start_was_1f = 0u;
+                } else {
+                    next_mask = mask | 0x10u;
+                    launch = 1u;
+                    if (live != 0) {
+                        live->h1_hp_skip_next =
+                            (pressure_hi != 0u && native_ok != 0u) ? 1u : 0u;
+                        live->h1_start_cv_lo =
+                            ((uint32_t)z8p_np2k_ticks()) | 1u;
+                        live->h1_start_was_1f = 1u;
+                    }
+                }
             }
         } else if (mode == 1u && (mask & 0x14u) == 0u) {
             if ((d->h1_hits & 1u) == 0u && (mask & 0x02u) != 0u &&
@@ -1716,16 +1755,9 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
             if (launch == 1u) d->h1_launch_1f++;
             else d->h1_launch_20++;
         }
-        /* 04.79.00: stamp the 0x1F H1 launch tick for Stage-1 / 0x1F hardware
-         * latency profiling.  | 1u keeps 0u as the "not sampled" sentinel. */
-        if (live != 0) {
-            if (mode == 2u && launch == 1u) {
-                live->h1_start_cv_lo =
-                    ((uint32_t)z8p_np2k_ticks()) | 1u;
-            } else {
-                live->h1_start_cv_lo = 0u;
-            }
-        }
+        /* The H1 launch tick (h1_start_cv_lo | 1u sentinel + h1_start_was_1f)
+         * is stamped where the 0x1F / pure-stock relief frame is chosen so a
+         * relief frame is never overwritten back to the "not sampled" state. */
         return;
 
     h1_fail:
@@ -1756,11 +1788,22 @@ uint32_t z8p_s2_should_skip(uint64_t frame_ctx)
     if (live->h1_start_cv_lo != 0u) {
         uint32_t now_lo = (uint32_t)z8p_np2k_ticks();
         uint32_t dt = now_lo - live->h1_start_cv_lo;
-        if (dt > 0u && dt < 24000000u) {
-            if (live->s1_dt_min == 0u || dt < live->s1_dt_min)
-                live->s1_dt_min = dt;
-            if (dt > live->s1_dt_max) live->s1_dt_max = dt;
-            live->s1_dt_last = dt;
+        if (dt > 0u && (uint64_t)dt < np2k_ms_ticks(c, 1000u)) {
+            if (live->h1_start_was_1f != 0u) {
+                if (live->s1_dt_min == 0u || dt < live->s1_dt_min)
+                    live->s1_dt_min = dt;
+                if (dt > live->s1_dt_max) live->s1_dt_max = dt;
+                live->s1_dt_last = dt;
+                live->s1_dt_cv = z8p_read_cv();
+            } else {
+                /* Pure-stock 0x703 relief frame: record the stock Stage-1
+                 * latency for direct A/B silicon comparison.  Never touch
+                 * s1_dt_last so the steady 1-on/1-off pacing holds. */
+                if (live->s1_stk_min == 0u || dt < live->s1_stk_min)
+                    live->s1_stk_min = dt;
+                if (dt > live->s1_stk_max) live->s1_stk_max = dt;
+                live->s1_stk_last = dt;
+            }
         }
     }
     if (frame_ctx != 0ull && frame_ctx == c->np2k_dual.h1_last_ctx &&
@@ -3094,16 +3137,18 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state)
             np2k_memcpy(f->sp74.buf2, live->sp74_buf2,
                         (uint32_t)sizeof(f->sp74.buf2));
         }
-        /* 04.78/04.79 H20D live shutter/AF + hardware latency block in the
-         * SP74 buf2 tail [144..207] (64 B).  sp74.buf2[0..143] stays the
-         * untouched Stage-2 / CDNN snapshot; every D[0]/D[2] read is
-         * aperture+mock guarded. */
+        /* 04.78/04.79/04.80 H20D live shutter/AF + hardware latency +
+         * pressure-guard block in the SP74 buf2 tail [144..207] (64 B).
+         * sp74.buf2[0..143] stays the untouched Stage-2 / CDNN snapshot;
+         * every D[2] read is aperture+mock guarded. */
         {
             uint8_t *h20d = f->sp74.buf2 + 144u;
             uint32_t mask_or = 0u, d2_on = 0u, d2_m80 = 0u;
             uint32_t s1_min = 0u, s1_max = 0u, s1_last = 0u;
             uint32_t f1_min = 0u, f1_max = 0u, f1_last = 0u;
-            uint32_t v, k;
+            uint32_t hp_skips = 0u, stk_min = 0u, stk_max = 0u,
+                     stk_last = 0u;
+            uint32_t v;
             if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
                 mask_or = live->h1_mask_or;
                 d2_on = live->h1_d2_on_hits;
@@ -3114,6 +3159,10 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state)
                 f1_min = live->f1_dt_min;
                 f1_max = live->f1_dt_max;
                 f1_last = live->f1_dt_last;
+                hp_skips = live->h1_hp_skips;
+                stk_min = live->s1_stk_min;
+                stk_max = live->s1_stk_max;
+                stk_last = live->s1_stk_last;
             }
             np2k_set32(h20d + 0u, Z8P_NP2K_H20D_MAGIC);
             np2k_set32(h20d + 4u, mask_or);
@@ -3125,17 +3174,16 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state)
             np2k_set32(h20d + 28u, f1_min);
             np2k_set32(h20d + 32u, f1_max);
             np2k_set32(h20d + 36u, f1_last);
-            for (k = 0u; k < 2u; k++) {
-                v = 0u;
-                (void)np2k_ld32(0xA03757080ull + 4ull * (uint64_t)k, &v);
-                np2k_set32(h20d + 40u + 4u * k, v);
-            }
-            for (k = 0u; k < 4u; k++) {
-                v = 0u;
-                (void)np2k_ld32(0xA03757280ull + 0x40ull +
-                                4ull * (uint64_t)k, &v);
-                np2k_set32(h20d + 48u + 4u * k, v);
-            }
+            np2k_set32(h20d + 40u, hp_skips);
+            np2k_set32(h20d + 44u, stk_min);
+            np2k_set32(h20d + 48u, stk_max);
+            np2k_set32(h20d + 52u, stk_last);
+            v = 0u;
+            (void)np2k_ld32(0xA03757280ull + 0x44ull, &v);
+            np2k_set32(h20d + 56u, v);
+            v = 0u;
+            (void)np2k_ld32(0xA03757280ull + 0x4Cull, &v);
+            np2k_set32(h20d + 60u, v);
         }
         {
             uint64_t pself = 0ull;

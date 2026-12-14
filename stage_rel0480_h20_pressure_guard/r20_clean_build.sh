@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
-# 04.79.00 People-Clean-AF Dual-Skeleton Concurrent NeuPro-S test firmware build.
+# 04.80.00 H20-Pressure-Guard Dual-Skeleton Concurrent NeuPro-S test firmware build.
 #
 # Clean clone of the real-Z8-verified 04.64.00 pipeline with:
 #   * the legacy Z8BRPPL.BIN card serializer disabled in firmware (host tests
 #     keep it enabled), freeing ~5.5 KiB of the first 128 KiB cave;
 #   * H1/H2/H3 + H13 concurrent NP2K hooks (13 hooks total);
-#   * Z8BRNP2K.BIN v2 (2,048 B) dual-skeleton capture.
+#   * Z8BRNP2K.BIN v2 (2,048 B) dual-skeleton capture;
+#   * 04.80 closed-loop silicon DDR-pressure pacing on high-pressure H20
+#     frames (pure-stock 0x703 relief frames, strict 1-on/1-off).
 #
 # Only the first 128 KiB cave 0x40BA0000..0x40BC0000 is ever written; the
 # second 128 KiB 0x40BC0000..0x40BE0000 stays 0 B.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0479_clean_merge_af/src
-OUT=build_rel0479_clean_merge_af
-STAGE=stage_rel0479_clean_merge_af
-DIST=../../dist-probe-0479-clean-merge-af
+SRC=stage_rel0480_h20_pressure_guard/src
+OUT=build_rel0480_h20_pressure_guard
+STAGE=stage_rel0480_h20_pressure_guard
+DIST=../../dist-probe-0480-h20-pressure-guard
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -138,6 +140,7 @@ grep -E '^(r16_|sizeof|b2p_file_bytes|b2p_reid_bytes|r19_|r20hr_|af_r20|dual_)' 
   "$OUT/offsets.txt" || true
 
 echo "== release firmware objects (-Os -mgeneral-regs-only, function sections) =="
+echo "FW_DEF=${FW_DEF[*]}"
 for f in z8_probe.c z8_probe_crop.c z8_probe_af.c z8_probe_l2af.c \
          z8_probe_b2p.c z8_probe_r19.c \
          z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c \
@@ -186,14 +189,23 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0479_clean_merge_af_asm_audit.json" \
+  --json "$OUT/stage_rel0480_h20_pressure_guard_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
+
+echo "== dmb ish only check =="
+dmb_total=$(grep -cE '\bdmb[[:space:]]+[a-z]' "$OUT/z8_probe_full.disasm.txt" || true)
+dmb_bad=$(grep -oE '\bdmb[[:space:]]+[a-z0-9]+' "$OUT/z8_probe_full.disasm.txt" | grep -vcE '^dmb[[:space:]]+ish$' || true)
+echo "dmb_total=$dmb_total dmb_non_ish=$dmb_bad"
+if [ "$dmb_bad" != "0" ]; then
+  echo "FAILED: non-ish dmb barriers present"
+  exit 1
+fi
 
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0479_clean_merge_af_link_audit.json" \
+  --json "$OUT/stage_rel0480_h20_pressure_guard_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
 
@@ -311,15 +323,15 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 04.79.00 People-Clean-AF firmware (dist-probe-0479-clean-merge-af) =="
+echo "== pack 04.80.00 H20-Pressure-Guard firmware (dist-probe-0480-h20-pressure-guard) =="
 mkdir -p "$DIST"
-python3 "$STAGE/pack_0479_clean_merge_af.py" --out-dir "$DIST" \
+python3 "$STAGE/pack_0480_h20_pressure_guard.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
 tail -30 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0479_clean_merge_af_verify.json" \
+  --json "$STAGE/stage_rel0480_h20_pressure_guard_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0
