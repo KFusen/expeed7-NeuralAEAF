@@ -79,29 +79,31 @@ PPL_PATH_A = b"A:\\Z8BRPPL.BIN"
 PPL_PATH_B = b"B:\\Z8BRPPL.BIN"
 NP2K_PATH_A = b"A:\\Z8BRNP2K.BIN"
 NP2K_PATH_B = b"B:\\Z8BRNP2K.BIN"
+NPD_OLD_PATH_A = b"A:\\Z8NPD00.BIN"
+NPD_OLD_PATH_B = b"B:\\Z8NPD00.BIN"
 
 
 def _no_legacy_card_paths(probe: bytes) -> bool:
-    """04.84.00 NPD-only card output: ZERO legacy Z8BR card strings may
-    survive; the only card path templates are A:/B:\\Z8NPD00.BIN (digits
-    patched at run time without division).  Z8BRNP2K/PPL stay compiled out."""
+    """04.85.00 shadow-only card output: ZERO Z8BR / Z8NPD00 strings may
+    survive; the only card path templates are A:/B:\\Z8NPDSHD.BIN."""
     if any(s in probe for s in CARD_FILE_STRINGS):
         return False
-    for s in (PPL_PATH_A, PPL_PATH_B, NP2K_PATH_A, NP2K_PATH_B):
+    for s in (PPL_PATH_A, PPL_PATH_B, NP2K_PATH_A, NP2K_PATH_B,
+              NPD_OLD_PATH_A, NPD_OLD_PATH_B):
         if s in probe:
             return False
     if b"Z8BRNP2K.BIN" in probe or b"Z8BRPPL.BIN" in probe:
         return False
-    if (b"A:\\Z8NPD00.BIN" not in probe or
-            b"B:\\Z8NPD00.BIN" not in probe):
+    if (b"A:\\Z8NPDSHD.BIN" not in probe or
+            b"B:\\Z8NPDSHD.BIN" not in probe):
         return False
-    # No other .BIN filename may remain besides the two Z8NPD templates.
+    # No other .BIN filename may remain besides the two Z8NPDSHD templates.
     start = 0
     while True:
         i = probe.find(b".BIN", start)
         if i < 0:
             break
-        if probe[i - 7:i + 4] != b"Z8NPD00.BIN":
+        if i < 8 or probe[i - 8:i + 4] != b"Z8NPDSHD.BIN":
             return False
         start = i + 4
     return True
@@ -115,10 +117,10 @@ def blob(doc, data, name, n):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0484_npd_cap" /
+                    default=HERE.parent / "build_rel0485_npd_shadow" /
                     "z8_probe_linked.bin")
     ap.add_argument("--link", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0484_npd_cap" /
+                    default=HERE.parent / "build_rel0485_npd_shadow" /
                     "z8_probe_link.json")
     ap.add_argument("--base-bin", type=pathlib.Path,
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
@@ -127,7 +129,8 @@ def main() -> int:
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
                     "z8_probe_link.json")
     ap.add_argument("--offsets", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0484_npd_cap" / "offsets.txt")
+                    default=HERE.parent / "build_rel0485_npd_shadow" /
+                    "offsets.txt")
     ap.add_argument("--json", type=pathlib.Path, default=None)
     args = ap.parse_args()
 
@@ -160,6 +163,7 @@ def main() -> int:
                 "z8p_af_damp_gain", "z8p_rev_brake_hook",
                 "z8p_np2k_poll",
                 "z8p_npd_init", "z8p_npd_poll", "z8p_npd_on_grid_done",
+                "z8_npd_infer_q7_neon", "z8_npd_normalize_window_into",
                 "z8p_h1_safe_launch", "z8p_h2_people_capture",
                 "z8p_h3_bird_capture", "z8p_s2_should_skip")
     checks = {
@@ -196,8 +200,10 @@ def main() -> int:
                                          b"Z8BRNP2K.BIN" not in probe),
         "release_z8brppl_path_absent": (PPL_PATH_A not in probe and
                                         PPL_PATH_B not in probe),
-        "release_npd_paths_present": (b"A:\\Z8NPD00.BIN" in probe and
-                                      b"B:\\Z8NPD00.BIN" in probe),
+        "release_npd_paths_present": (b"A:\\Z8NPDSHD.BIN" in probe and
+                                      b"B:\\Z8NPDSHD.BIN" in probe),
+        "release_old_z8npd00_absent": (NPD_OLD_PATH_A not in probe and
+                                       NPD_OLD_PATH_B not in probe),
         "z8p_card_emit_present": "z8p_card_emit" in syms,
         "release_no_card_telemetry_magics": not any(m in probe
                                                     for m in CARD_MAGICS),
@@ -231,12 +237,12 @@ def main() -> int:
             "land5_retired": True,
             "neon_engine_retired": True,
         },
-        "card_logs": ("NPD1 capture only (Z8P_NPD_CAP_ENABLED=1, "
+        "card_logs": ("NSH1 shadow only (Z8P_NPD_CAP_ENABLED=1, "
                       "Z8P_CARD_LOGS_ENABLED=0, Z8P_NP2K_CARD_LOG_ENABLED=0)"),
         "card_path_strings_in_probe": 2,
         "ppl_probe_paths": [],
         "np2k_probe_paths": [],
-        "npd_probe_paths": ["A:\\\\Z8NPD00.BIN", "B:\\\\Z8NPD00.BIN"],
+        "npd_probe_paths": ["A:\\\\Z8NPDSHD.BIN", "B:\\\\Z8NPDSHD.BIN"],
         "np2k_silent_card": True,
         "silent_card": False,
     }

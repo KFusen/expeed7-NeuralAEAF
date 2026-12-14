@@ -573,35 +573,85 @@ z8_probe_s2_trampoline:
         b       fw_s2_orig              /* tail-call 0x40FE6DF0 with exact regs */
         .size   z8_probe_s2_trampoline, .-z8_probe_s2_trampoline
 
-/* 04.84.00 Hook #14: read-only 4x4 16-window 2x65 Neural PDAF waveform recorder
+/* 04.85.00 Hook #14: live read-only 4x4 16-window Neural PDAF Shadow Mode
  * at 0x40E2C1A4 (EG offset 0xCCC1A4).
  *
  *   0x40E2C1A4  97FC0530  bl 0x40d2d664   <- displaced (patched as BL)
  *   0x40E2C1A8  b9005be0  str w0, [sp, #88]
  *
- * The hook site is patched with BL (not B), so x30 enters as the stock
- * continuation 0x40E2C1A8.  This 80-byte frame saves x0..x7 and x30, calls
- * z8p_npd_on_grid_done(x19 = ctx 0xA03870C80), restores x0..x7 and x30,
- * then tail-branches the displaced stock function 0x40d2d664 with x30 still
- * 0x40E2C1A8.  Its `ret` therefore returns untouched w0 directly to
- * 0x40E2C1A8, exactly as the stock `bl` would.  Pure GPR, no SIMD/FP. */
+ * The hook site is patched with BL so x30 enters as the stock continuation
+ * 0x40E2C1A8.  Because the live NEON kernel runs inside the C handler, this
+ * trampoline preserves the FULL architectural SIMD/FP caller state:
+ *
+ *   0x000..0x03F  x0..x7   (64 B)
+ *   0x040         x30      (8 B stock continuation)
+ *   0x048         fpsr     (8 B)
+ *   0x050         fpcr     (8 B)
+ *   0x058         reserved (8 B pad)
+ *   0x060..0x25F  q0..q31  (512 B = 16 x stp q; total 0x260 = 608 B,
+ *                           16-byte aligned, all offsets in STP range)
+ *
+ * Calls z8p_npd_on_grid_done(x19 = ctx 0xA03870C80), restores every register
+ * and fpsr/fpcr, then tail-branches the displaced stock function 0x40d2d664
+ * with x30 still 0x40E2C1A8, so w0 returns directly to 0x40E2C1A8 exactly as
+ * the stock BL would.  Zero Nikon function calls, zero AF writes. */
         .balign 16
         .type   z8_probe_npd_trampoline,%function
 z8_probe_npd_trampoline:
-        sub     sp, sp, #0x50           /* 80 B frame, 16-byte aligned */
-        stp     x0, x1, [sp, #0x00]
-        stp     x2, x3, [sp, #0x10]
-        stp     x4, x5, [sp, #0x20]
-        stp     x6, x7, [sp, #0x30]
-        str     x30,      [sp, #0x40]
+        sub     sp, sp, #0x260          /* 608 B frame, 16-byte aligned */
+        stp     x0, x1, [sp, #0x000]
+        stp     x2, x3, [sp, #0x010]
+        stp     x4, x5, [sp, #0x020]
+        stp     x6, x7, [sp, #0x030]
+        str     x30,      [sp, #0x040]
+        mrs     x30, fpsr
+        str     x30,      [sp, #0x048]
+        mrs     x30, fpcr
+        str     x30,      [sp, #0x050]
+        stp     q0,  q1,  [sp, #0x060]
+        stp     q2,  q3,  [sp, #0x080]
+        stp     q4,  q5,  [sp, #0x0A0]
+        stp     q6,  q7,  [sp, #0x0C0]
+        stp     q8,  q9,  [sp, #0x0E0]
+        stp     q10, q11, [sp, #0x100]
+        stp     q12, q13, [sp, #0x120]
+        stp     q14, q15, [sp, #0x140]
+        stp     q16, q17, [sp, #0x160]
+        stp     q18, q19, [sp, #0x180]
+        stp     q20, q21, [sp, #0x1A0]
+        stp     q22, q23, [sp, #0x1C0]
+        stp     q24, q25, [sp, #0x1E0]
+        stp     q26, q27, [sp, #0x200]
+        stp     q28, q29, [sp, #0x220]
+        stp     q30, q31, [sp, #0x240]
         mov     x0, x19                 /* live ctx 0xA03870C80 */
         bl      z8p_npd_on_grid_done
-        ldp     x0, x1, [sp, #0x00]
-        ldp     x2, x3, [sp, #0x10]
-        ldp     x4, x5, [sp, #0x20]
-        ldp     x6, x7, [sp, #0x30]
-        ldr     x30,      [sp, #0x40]   /* 0x40E2C1A8 return address */
-        add     sp, sp, #0x50
+        ldr     x30,      [sp, #0x048]
+        msr     fpsr, x30
+        ldr     x30,      [sp, #0x050]
+        msr     fpcr, x30
+        ldr     x30,      [sp, #0x040]
+        ldp     x0, x1, [sp, #0x000]
+        ldp     x2, x3, [sp, #0x010]
+        ldp     x4, x5, [sp, #0x020]
+        ldp     x6, x7, [sp, #0x030]
+        ldp     q30, q31, [sp, #0x240]
+        ldp     q28, q29, [sp, #0x220]
+        ldp     q26, q27, [sp, #0x200]
+        ldp     q24, q25, [sp, #0x1E0]
+        ldp     q22, q23, [sp, #0x1C0]
+        ldp     q20, q21, [sp, #0x1A0]
+        ldp     q18, q19, [sp, #0x180]
+        ldp     q16, q17, [sp, #0x160]
+        ldp     q14, q15, [sp, #0x140]
+        ldp     q12, q13, [sp, #0x120]
+        ldp     q10, q11, [sp, #0x100]
+        ldp     q8,  q9,  [sp, #0x0E0]
+        ldp     q6,  q7,  [sp, #0x0C0]
+        ldp     q4,  q5,  [sp, #0x0A0]
+        ldp     q2,  q3,  [sp, #0x080]
+        ldp     q0,  q1,  [sp, #0x060]
+        add     sp, sp, #0x260
         b       fw_npd_stock            /* 0x40D2D664 with x30 = 0x40E2C1A8 */
         .size   z8_probe_npd_trampoline, .-z8_probe_npd_trampoline
 

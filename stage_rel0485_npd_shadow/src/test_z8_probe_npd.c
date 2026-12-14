@@ -1,0 +1,1556 @@
+/*
+ * 04.85.00 Live 16-Window (4x4) Batch-8 NEON Neural PDAF Shadow Mode host
+ * suite (ASan + UBSan + LeakSanitizer).
+ *
+ * Covers:
+ *   - Z8-NPDNet-v1 workspace inference parity (max_abs_diff == 0 vs
+ *     parity_vectors.bin, 16 held-out real frames = 256 windows);
+ *   - live scorecard accounting: clean MAE / thresholds / sign / raw_c0,
+ *     D == 3 rescue + empty gate, bimodal branch conflict, all-red-box
+ *     rescue, partial n_win unused-window gate;
+ *   - per shoot-mode (idle / halfpress / H20) latency sums & histograms with
+ *     24 MHz cntvct timing;
+ *   - ring pacing (>=100 ms / immediate rich flags), 192 B records, flush
+ *     flag non-blocking skip;
+ *   - CPU1 4 s flush, card retry, 30-write cap, exact 62,472 B NSH1 image
+ *     layout + END5 + CRC32;
+ *   - DDR aperture / alignment / map-hole rejection.
+ *
+ * Emits host_out/Z8NPDSHD.BIN so parse_z8npdshd.py can decode it.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "z8_probe.h"
+#include "z8_probe_np2k.h"
+#include "z8_probe_npd.h"
+#include "z8_npd_infer.h"
+
+extern uint64_t z8p_test_auto_step;
+
+/* ------------------------------------------------------------------ */
+/* Host shims exported to z8_probe.c                                   */
+/* ------------------------------------------------------------------ */
+_Alignas(16) uint8_t z8p_test_scratch[Z8P_SCRATCH_BYTES];
+_Alignas(16) uint8_t z8p_test_ring[Z8P_RING_SLOTS * Z8P_SLOT_BYTES];
+_Alignas(16) uint8_t z8p_test_control[16384];
+_Alignas(16) uint8_t z8p_test_dma[32768];
+uint64_t z8p_test_cv;
+int z8p_test_auto_tick;
+_Alignas(16) uint8_t z8p_test_result_mem[Z8P_D_BYTES];
+_Alignas(16) uint8_t z8p_test_pre_d[8];
+_Alignas(16) uint8_t z8p_test_r[Z8P_R_BYTES];
+_Alignas(16) uint8_t z8p_test_ipu_ctrl[0x300];
+_Alignas(16) uint8_t z8p_test_ipu_preview[2][256];
+uint64_t z8p_test_ipu_preview_va[2];
+_Alignas(16) uint8_t z8p_test_registry[Z8P_TASK_REGISTRY_STRIDE *
+                                       (Z8P_TASK_ID_MAX + 1u)];
+uint64_t z8p_test_midr;
+uint64_t z8p_test_isar0;
+uint64_t z8p_test_pfr0;
+uint64_t z8p_test_sctlr;
+_Alignas(16) uint8_t z8p_test_ctx[Z8P_CTX_COUNT * Z8P_CTX_STRIDE];
+uint32_t z8p_test_civac_calls;
+uint32_t z8p_test_civac_bytes;
+uint64_t *z8p_test_tcb_array;
+uint32_t z8p_test_max_tsk;
+
+int z8p_test_span_ok(uint64_t va, uint64_t len)
+{
+    (void)va;
+    return len != 0u;
+}
+
+static const char *g_outdir;
+static FILE *g_files[8];
+static char g_pathbuf[1024];
+static uint32_t g_card_fs_calls;
+static int g_fail_create;
+static int g_task_id;
+
+static const char *map_path(const char *path)
+{
+    const char *name = path;
+    if (path != NULL && (path[0] == 'A' || path[0] == 'B') &&
+        path[1] == ':' && (path[2] == '\\' || path[2] == '/')) {
+        name = path + 3;
+    }
+    snprintf(g_pathbuf, sizeof(g_pathbuf), "%s/%s", g_outdir, name);
+    return g_pathbuf;
+}
+
+int z8p_host_fw_create(const char *path, uint32_t attr)
+{
+    int fd;
+    (void)attr;
+    g_card_fs_calls++;
+    if (g_fail_create) return -1;
+    for (fd = 0; fd < 8; fd++) {
+        if (g_files[fd] == NULL) {
+            g_files[fd] = fopen(map_path(path), "wb+");
+            return (g_files[fd] != NULL) ? fd : -1;
+        }
+    }
+    return -1;
+}
+
+int z8p_host_fw_write(int fd, const void *buf, uint32_t len, uint32_t *written)
+{
+    size_t n;
+    g_card_fs_calls++;
+    if (fd < 0 || fd >= 8 || g_files[fd] == NULL) return -1;
+    n = fwrite(buf, 1, len, g_files[fd]);
+    if (written != NULL) *written = (uint32_t)n;
+    return (n == (size_t)len) ? 0 : 1;
+}
+
+int z8p_host_fw_close(int fd)
+{
+    int rc;
+    g_card_fs_calls++;
+    if (fd < 0 || fd >= 8 || g_files[fd] == NULL) return -1;
+    rc = fclose(g_files[fd]);
+    g_files[fd] = NULL;
+    return (rc == 0) ? 0 : 1;
+}
+
+int z8p_host_fw_remove(const char *path)
+{
+    g_card_fs_calls++;
+    return (remove(map_path(path)) == 0) ? 0 : -1;
+}
+
+void z8p_host_fw_clean(const void *buf, uint32_t len)
+{
+    (void)buf;
+    (void)len;
+}
+
+int z8p_host_fw_create_dir(const char *path)
+{
+    (void)path;
+    return -1;
+}
+
+void z8p_host_task_create(void *task, void (*fn)(void *), uint32_t *params)
+{
+    uint8_t *block = (uint8_t *)task;
+    uint32_t id = (uint32_t)++g_task_id;
+    (void)params;
+    (void)fn;
+    if (block != NULL) memset(block, 0, 64);
+    if (block != NULL) *(uint32_t *)(block + 0) = id;
+}
+
+void z8p_host_task_start(void *task, void *arg)
+{
+    (void)task;
+    (void)arg;
+}
+
+void z8p_host_sleep(uint32_t ms)
+{
+    (void)ms;
+}
+
+/* ------------------------------------------------------------------ */
+/* Mock Nikon DDR windows                                             */
+/* ------------------------------------------------------------------ */
+#define NPD_CTX_VA_T   0xA03870C80ull
+#define NPD_LENS_VA_T  0xA037D963Cull
+#define MOCK_CTX_BYTES 0x8C000u
+
+_Alignas(64) static uint8_t g_ctx[MOCK_CTX_BYTES];
+_Alignas(16) static uint8_t g_lens[8];
+static uint64_t g_block_lo, g_block_hi;
+
+const uint8_t *z8p_test_np2k_map(uint64_t va)
+{
+    if (g_block_hi > g_block_lo && va >= g_block_lo && va < g_block_hi) {
+        return NULL;
+    }
+    if (va >= NPD_CTX_VA_T && va < NPD_CTX_VA_T + MOCK_CTX_BYTES) {
+        return g_ctx + (size_t)(va - NPD_CTX_VA_T);
+    }
+    if (va >= NPD_LENS_VA_T && va < NPD_LENS_VA_T + sizeof(g_lens)) {
+        return g_lens + (size_t)(va - NPD_LENS_VA_T);
+    }
+    return NULL;
+}
+
+static int g_checks;
+static int g_failures;
+
+#define CHECK(cond, ...) do {                                            \
+    g_checks++;                                                          \
+    if (!(cond)) {                                                       \
+        g_failures++;                                                    \
+        fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__);             \
+        fprintf(stderr, __VA_ARGS__);                                    \
+        fputc('\n', stderr);                                             \
+    }                                                                    \
+} while (0)
+
+static z8p_control_t *g_c;
+static int32_t g_good_L[65];
+static int32_t g_good_R[65];
+static int g_have_good_curve;
+static z8_npd_workspace_t g_ref_ws __attribute__((aligned(16)));
+
+static void w16(uint8_t *p, uint32_t o, uint32_t v)
+{
+    p[o] = (uint8_t)v;
+    p[o + 1u] = (uint8_t)(v >> 8);
+}
+
+static void w32(uint8_t *p, uint32_t o, uint32_t v)
+{
+    p[o] = (uint8_t)v;
+    p[o + 1u] = (uint8_t)(v >> 8);
+    p[o + 2u] = (uint8_t)(v >> 16);
+    p[o + 3u] = (uint8_t)(v >> 24);
+}
+
+static uint32_t r16(const uint8_t *p, uint32_t o)
+{
+    return (uint32_t)p[o] | ((uint32_t)p[o + 1u] << 8);
+}
+
+static uint32_t r32(const uint8_t *p, uint32_t o)
+{
+    return (uint32_t)p[o] | ((uint32_t)p[o + 1u] << 8) |
+           ((uint32_t)p[o + 2u] << 16) | ((uint32_t)p[o + 3u] << 24);
+}
+
+static int32_t rs16(const uint8_t *p, uint32_t o)
+{
+    return (int32_t)(int16_t)(uint16_t)r16(p, o);
+}
+
+static int32_t rs32(const uint8_t *p, uint32_t o)
+{
+    return (int32_t)r32(p, o);
+}
+
+static uint64_t r64(const uint8_t *p, uint32_t o)
+{
+    return (uint64_t)r32(p, o) | ((uint64_t)r32(p, o + 4u) << 32);
+}
+
+static uint8_t *rec_at(uint32_t k)
+{
+    return g_ctx + Z8P_NPD_CTX_REC_BASE +
+           (uint64_t)k * Z8P_NPD_REC_STRIDE;
+}
+
+static void mock_lens(int32_t pos, int32_t tgt)
+{
+    w32(g_lens, 0u, (uint32_t)pos);
+    w32(g_lens, 4u, (uint32_t)tgt);
+}
+
+static void mock_roi(int c0, int r0, int c1, int r1, uint32_t flag)
+{
+    uint32_t base = (flag != 0u) ? Z8P_NPD_CTX_ROI1 : Z8P_NPD_CTX_ROI0;
+    w16(g_ctx, base + 0u, (uint16_t)(int16_t)c0);
+    w16(g_ctx, base + 2u, (uint16_t)(int16_t)r0);
+    w16(g_ctx, base + 4u, (uint16_t)(int16_t)c1);
+    w16(g_ctx, base + 6u, (uint16_t)(int16_t)r1);
+    w32(g_ctx, Z8P_NPD_CTX_ROI_FLAG, flag);
+}
+
+static void mock_grid_c(uint32_t gidx, uint32_t k)
+{
+    w16(g_ctx, Z8P_NPD_CTX_GRID_C + 2u * gidx, k);
+}
+
+static void mock_grid_e(uint32_t gidx, uint32_t e)
+{
+    w16(g_ctx, Z8P_NPD_CTX_GRID_E + 2u * gidx, e);
+}
+
+static int32_t test_floor_shr(int64_t v, unsigned s)
+{
+    if (s == 0u) return (int32_t)v;
+    if (v >= 0) return (int32_t)(v >> s);
+    return (int32_t)(-(((-v) + (((int64_t)1 << s) - 1)) >> s));
+}
+
+static int32_t test_raw_c0(uint32_t mode, int32_t disp_q8,
+                           uint32_t K_lens, uint32_t K_ch,
+                           uint32_t scale_0c, uint32_t mode6_shift,
+                           int32_t offset_10)
+{
+    uint32_t K_eff;
+    int64_t x12, num, a;
+    if (mode != 2u && mode != 4u && mode != 6u) return 0;
+    K_eff = (uint32_t)(((uint64_t)K_lens * (uint32_t)K_ch) >> 8);
+    if (mode == 2u || mode == 4u)
+        x12 = (int64_t)disp_q8 * scale_0c + offset_10;
+    else
+        x12 = (int64_t)disp_q8 * scale_0c * (4u * mode6_shift + 4u) +
+              offset_10;
+    num = -(x12 * (int64_t)K_eff);
+    a = (num < 0) ? (num + 255) : num;
+    return test_floor_shr(a, 8u);
+}
+
+static void mock_rec(uint32_t k, uint32_t col, uint32_t row, uint32_t mode,
+                     uint32_t stateD, int32_t K_ch, int32_t disparity,
+                     int32_t offset, int32_t lin, int32_t fc, int32_t B,
+                     const int32_t *L, const int32_t *R)
+{
+    uint8_t *rec = rec_at(k);
+    int32_t g_off = (int32_t)r32(g_ctx, Z8P_NPD_CTX_G_OFF70);
+    int32_t raw = test_raw_c0(mode, disparity,
+                              r32(g_ctx, Z8P_NPD_CTX_K_LENS),
+                              (uint32_t)K_ch,
+                              r16(g_ctx, Z8P_NPD_CTX_SCALE_0C),
+                              r16(g_ctx, Z8P_NPD_CTX_MODE6_SHIFT), offset);
+    int32_t final_a = (int32_t)((uint32_t)lin + (uint32_t)fc +
+                                (uint32_t)g_off);
+    uint32_t j;
+
+    w16(rec, 0x000u, col);
+    w16(rec, 0x002u, row);
+    w32(rec, 0x004u, mode);
+    w32(rec, 0x014u, (uint32_t)lin);
+    w32(rec, 0x018u, stateD);
+    w32(rec, 0x01Cu, (uint32_t)(1000 + (int32_t)k * 3));
+    w32(rec, 0x020u, 0xFFFFFFFFu);
+    w32(rec, 0x024u, (uint32_t)(800 + (int32_t)k * 5));
+    w32(rec, 0x028u, (uint32_t)K_ch);
+    w32(rec, 0x04Cu, (uint32_t)fc);
+    w16(rec, 0x054u, (uint16_t)(40u + k));
+    w32(rec, 0x088u, (uint32_t)final_a);
+    w32(rec, 0x0C0u, (uint32_t)raw);
+    w32(rec, 0x340u, (uint32_t)B);
+    w16(rec, 0x3AAu, k & 3u);
+    w32(rec, 0x3ACu, (uint32_t)offset);
+    w32(rec, 0x3B4u, (uint32_t)disparity);
+    for (j = 0u; j < 65u; j++) {
+        int32_t lv = (L != NULL) ? L[j] : 0;
+        int32_t rv = (R != NULL) ? R[j] : 0;
+        w32(rec, 0x138u + 4u * j, (uint32_t)lv);
+        w32(rec, 0x23Cu + 4u * j, (uint32_t)rv);
+    }
+}
+
+static void mock_reset(uint64_t cntfrq)
+{
+    z8p_np2k_live_t *live;
+
+    memset(g_ctx, 0, sizeof(g_ctx));
+    memset(g_lens, 0, sizeof(g_lens));
+    memset(z8p_test_control, 0, sizeof(z8p_test_control));
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    g_block_lo = 0ull;
+    g_block_hi = 0ull;
+    g_c = (z8p_control_t *)(void *)z8p_test_control;
+    g_c->magic = 0x5A385035u;
+    g_c->version = 1u;
+    g_c->cntfrq = cntfrq ? cntfrq : 24000000ull;
+    g_c->np2k_dual.mode_2c94 = 2u;
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->hz60.shoot_mode_last = 0x207u; /* idle by default */
+    z8p_test_cv = 1000000000ull;
+    z8p_test_auto_tick = 0;
+    z8p_test_auto_step = 3000000ull;
+
+    w16(g_ctx, Z8P_NPD_CTX_COUNT, 120u);
+    w16(g_ctx, Z8P_NPD_CTX_ROW_OFF, 3u);
+    w32(g_ctx, Z8P_NPD_CTX_K_LENS, 300u);
+    w32(g_ctx, Z8P_NPD_CTX_G_OFF70, (uint32_t)(int32_t)-9);
+    w16(g_ctx, Z8P_NPD_CTX_SCALE_0C, 128u);
+    w16(g_ctx, Z8P_NPD_CTX_MODE6_SHIFT, 2u);
+    w16(g_ctx, Z8P_NPD_CTX_W2_4E, 200u);
+    mock_roi(10, 5, 20, 11, 0u);
+    mock_lens(1000, 1200);
+    z8p_npd_init(g_c);
+}
+
+/* Center (14,7), row_off 3; 4x4 block rows 6..9 cols 13..16, k=10..25. */
+static const uint32_t g_layout_k[16] = {
+    10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u,
+    18u, 19u, 20u, 21u, 22u, 23u, 24u, 25u
+};
+static const uint32_t g_cell_col[16] = {
+    13u, 14u, 15u, 16u, 13u, 14u, 15u, 16u,
+    13u, 14u, 15u, 16u, 13u, 14u, 15u, 16u
+};
+static const uint32_t g_cell_row[16] = {
+    6u, 6u, 6u, 6u, 7u, 7u, 7u, 7u,
+    8u, 8u, 8u, 8u, 9u, 9u, 9u, 9u
+};
+
+static void mock_setup_layout(const int32_t *L, const int32_t *R,
+                              int32_t base_disp, uint32_t stateD)
+{
+    uint32_t idx;
+    static const uint32_t modes[16] = {
+        2u, 4u, 6u, 2u, 4u, 6u, 2u, 4u,
+        6u, 2u, 4u, 6u, 2u, 4u, 6u, 2u
+    };
+
+    w16(g_ctx, Z8P_NPD_CTX_COUNT, 120u);
+    for (idx = 0u; idx < 16u; idx++) {
+        uint32_t k = g_layout_k[idx];
+        uint32_t gr = (g_cell_row[idx] + 3u) * 29u + g_cell_col[idx];
+        mock_grid_c(gr, k);
+        mock_grid_e(gr, 0x2000u + gr);
+        mock_rec(k, g_cell_col[idx], g_cell_row[idx], modes[idx],
+                 stateD, (int32_t)(64 + (int32_t)idx * 16),
+                 base_disp + (int32_t)idx * 7,
+                 (int32_t)(-250 + (int32_t)idx * 33),
+                 1500 + (int32_t)idx * 47,
+                 (int32_t)(-40 + (int32_t)idx * 9),
+                 700 + (int32_t)idx * 13, L, R);
+    }
+}
+
+static void set_rec_curve(uint32_t k, const int32_t *L, const int32_t *R)
+{
+    uint8_t *rec = rec_at(k);
+    uint32_t j;
+    for (j = 0u; j < 65u; j++) {
+        w32(rec, 0x138u + 4u * j, (uint32_t)((L != NULL) ? L[j] : 0));
+        w32(rec, 0x23Cu + 4u * j, (uint32_t)((R != NULL) ? R[j] : 0));
+    }
+}
+
+static uint8_t *ring_slot_ptr(const uint8_t *img, uint32_t slot)
+{
+    return (uint8_t *)img + Z8P_NPD_SHADOW_RING_OFF +
+           (uint64_t)slot * Z8P_NPD_SHADOW_FRAME_BYTES;
+}
+
+/* ------------------------------------------------------------------ */
+/* Parity vectors loader + workspace parity test                      */
+/* ------------------------------------------------------------------ */
+static int32_t iabs32(int32_t x) { return x < 0 ? -x : x; }
+
+typedef struct {
+    int32_t max_score_single;
+    int32_t max_quality;
+    int32_t max_score_fused;
+    int32_t max_valid;
+    int32_t max_disp_single;
+    int32_t max_disp_fused;
+    long mismatches;
+} diff_stat_t;
+
+static void compare_out(const z8_npd_frame_out_t *got,
+                        const z8_npd_frame_out_t *ref,
+                        diff_stat_t *st)
+{
+    for (int w = 0; w < 16; w++) {
+        for (int l = 0; l < 65; l++) {
+            int32_t d;
+            d = iabs32((int32_t)got->score_single[w][l]
+                       - (int32_t)ref->score_single[w][l]);
+            if (d > st->max_score_single) st->max_score_single = d;
+            if (d != 0) st->mismatches++;
+            d = iabs32((int32_t)got->score_fused[w][l]
+                       - (int32_t)ref->score_fused[w][l]);
+            if (d > st->max_score_fused) st->max_score_fused = d;
+            if (d != 0) st->mismatches++;
+        }
+        int32_t d;
+        d = iabs32((int32_t)got->quality[w] - (int32_t)ref->quality[w]);
+        if (d > st->max_quality) st->max_quality = d;
+        if (d != 0) st->mismatches++;
+        d = iabs32((int32_t)got->valid[w] - (int32_t)ref->valid[w]);
+        if (d > st->max_valid) st->max_valid = d;
+        if (d != 0) st->mismatches++;
+        d = iabs32(got->disp_single_q8[w] - ref->disp_single_q8[w]);
+        if (d > st->max_disp_single) st->max_disp_single = d;
+        if (d != 0) st->mismatches++;
+        d = iabs32(got->disp_fused_q8[w] - ref->disp_fused_q8[w]);
+        if (d > st->max_disp_fused) st->max_disp_fused = d;
+        if (d != 0) st->mismatches++;
+    }
+}
+
+static int32_t stat_overall(const diff_stat_t *st)
+{
+    int32_t m = 0;
+    if (st->max_score_single > m) m = st->max_score_single;
+    if (st->max_quality > m) m = st->max_quality;
+    if (st->max_score_fused > m) m = st->max_score_fused;
+    if (st->max_valid > m) m = st->max_valid;
+    if (st->max_disp_single > m) m = st->max_disp_single;
+    if (st->max_disp_fused > m) m = st->max_disp_fused;
+    return m;
+}
+
+static void test_workspace_parity(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    static z8_npd_workspace_t ws_s;
+    static z8_npd_workspace_t ws_n;
+    diff_stat_t st_s = {0};
+    diff_stat_t st_n = {0};
+    diff_stat_t st_ns = {0};
+    int32_t max_norm = 0;
+    long norm_mis = 0;
+    uint32_t n_frames, fi;
+
+    CHECK(f != NULL, "cannot open parity file %s", path);
+    if (f == NULL) return;
+    {
+        char magic[8];
+        uint32_t hdr[4];
+        CHECK(fread(magic, 1, 8, f) == 8 &&
+              memcmp(magic, "Z8NPDPV1", 8) == 0, "parity magic");
+        CHECK(fread(hdr, 4, 4, f) == 4, "parity header");
+        CHECK(hdr[0] == 16u && hdr[1] == 16u && hdr[2] == 65u &&
+              hdr[3] == 4u, "parity dims %u/%u/%u/%u",
+              hdr[0], hdr[1], hdr[2], hdr[3]);
+        n_frames = hdr[0];
+    }
+    for (fi = 0u; fi < n_frames; fi++) {
+        uint32_t meta[4];
+        int32_t L[16][65], R[16][65];
+        uint8_t exp_q7[16][4][65];
+        z8_npd_frame_out_t ref, out_s, out_n;
+
+        CHECK(fread(meta, 4, 4, f) == 4, "short meta");
+        CHECK(fread(L, 4, 16 * 65, f) == 16 * 65, "short L");
+        CHECK(fread(R, 4, 16 * 65, f) == 16 * 65, "short R");
+        CHECK(fread(exp_q7, 1, 16 * 4 * 65, f) == 16 * 4 * 65, "short q7");
+        memset(&ref, 0, sizeof(ref));
+        CHECK(fread(ref.score_single, 1, 16 * 65, f) == 16 * 65, "short ss");
+        CHECK(fread(ref.quality, 1, 16, f) == 16, "short qual");
+        CHECK(fread(ref.score_fused, 1, 16 * 65, f) == 16 * 65, "short sf");
+        CHECK(fread(ref.valid, 1, 16, f) == 16, "short valid");
+        CHECK(fread(ref.disp_single_q8, 4, 16, f) == 16, "short ds");
+        CHECK(fread(ref.disp_fused_q8, 4, 16, f) == 16, "short df");
+
+        if (fi == 0u && !g_have_good_curve) {
+            memcpy(g_good_L, L[0], sizeof(g_good_L));
+            memcpy(g_good_R, R[0], sizeof(g_good_R));
+            g_have_good_curve = 1;
+        }
+        for (int w = 0; w < 16; w++) {
+            z8_npd_normalize_window(L[w], R[w], ws_s.q7[w]);
+            z8_npd_normalize_window(L[w], R[w], ws_n.q7[w]);
+        }
+        for (int w = 0; w < 16; w++)
+            for (int c = 0; c < 4; c++)
+                for (int l = 0; l < 65; l++) {
+                    int32_t d = iabs32((int32_t)ws_s.q7[w][c][l] -
+                                       (int32_t)exp_q7[w][c][l]);
+                    if (d > max_norm) max_norm = d;
+                    if (d != 0) norm_mis++;
+                }
+        memset(&out_s, 0, sizeof(out_s));
+        memset(&out_n, 0, sizeof(out_n));
+        z8_npd_infer_q7_scalar(ws_s.q7, &out_s, &ws_s);
+        z8_npd_infer_q7_neon(ws_n.q7, &out_n, &ws_n);
+        compare_out(&out_s, &ref, &st_s);
+        compare_out(&out_n, &ref, &st_n);
+        compare_out(&out_n, &out_s, &st_ns);
+    }
+    fclose(f);
+    setvbuf(stdout, NULL, _IONBF, 0);
+    {
+        int32_t overall = stat_overall(&st_s);
+        long mis = norm_mis + st_s.mismatches + st_n.mismatches +
+                   st_ns.mismatches;
+        if (stat_overall(&st_n) > overall) overall = stat_overall(&st_n);
+        if (stat_overall(&st_ns) > overall) overall = stat_overall(&st_ns);
+        if (max_norm > overall) overall = max_norm;
+        CHECK(g_have_good_curve, "no good parity curve captured");
+        CHECK(overall == 0 && mis == 0,
+              "workspace parity FAIL max=%d mis=%ld", overall, mis);
+        printf("Z8-NPDNet-v1 workspace parity frames=16 windows=256 "
+               "norm_max=%d scalar_max=%d neon_max=%d neon_vs_scalar_max=%d "
+               "max_abs_diff=%d %s\n",
+               max_norm, stat_overall(&st_s), stat_overall(&st_n),
+               stat_overall(&st_ns), overall,
+               (overall == 0 && mis == 0) ? "PASS" : "FAIL");
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Reference inference for the all-same good-curve 16-window frame     */
+/* ------------------------------------------------------------------ */
+static void compute_same_curve_ref(const int32_t *L, const int32_t *R,
+                                   z8_npd_frame_out_t *out)
+{
+    int w;
+    for (w = 0; w < 16; w++) {
+        z8_npd_normalize_window(L, R, g_ref_ws.q7[w]);
+    }
+    memset(out, 0, sizeof(*out));
+    z8_npd_infer_q7_scalar(g_ref_ws.q7, out, &g_ref_ws);
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 1: clean accounting + frame record tuple + ring layout        */
+/* ------------------------------------------------------------------ */
+static void test_clean_accounting(void)
+{
+    z8p_npd_shadow_state_t *st;
+    z8_npd_frame_out_t ref;
+    uint8_t *img;
+    uint8_t *rec;
+    int32_t nd;
+    uint32_t i;
+    uint64_t exp_single = 0ull, exp_fused = 0ull;
+    uint32_t exp_lt05 = 0u, exp_lt10 = 0u, exp_lt20 = 0u;
+    uint32_t exp_ssign = 0u, exp_fsign = 0u, exp_raw_cnt = 0u;
+    uint64_t exp_raw_err = 0ull, exp_final_err = 0ull;
+    uint32_t exp_final_cnt = 0u;
+    static const int32_t deltas[16] = {
+        0, 0, 0, 0, 127, 127, 127, 127,
+        256, 256, 256, 256, 600, 600, 600, 600
+    };
+
+    mock_reset(24000000ull);
+    compute_same_curve_ref(g_good_L, g_good_R, &ref);
+    CHECK(ref.valid[0] >= 128u && ref.quality[0] >= 128u,
+          "good curve ref not highconf valid=%u qual=%u",
+          ref.valid[0], ref.quality[0]);
+    nd = ref.disp_fused_q8[0];
+    mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+    for (i = 0u; i < 16u; i++) {
+        uint32_t k = g_layout_k[i];
+        uint8_t *r = rec_at(k);
+        int32_t nk = nd + deltas[i];
+        int32_t K_ch = 64 + (int32_t)i * 16;
+        int32_t off = -250 + (int32_t)i * 33;
+        int32_t fc = -40 + (int32_t)i * 9;
+        int32_t lin = 1500 + (int32_t)i * 47;
+        uint32_t mode = (i == 15u) ? 0u : ((i % 3u == 0u) ? 2u :
+                        ((i % 3u == 1u) ? 4u : 6u));
+        int32_t raw = test_raw_c0(mode, nk, 300u, (uint32_t)K_ch,
+                                  128u, 2u, off);
+        w32(r, 0x004u, mode);
+        w32(r, 0x018u, 0u);
+        w32(r, 0x028u, (uint32_t)K_ch);
+        w32(r, 0x3B4u, (uint32_t)nk);
+        w32(r, 0x3ACu, (uint32_t)off);
+        w32(r, 0x0C0u, (uint32_t)raw);
+        w32(r, 0x04Cu, (uint32_t)fc);
+        w32(r, 0x014u, (uint32_t)lin);
+        w32(r, 0x088u, (uint32_t)(lin + fc - 9));
+    }
+    st = z8p_npd_state();
+    img = z8p_npd_staging();
+    z8p_test_cv = 1000000000ull;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+
+    for (i = 0u; i < 16u; i++) {
+        int32_t nk = nd + deltas[i];
+        int32_t es = iabs32(ref.disp_single_q8[i] - nk);
+        int32_t ef = iabs32(ref.disp_fused_q8[i] - nk);
+        exp_single += (uint64_t)es;
+        exp_fused += (uint64_t)ef;
+        if (ef < 128) exp_lt05++;
+        if (ef < 256) exp_lt10++;
+        if (ef < 512) exp_lt20++;
+        if ((ref.disp_single_q8[i] == 0 && nk == 0) ||
+            (ref.disp_single_q8[i] > 0 && nk > 0) ||
+            (ref.disp_single_q8[i] < 0 && nk < 0)) exp_ssign++;
+        if ((ref.disp_fused_q8[i] == 0 && nk == 0) ||
+            (ref.disp_fused_q8[i] > 0 && nk > 0) ||
+            (ref.disp_fused_q8[i] < 0 && nk < 0)) exp_fsign++;
+        {
+            uint32_t mode = (i == 15u) ? 0u : ((i % 3u == 0u) ? 2u :
+                            ((i % 3u == 1u) ? 4u : 6u));
+            int32_t K_ch = 64 + (int32_t)i * 16;
+            int32_t off = -250 + (int32_t)i * 33;
+            int32_t fc = -40 + (int32_t)i * 9;
+            int32_t lin = 1500 + (int32_t)i * 47;
+            int32_t raw_n = test_raw_c0(mode, nk, 300u, (uint32_t)K_ch,
+                                        128u, 2u, off);
+            int32_t nn_raw = test_raw_c0(mode, ref.disp_fused_q8[i],
+                                         300u, (uint32_t)K_ch, 128u, 2u, off);
+            if (mode == 2u || mode == 4u || mode == 6u) {
+                exp_raw_cnt++;
+                exp_raw_err += (uint64_t)iabs32(nn_raw - raw_n);
+                exp_final_cnt++;
+                exp_final_err += (uint64_t)iabs32((nn_raw + fc - 9) -
+                                                  (lin + fc - 9));
+            }
+        }
+    }
+    CHECK(st->total_h14_frames == 1ull && st->total_windows_eval == 16ull,
+          "clean total_h14=%llu win=%llu",
+          (unsigned long long)st->total_h14_frames,
+          (unsigned long long)st->total_windows_eval);
+    CHECK(st->clean_cnt == 16ull, "clean_cnt=%llu",
+          (unsigned long long)st->clean_cnt);
+    CHECK(st->single_err_sum == exp_single && st->fused_err_sum == exp_fused,
+          "clean err single=%llu/%llu fused=%llu/%llu",
+          (unsigned long long)st->single_err_sum,
+          (unsigned long long)exp_single,
+          (unsigned long long)st->fused_err_sum,
+          (unsigned long long)exp_fused);
+    CHECK(st->fused_lt_0p5 == exp_lt05 && st->fused_lt_1p0 == exp_lt10 &&
+          st->fused_lt_2p0 == exp_lt20,
+          "clean lt=%u/%u %u/%u %u/%u", st->fused_lt_0p5, exp_lt05,
+          st->fused_lt_1p0, exp_lt10, st->fused_lt_2p0, exp_lt20);
+    CHECK(st->single_sign_ok == exp_ssign && st->fused_sign_ok == exp_fsign,
+          "sign single=%u/%u fused=%u/%u", st->single_sign_ok, exp_ssign,
+          st->fused_sign_ok, exp_fsign);
+    CHECK(st->raw_c0_cnt == exp_raw_cnt && st->raw_c0_err_sum == exp_raw_err,
+          "raw_c0 cnt=%u/%u sum=%llu/%llu", st->raw_c0_cnt, exp_raw_cnt,
+          (unsigned long long)st->raw_c0_err_sum,
+          (unsigned long long)exp_raw_err);
+    CHECK(st->final_cnt == exp_final_cnt && st->final_err_sum == exp_final_err,
+          "final cnt=%u/%u sum=%llu/%llu", st->final_cnt, exp_final_cnt,
+          (unsigned long long)st->final_err_sum,
+          (unsigned long long)exp_final_err);
+    CHECK(st->d3_total == 0u && st->bimodal_frames == 0u &&
+          st->redbox_frames == 0u, "unexpected d3/bim/redbox");
+    CHECK(st->ring_seq == 1u && st->ring_head == 1u && st->ring_count == 1u,
+          "clean ring seq=%u head=%u cnt=%u", st->ring_seq, st->ring_head,
+          st->ring_count);
+
+    rec = ring_slot_ptr(img, 0u);
+    CHECK(r32(rec, Z8P_NPD_FR_MAGIC) == Z8P_NPD_SHADOW_FRAME_MAGIC,
+          "frame magic %08x", r32(rec, Z8P_NPD_FR_MAGIC));
+    CHECK(r32(rec, Z8P_NPD_FR_SEQ) == 0u, "frame seq");
+    CHECK(rec[Z8P_NPD_FR_N_WIN] == 16u &&
+          rec[Z8P_NPD_FR_N_VALID_NIKON] == 16u &&
+          rec[Z8P_NPD_FR_N_HIGHCONF_NN] == 16u &&
+          rec[Z8P_NPD_FR_N_GATED_EMPTY] == 0u,
+          "frame counts win=%u val=%u hc=%u gate=%u",
+          rec[Z8P_NPD_FR_N_WIN], rec[Z8P_NPD_FR_N_VALID_NIKON],
+          rec[Z8P_NPD_FR_N_HIGHCONF_NN], rec[Z8P_NPD_FR_N_GATED_EMPTY]);
+    CHECK(r32(rec, Z8P_NPD_FR_K_LENS) == 300u &&
+          r16(rec, Z8P_NPD_FR_COUNT) == 120u &&
+          r16(rec, Z8P_NPD_FR_SHOOT_MODE) == 0x207u &&
+          r16(rec, Z8P_NPD_FR_AF_SUBJ_MODE) == 2u &&
+          r32(rec, Z8P_NPD_FR_FLAGS) == 0u,
+          "frame summary header mismatch");
+    CHECK(rs32(rec, Z8P_NPD_FR_NN_MED) == nd,
+          "frame nn_med=%d want %d", rs32(rec, Z8P_NPD_FR_NN_MED), nd);
+    for (i = 0u; i < 16u; i++) {
+        const uint8_t *t = rec + Z8P_NPD_SHADOW_FRAME_SUMMARY +
+                           i * Z8P_NPD_SHADOW_WIN_TUPLE_BYTES;
+        uint32_t mode = (i == 15u) ? 0u : ((i % 3u == 0u) ? 2u :
+                        ((i % 3u == 1u) ? 4u : 6u));
+        int32_t nk = nd + deltas[i];
+        int32_t exp_nk_q4 = (nk >= 0) ? (nk >> 4) :
+                            -(((-nk) + 15) >> 4);
+        int32_t exp_nn_q4 = (nd >= 0) ? (nd >> 4) :
+                            -(((-nd) + 15) >> 4);
+        CHECK(t[Z8P_NPD_WT_MODE_D] == ((mode << 4) | 0u) &&
+              t[Z8P_NPD_WT_NN_QUAL] == ref.quality[i] &&
+              t[Z8P_NPD_WT_NN_VALID] == ref.valid[i] &&
+              t[Z8P_NPD_WT_FLAGS] == 0u &&
+              rs16(t, Z8P_NPD_WT_NIKON_DISP_Q4) == exp_nk_q4 &&
+              rs16(t, Z8P_NPD_WT_NN_FUSED_Q4) == exp_nn_q4,
+              "tuple %u mode=%02x qual=%u/%u val=%u/%u flags=%u nk4=%d/%d nn4=%d/%d",
+              i, t[Z8P_NPD_WT_MODE_D], t[Z8P_NPD_WT_NN_QUAL], ref.quality[i],
+              t[Z8P_NPD_WT_NN_VALID], ref.valid[i], t[Z8P_NPD_WT_FLAGS],
+              rs16(t, Z8P_NPD_WT_NIKON_DISP_Q4), exp_nk_q4,
+              rs16(t, Z8P_NPD_WT_NN_FUSED_Q4), exp_nn_q4);
+    }
+    printf("NPD shadow clean accounting PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 2: D == 3 rescue, empty gate, red-box empty, partial n_win    */
+/* ------------------------------------------------------------------ */
+static void test_d3_gate_redbox(void)
+{
+    z8p_npd_shadow_state_t *st;
+    z8_npd_frame_out_t ref;
+    uint8_t *img;
+    uint8_t *rec;
+    int32_t nd;
+    uint32_t i, k;
+
+    /* ---- D == 3 nonempty highconf + empty gated + valid ref ---- */
+    mock_reset(24000000ull);
+    compute_same_curve_ref(g_good_L, g_good_R, &ref);
+    nd = ref.disp_fused_q8[0];
+    mock_setup_layout(g_good_L, g_good_R, nd, 0u);
+    for (i = 0u; i < 16u; i++) {
+        uint32_t kk = g_layout_k[i];
+        uint8_t *r = rec_at(kk);
+        if (i < 6u) {
+            w32(r, 0x018u, 0u);
+            w32(r, 0x3B4u, (uint32_t)nd);
+            w32(r, 0x0C0u,
+                (uint32_t)test_raw_c0(r32(r, 0x004u), nd, 300u,
+                                      r32(r, 0x028u), 128u, 2u,
+                                      rs32(r, 0x3ACu)));
+        } else if (i < 14u) {
+            w32(r, 0x018u, 3u);
+        } else {
+            w32(r, 0x018u, 3u);
+            set_rec_curve(kk, NULL, NULL);
+        }
+    }
+    st = z8p_npd_state();
+    img = z8p_npd_staging();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->clean_cnt == 6ull, "d3 clean_cnt=%llu",
+          (unsigned long long)st->clean_cnt);
+    CHECK(st->d3_total == 10u && st->d3_empty_gated == 2u &&
+          st->d3_nonempty == 8u, "d3 counts tot=%u empty=%u non=%u",
+          st->d3_total, st->d3_empty_gated, st->d3_nonempty);
+    CHECK(st->d3_nn_highconf == 8u && st->d3_nn_checked_with_ref == 8u &&
+          st->d3_nn_agree_lt2px == 8u,
+          "d3 nn hc=%u chk=%u agree=%u", st->d3_nn_highconf,
+          st->d3_nn_checked_with_ref, st->d3_nn_agree_lt2px);
+    CHECK(st->single_err_sum == 0ull && st->fused_err_sum == 0ull &&
+          st->raw_c0_err_sum == 0ull, "d3 valid err nonzero");
+    rec = ring_slot_ptr(img, 0u);
+    CHECK(r32(rec, Z8P_NPD_FR_FLAGS) == 0u &&
+          rec[Z8P_NPD_FR_N_VALID_NIKON] == 6u &&
+          rec[Z8P_NPD_FR_N_HIGHCONF_NN] == 14u &&
+          rec[Z8P_NPD_FR_N_GATED_EMPTY] == 2u,
+          "d3 record flags=%u val=%u hc=%u gate=%u",
+          r32(rec, Z8P_NPD_FR_FLAGS), rec[Z8P_NPD_FR_N_VALID_NIKON],
+          rec[Z8P_NPD_FR_N_HIGHCONF_NN], rec[Z8P_NPD_FR_N_GATED_EMPTY]);
+
+    /* ---- All-red-box rescued (all D3, nonempty, highconf consistent) ---- */
+    mock_reset(24000000ull);
+    mock_setup_layout(g_good_L, g_good_R, nd, 3u);
+    st = z8p_npd_state();
+    img = z8p_npd_staging();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->redbox_frames == 1u && st->redbox_frames_nonempty == 1u &&
+          st->redbox_frames_nn_rescued == 1u,
+          "redbox frames=%u nonempty=%u rescued=%u",
+          st->redbox_frames, st->redbox_frames_nonempty,
+          st->redbox_frames_nn_rescued);
+    CHECK(st->redbox_frames == 1u && st->d3_total == 16u &&
+          st->d3_nn_highconf == 16u && st->d3_nn_checked_with_ref == 0u,
+          "redbox d3 tot=%u hc=%u chk=%u", st->d3_total,
+          st->d3_nn_highconf, st->d3_nn_checked_with_ref);
+    rec = ring_slot_ptr(img, 0u);
+    CHECK((r32(rec, Z8P_NPD_FR_FLAGS) & Z8P_NPD_FR_FLAG_REDBOX) != 0u &&
+          rec[Z8P_NPD_FR_N_VALID_NIKON] == 0u &&
+          rec[Z8P_NPD_FR_N_HIGHCONF_NN] == 16u,
+          "redbox record flags=%08x val=%u hc=%u",
+          r32(rec, Z8P_NPD_FR_FLAGS), rec[Z8P_NPD_FR_N_VALID_NIKON],
+          rec[Z8P_NPD_FR_N_HIGHCONF_NN]);
+
+    /* ---- All-red-box empty curves: all gated, not nonempty/rescued ---- */
+    mock_reset(24000000ull);
+    mock_setup_layout(NULL, NULL, 0, 3u);
+    st = z8p_npd_state();
+    img = z8p_npd_staging();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->redbox_frames == 1u && st->redbox_frames_nonempty == 0u &&
+          st->redbox_frames_nn_rescued == 0u,
+          "empty redbox frames=%u nonempty=%u rescued=%u",
+          st->redbox_frames, st->redbox_frames_nonempty,
+          st->redbox_frames_nn_rescued);
+    CHECK(st->d3_total == 16u && st->d3_empty_gated == 16u &&
+          st->d3_nonempty == 0u && st->d3_nn_highconf == 0u,
+          "empty redbox d3 tot=%u empty=%u non=%u hc=%u",
+          st->d3_total, st->d3_empty_gated, st->d3_nonempty,
+          st->d3_nn_highconf);
+    rec = ring_slot_ptr(img, 0u);
+    CHECK(rec[Z8P_NPD_FR_N_GATED_EMPTY] == 16u &&
+          rec[Z8P_NPD_FR_N_HIGHCONF_NN] == 0u,
+          "empty redbox record gated=%u hc=%u",
+          rec[Z8P_NPD_FR_N_GATED_EMPTY], rec[Z8P_NPD_FR_N_HIGHCONF_NN]);
+    for (k = 0u; k < 16u; k++) {
+        const uint8_t *t = rec + Z8P_NPD_SHADOW_FRAME_SUMMARY +
+                           k * Z8P_NPD_SHADOW_WIN_TUPLE_BYTES;
+        CHECK((t[Z8P_NPD_WT_FLAGS] & Z8P_NPD_WT_FLAG_GATED) != 0u &&
+              rs16(t, Z8P_NPD_WT_NIKON_DISP_Q4) ==
+                  Z8P_NPD_WT_INVALID_DISP_S16 &&
+              rs16(t, Z8P_NPD_WT_NN_FUSED_Q4) == 0,
+              "gated tuple %u flags=%u", k, t[Z8P_NPD_WT_FLAGS]);
+    }
+
+    /* ---- Partial n_win = 3: unused 13 windows zeroed + auto-gated ---- */
+    mock_reset(24000000ull);
+    w16(g_ctx, Z8P_NPD_CTX_COUNT, 3u);
+    w16(g_ctx, Z8P_NPD_CTX_ROW_OFF, 2u);
+    mock_roi(10, 5, 20, 11, 0u);
+    {
+        static const uint32_t uc[3] = { 14u, 13u, 15u };
+        static const uint32_t ur[3] = { 7u, 6u, 8u };
+        for (i = 0u; i < 3u; i++) {
+            uint32_t gr = (ur[i] + 2u) * 29u + uc[i];
+            mock_grid_c(gr, i);
+            mock_grid_e(gr, 0x3000u + gr);
+            mock_rec(i, uc[i], ur[i], 2u, 0u, 64, nd, -20,
+                     1000, 10, 700,
+                     (i < 2u) ? g_good_L : NULL,
+                     (i < 2u) ? g_good_R : NULL);
+        }
+    }
+    st = z8p_npd_state();
+    img = z8p_npd_staging();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->total_windows_eval == 3ull && st->clean_cnt == 3ull,
+          "partial win=%llu clean=%llu",
+          (unsigned long long)st->total_windows_eval,
+          (unsigned long long)st->clean_cnt);
+    rec = ring_slot_ptr(img, 0u);
+    CHECK(rec[Z8P_NPD_FR_N_WIN] == 3u &&
+          rec[Z8P_NPD_FR_N_VALID_NIKON] == 3u &&
+          rec[Z8P_NPD_FR_N_HIGHCONF_NN] == 2u &&
+          rec[Z8P_NPD_FR_N_GATED_EMPTY] == 14u,
+          "partial counts win=%u val=%u hc=%u gate=%u",
+          rec[Z8P_NPD_FR_N_WIN], rec[Z8P_NPD_FR_N_VALID_NIKON],
+          rec[Z8P_NPD_FR_N_HIGHCONF_NN], rec[Z8P_NPD_FR_N_GATED_EMPTY]);
+    for (i = 3u; i < 16u; i++) {
+        const uint8_t *t = rec + Z8P_NPD_SHADOW_FRAME_SUMMARY +
+                           i * Z8P_NPD_SHADOW_WIN_TUPLE_BYTES;
+        CHECK(t[Z8P_NPD_WT_MODE_D] == 0u && t[Z8P_NPD_WT_NN_QUAL] == 0u &&
+              t[Z8P_NPD_WT_NN_VALID] == 0u &&
+              t[Z8P_NPD_WT_FLAGS] == Z8P_NPD_WT_FLAG_GATED &&
+              rs16(t, Z8P_NPD_WT_NIKON_DISP_Q4) ==
+                  Z8P_NPD_WT_INVALID_DISP_S16 &&
+              rs16(t, Z8P_NPD_WT_NN_FUSED_Q4) == 0,
+              "unused tuple %u not gated/zero", i);
+    }
+    printf("NPD shadow D3-rescue / empty-gate / redbox / partial-win PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 3: bimodal detection + immediate ring flag                    */
+/* ------------------------------------------------------------------ */
+static void test_bimodal(void)
+{
+    z8p_npd_shadow_state_t *st;
+    z8_npd_frame_out_t ref;
+    uint8_t *img;
+    uint8_t *rec;
+    int32_t nd;
+    uint32_t i;
+
+    mock_reset(24000000ull);
+    compute_same_curve_ref(g_good_L, g_good_R, &ref);
+    nd = ref.disp_fused_q8[0];
+    mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+    for (i = 0u; i < 16u; i++) {
+        uint32_t kk = g_layout_k[i];
+        int32_t nk = (i < 8u) ? -1000 : 1000;
+        uint8_t *r = rec_at(kk);
+        w32(r, 0x004u, 2u);
+        w32(r, 0x018u, 0u);
+        w32(r, 0x3B4u, (uint32_t)nk);
+        w32(r, 0x3ACu, (uint32_t)0);
+        w32(r, 0x0C0u, (uint32_t)test_raw_c0(2u, nk, 300u,
+                                             r32(r, 0x028u), 128u, 2u, 0));
+    }
+    st = z8p_npd_state();
+    img = z8p_npd_staging();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->bimodal_frames == 1u && st->bimodal_windows == 16u &&
+          st->bimodal_nn_tighter_spread == 1u,
+          "bimodal frames=%u windows=%u tighter=%u", st->bimodal_frames,
+          st->bimodal_windows, st->bimodal_nn_tighter_spread);
+    rec = ring_slot_ptr(img, 0u);
+    CHECK((r32(rec, Z8P_NPD_FR_FLAGS) & Z8P_NPD_FR_FLAG_BIMODAL) != 0u &&
+          rs32(rec, Z8P_NPD_FR_NIKON_SPREAD) == 2000 &&
+          rs32(rec, Z8P_NPD_FR_NN_SPREAD) == 0 &&
+          rs32(rec, Z8P_NPD_FR_NIKON_MED) == 1000 &&
+          rs32(rec, Z8P_NPD_FR_NN_MED) == nd,
+          "bimodal rec flags=%08x spreads=%d/%d med=%d/%d",
+          r32(rec, Z8P_NPD_FR_FLAGS), rs32(rec, Z8P_NPD_FR_NIKON_SPREAD),
+          rs32(rec, Z8P_NPD_FR_NN_SPREAD), rs32(rec, Z8P_NPD_FR_NIKON_MED),
+          rs32(rec, Z8P_NPD_FR_NN_MED));
+    printf("NPD shadow bimodal detection PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 4: 24 MHz timing, H20/idle/halfpress bins & mode sums         */
+/* ------------------------------------------------------------------ */
+static void test_timing_h20(void)
+{
+    z8p_npd_shadow_state_t *st;
+    uint64_t t0 = 500000000ull;
+
+    mock_reset(24000000ull);
+    mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+    st = z8p_npd_state();
+    z8p_test_auto_tick = 1;
+    z8p_test_auto_step = 1200ull; /* 50 us/read -> infer 50, hook 150 */
+    z8p_test_cv = t0;
+    z8p_np2k_live()->hz60.shoot_mode_last = 0x207u; /* idle */
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    /* frame 1: idle infer 50us hook 150us, no period yet */
+    CHECK(st->mode[0].count == 1ull && st->mode[0].infer_us_sum == 50ull &&
+          st->mode[0].hook_us_sum == 150ull &&
+          st->mode[0].infer_min_us == 50u &&
+          st->mode[0].infer_max_us == 50u &&
+          st->infer_us_hist[0] == 1u &&
+          st->total_hook_ticks_sum == 3ull * 1200ull,
+          "timing frame1 idle count=%llu isum=%llu hsum=%llu hist0=%u",
+          (unsigned long long)st->mode[0].count,
+          (unsigned long long)st->mode[0].infer_us_sum,
+          (unsigned long long)st->mode[0].hook_us_sum,
+          st->infer_us_hist[0]);
+
+    /* frame 2: halfpress 200us infer / 600us hook; AF period 4*1200/24=200us */
+    z8p_test_auto_step = 4800ull;
+    z8p_np2k_live()->hz60.shoot_mode_last = 0x20Au;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->mode[1].count == 1ull && st->mode[1].infer_us_sum == 200ull &&
+          st->mode[1].hook_us_sum == 600ull &&
+          st->infer_us_hist[2] == 1u &&
+          st->af_period_us_hist[0] == 1u,
+          "timing frame2 half count=%llu isum=%llu af0=%u",
+          (unsigned long long)st->mode[1].count,
+          (unsigned long long)st->mode[1].infer_us_sum,
+          st->af_period_us_hist[0]);
+
+    /* frame 3: H20 burst 1500us infer / 4500us hook; period 800us */
+    z8p_test_auto_step = 36000ull;
+    z8p_np2k_live()->hz60.shoot_mode_last = 0x20Du;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->mode[2].count == 1ull &&
+          st->mode[2].infer_us_sum == 1500ull &&
+          st->mode[2].hook_us_sum == 4500ull &&
+          st->mode[2].infer_min_us == 1500u &&
+          st->mode[2].hook_max_us == 4500u &&
+          st->infer_us_hist[15] == 1u &&
+          st->af_period_us_hist[0] == 2u,
+          "timing frame3 h20 count=%llu isum=%llu hsum=%llu hist15=%u af0=%u",
+          (unsigned long long)st->mode[2].count,
+          (unsigned long long)st->mode[2].infer_us_sum,
+          (unsigned long long)st->mode[2].hook_us_sum,
+          st->infer_us_hist[15], st->af_period_us_hist[0]);
+
+    /* frame 4: H20 2500us infer; then frame 5 sees period 4*36000/24=6000us
+     * (which lands in bin 1? 4*36000=144000 ticks/24=6000us -> 6-9ms bin 2)
+     * Wait frame4 period uses frame3 step=36000 -> period 6000us -> bin2. */
+    z8p_test_auto_step = 60000ull;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->mode[2].count == 2ull &&
+          st->mode[2].infer_us_sum == 4000ull &&
+          st->mode[2].hook_us_sum == 12000ull &&
+          st->af_period_us_hist[2] == 1u,
+          "timing frame4 h20 count=%llu isum=%llu af2=%u",
+          (unsigned long long)st->mode[2].count,
+          (unsigned long long)st->mode[2].infer_us_sum,
+          st->af_period_us_hist[2]);
+    /* frame 5: period from frame4 step=60000 -> 10000us -> bin3 */
+    z8p_test_auto_step = 12000ull; /* 500us infer */
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->af_period_us_hist[3] == 1u && st->infer_min_us == 50u &&
+          st->infer_max_us == 2500u && st->hook_min_us == 150u &&
+          st->hook_max_us == 7500u,
+          "timing frame5 af3=%u min/max=%u/%u hook=%u/%u",
+          st->af_period_us_hist[3], st->infer_min_us, st->infer_max_us,
+          st->hook_min_us, st->hook_max_us);
+    CHECK(st->infer_us_hist[0] + st->infer_us_hist[1] +
+          st->infer_us_hist[2] + st->infer_us_hist[3] +
+          st->infer_us_hist[4] + st->infer_us_hist[5] +
+          st->infer_us_hist[6] + st->infer_us_hist[7] +
+          st->infer_us_hist[8] + st->infer_us_hist[9] +
+          st->infer_us_hist[10] + st->infer_us_hist[11] +
+          st->infer_us_hist[12] + st->infer_us_hist[13] +
+          st->infer_us_hist[14] + st->infer_us_hist[15] == 5u,
+          "timing hist total != 5");
+    CHECK(st->af_period_us_hist[9] == 0u &&
+          st->af_period_us_hist[15] == 0u, "af extra bins nonzero");
+    printf("NPD shadow timing/H20/idle/halfpress PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 5: ring pacing, CPU1 flush, CRC/layout, retry, flag, 30 cap   */
+/* ------------------------------------------------------------------ */
+static void check_header_matches_state(const uint8_t *file,
+                                       const z8p_npd_shadow_state_t *st,
+                                       uint32_t writes_next)
+{
+    uint32_t i;
+    uint64_t total = st->total_h14_frames;
+    CHECK(r32(file, Z8P_NPD_H_MAGIC) == Z8P_NPD_SHADOW_MAGIC &&
+          r32(file, Z8P_NPD_H_VERSION) == Z8P_NPD_SHADOW_VERSION &&
+          r32(file, Z8P_NPD_H_WRITES) == writes_next &&
+          r32(file, Z8P_NPD_H_CNTFRQ) == 24000000u,
+          "hdr magic/ver/writes=%08x/%u/%u cntfrq=%u",
+          r32(file, Z8P_NPD_H_MAGIC), r32(file, Z8P_NPD_H_VERSION),
+          r32(file, Z8P_NPD_H_WRITES), r32(file, Z8P_NPD_H_CNTFRQ));
+    CHECK(r64(file, Z8P_NPD_H_FIRST_TS) == st->first_ts &&
+          r64(file, Z8P_NPD_H_LAST_TS) == st->last_ts &&
+          r64(file, Z8P_NPD_H_TOTAL_H14) == st->total_h14_frames &&
+          r64(file, Z8P_NPD_H_TOTAL_WINDOWS) == st->total_windows_eval &&
+          r64(file, Z8P_NPD_H_INFER_TICKS_SUM) == st->infer_ticks_sum &&
+          r64(file, Z8P_NPD_H_HOOK_TICKS_SUM) == st->total_hook_ticks_sum,
+          "hdr ts/totals mismatch");
+    CHECK(r64(file, Z8P_NPD_H_CLEAN_CNT) == st->clean_cnt &&
+          r64(file, Z8P_NPD_H_SINGLE_ERR_SUM) == st->single_err_sum &&
+          r64(file, Z8P_NPD_H_FUSED_ERR_SUM) == st->fused_err_sum &&
+          r64(file, Z8P_NPD_H_RAW_C0_ERR_SUM) == st->raw_c0_err_sum &&
+          r32(file, Z8P_NPD_H_RAW_C0_CNT) == st->raw_c0_cnt &&
+          r64(file, Z8P_NPD_H_FINAL_ERR_SUM) == st->final_err_sum &&
+          r32(file, Z8P_NPD_H_FINAL_CNT) == st->final_cnt,
+          "hdr clean mismatch");
+    CHECK(r32(file, Z8P_NPD_H_D3_TOTAL) == st->d3_total &&
+          r32(file, Z8P_NPD_H_D3_EMPTY_GATED) == st->d3_empty_gated &&
+          r32(file, Z8P_NPD_H_D3_NONEMPTY) == st->d3_nonempty &&
+          r32(file, Z8P_NPD_H_D3_NN_HIGHCONF) == st->d3_nn_highconf &&
+          r32(file, Z8P_NPD_H_D3_NN_AGREE_LT2PX) == st->d3_nn_agree_lt2px &&
+          r32(file, Z8P_NPD_H_D3_CHECKED_WITH_REF) ==
+              st->d3_nn_checked_with_ref,
+          "hdr d3 mismatch");
+    CHECK(r32(file, Z8P_NPD_H_BIMODAL_FRAMES) == st->bimodal_frames &&
+          r32(file, Z8P_NPD_H_BIMODAL_WINDOWS) == st->bimodal_windows &&
+          r32(file, Z8P_NPD_H_BIMODAL_TIGHTER) ==
+              st->bimodal_nn_tighter_spread &&
+          r32(file, Z8P_NPD_H_REDBOX_FRAMES) == st->redbox_frames &&
+          r32(file, Z8P_NPD_H_REDBOX_NONEMPTY) ==
+              st->redbox_frames_nonempty &&
+          r32(file, Z8P_NPD_H_REDBOX_RESCUED) ==
+              st->redbox_frames_nn_rescued,
+          "hdr bimodal/redbox mismatch");
+    CHECK(r32(file, Z8P_NPD_H_RING_HEAD) == st->ring_head &&
+          r32(file, Z8P_NPD_H_RING_COUNT) == st->ring_count &&
+          r32(file, Z8P_NPD_H_RING_SEQ) == st->ring_seq &&
+          r64(file, Z8P_NPD_H_NORM_TICKS_SUM) == st->norm_ticks_sum,
+          "hdr ring/norm mismatch head=%u/%u cnt=%u/%u seq=%u/%u",
+          r32(file, Z8P_NPD_H_RING_HEAD), st->ring_head,
+          r32(file, Z8P_NPD_H_RING_COUNT), st->ring_count,
+          r32(file, Z8P_NPD_H_RING_SEQ), st->ring_seq);
+    for (i = 0u; i < 16u; i++) {
+        if (r32(file, Z8P_NPD_H_INFER_HIST + 4u * i) !=
+                st->infer_us_hist[i] ||
+            r32(file, Z8P_NPD_H_AF_HIST + 4u * i) !=
+                st->af_period_us_hist[i]) {
+            CHECK(0, "hdr hist[%u] mismatch", i);
+            break;
+        }
+    }
+    for (i = 0u; i < 3u; i++) {
+        uint32_t base = Z8P_NPD_H_MODE_BASE + i * Z8P_NPD_H_MODE_STRIDE;
+        CHECK(r64(file, base + Z8P_NPD_H_M_COUNT) == st->mode[i].count &&
+              r64(file, base + Z8P_NPD_H_M_INFER_TICKS) ==
+                  st->mode[i].infer_ticks_sum &&
+              r64(file, base + Z8P_NPD_H_M_HOOK_TICKS) ==
+                  st->mode[i].hook_ticks_sum &&
+              r64(file, base + Z8P_NPD_H_M_INFER_US_SUM) ==
+                  st->mode[i].infer_us_sum &&
+              r64(file, base + Z8P_NPD_H_M_HOOK_US_SUM) ==
+                  st->mode[i].hook_us_sum,
+              "hdr mode %u mismatch", i);
+    }
+    if (total == 0ull) {
+        CHECK(r32(file, Z8P_NPD_H_INFER_MIN_US) == 0u,
+              "hdr empty min");
+    }
+}
+
+static void test_ring_flush_layout(void)
+{
+    z8p_npd_shadow_state_t *st;
+    uint8_t *img;
+    uint8_t *rec;
+    char path[1200];
+    FILE *fh;
+    uint8_t *file;
+    long fsize;
+    uint64_t t0 = 1000000000ull;
+    uint32_t i;
+    uint32_t calls_before;
+
+    mock_reset(24000000ull);
+    mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+    st = z8p_npd_state();
+    img = z8p_npd_staging();
+    z8p_test_auto_tick = 0;
+    z8p_test_cv = t0;
+    z8p_np2k_live()->hz60.shoot_mode_last = 0x207u;
+
+    /* f1 normal -> appended (first) */
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->ring_seq == 1u && st->ring_head == 1u &&
+          st->ring_count == 1u, "ring f1 seq=%u head=%u cnt=%u",
+          st->ring_seq, st->ring_head, st->ring_count);
+    /* f2 normal same timestamp -> pacing skips */
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->ring_seq == 1u, "ring f2 not paced seq=%u", st->ring_seq);
+    /* f3 >=100 ms -> appended */
+    z8p_test_cv = t0 + 2400000ull;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->ring_seq == 2u && st->ring_head == 2u, "ring f3 seq=%u",
+          st->ring_seq);
+    /* f4 bimodal immediate */
+    for (i = 0u; i < 16u; i++) {
+        uint32_t kk = g_layout_k[i];
+        w32(rec_at(kk), 0x3B4u, (i < 8u) ? (uint32_t)-1000 :
+            (uint32_t)1000);
+    }
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->ring_seq == 3u && st->bimodal_frames == 1u &&
+          st->ring_head == 3u, "ring f4 seq=%u bim=%u", st->ring_seq,
+          st->bimodal_frames);
+    /* f5 all red-box immediate */
+    for (i = 0u; i < 16u; i++) w32(rec_at(g_layout_k[i]), 0x018u, 3u);
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->ring_seq == 4u && st->redbox_frames == 1u &&
+          st->ring_head == 4u, "ring f5 seq=%u red=%u", st->ring_seq,
+          st->redbox_frames);
+    /* restore valid state and make f6 H20 immediate */
+    for (i = 0u; i < 16u; i++) {
+        w32(rec_at(g_layout_k[i]), 0x018u, 0u);
+        w32(rec_at(g_layout_k[i]), 0x3B4u, 0u);
+    }
+    z8p_np2k_live()->hz60.shoot_mode_last = 0x20Du;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->ring_seq == 5u && st->ring_head == 5u &&
+          st->ring_count == 5u, "ring f6 seq=%u head=%u cnt=%u",
+          st->ring_seq, st->ring_head, st->ring_count);
+    /* f7/f8 normal same cv -> skipped; total reaches 8 */
+    z8p_np2k_live()->hz60.shoot_mode_last = 0x207u;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->ring_seq == 5u && st->total_h14_frames == 8ull &&
+          st->total_windows_eval == 128ull,
+          "ring f8 seq=%u total=%llu win=%llu", st->ring_seq,
+          (unsigned long long)st->total_h14_frames,
+          (unsigned long long)st->total_windows_eval);
+
+    /* ring records: seq 0..4 flags */
+    for (i = 0u; i < 5u; i++) {
+        rec = ring_slot_ptr(img, i);
+        CHECK(r32(rec, Z8P_NPD_FR_MAGIC) == Z8P_NPD_SHADOW_FRAME_MAGIC &&
+              r32(rec, Z8P_NPD_FR_SEQ) == i,
+              "ring slot %u magic/seq", i);
+    }
+    rec = ring_slot_ptr(img, 2u);
+    CHECK((r32(rec, Z8P_NPD_FR_FLAGS) & Z8P_NPD_FR_FLAG_BIMODAL) != 0u,
+          "ring slot2 flags=%08x", r32(rec, Z8P_NPD_FR_FLAGS));
+    rec = ring_slot_ptr(img, 3u);
+    CHECK((r32(rec, Z8P_NPD_FR_FLAGS) & Z8P_NPD_FR_FLAG_REDBOX) != 0u,
+          "ring slot3 flags=%08x", r32(rec, Z8P_NPD_FR_FLAGS));
+    rec = ring_slot_ptr(img, 4u);
+    CHECK((r32(rec, Z8P_NPD_FR_FLAGS) & Z8P_NPD_FR_FLAG_H20_BURST) != 0u &&
+          r16(rec, Z8P_NPD_FR_SHOOT_MODE) == 0x20Du,
+          "ring slot4 flags=%08x mode=%04x", r32(rec, Z8P_NPD_FR_FLAGS),
+          r16(rec, Z8P_NPD_FR_SHOOT_MODE));
+    for (i = 5u; i < 8u; i++) {
+        rec = ring_slot_ptr(img, i);
+        CHECK(r32(rec, Z8P_NPD_FR_MAGIC) == 0u, "unused ring slot %u nonzero",
+              i);
+    }
+
+    /* Before first emit: no file */
+    snprintf(path, sizeof(path), "%s/Z8NPDSHD.BIN", g_outdir);
+    remove(path);
+    z8p_test_cv = st->first_ts + 96000000ull - 1ull; /* <4 s */
+    z8p_npd_poll(g_c);
+    CHECK(st->writes == 0u, "early poll emitted writes=%u", st->writes);
+    fh = fopen(path, "rb");
+    CHECK(fh == NULL, "early Z8NPDSHD.BIN exists");
+    if (fh != NULL) fclose(fh);
+
+    /* Exact 4 s -> emit writes=1 */
+    z8p_test_cv = st->first_ts + 96000000ull;
+    z8p_npd_poll(g_c);
+    CHECK(st->writes == 1u && st->last_flush_ts == z8p_test_cv,
+          "first flush writes=%u last=%llu", st->writes,
+          (unsigned long long)st->last_flush_ts);
+    fh = fopen(path, "rb");
+    CHECK(fh != NULL, "missing Z8NPDSHD.BIN");
+    if (fh != NULL) {
+        fseek(fh, 0, SEEK_END);
+        fsize = ftell(fh);
+        rewind(fh);
+        CHECK(fsize == (long)Z8P_NPD_SHADOW_FILE_BYTES,
+              "file size %ld != %u", fsize, Z8P_NPD_SHADOW_FILE_BYTES);
+        file = (uint8_t *)malloc(Z8P_NPD_SHADOW_FILE_BYTES);
+        CHECK(file != NULL, "malloc file");
+        if (file != NULL) {
+            CHECK(fread(file, 1, Z8P_NPD_SHADOW_FILE_BYTES, fh) ==
+                  Z8P_NPD_SHADOW_FILE_BYTES, "short read");
+            CHECK(memcmp(file + Z8P_NPD_SHADOW_FOOTER_OFF, "END5", 4) == 0,
+                  "footer magic");
+            CHECK(r32(file, Z8P_NPD_SHADOW_CRC_OFF) ==
+                  z8p_crc32(file, Z8P_NPD_SHADOW_CRC_LEN),
+                  "CRC32 %08x != %08x", r32(file, Z8P_NPD_SHADOW_CRC_OFF),
+                  z8p_crc32(file, Z8P_NPD_SHADOW_CRC_LEN));
+            CHECK(z8p_crc32(file, Z8P_NPD_SHADOW_CRC_LEN) ==
+                  r32(file, Z8P_NPD_SHADOW_CRC_OFF), "crc self");
+            check_header_matches_state(file, st, 1u);
+            /* file records match image ring */
+            for (i = 0u; i < 5u; i++) {
+                CHECK(memcmp(file + Z8P_NPD_SHADOW_RING_OFF +
+                             (uint64_t)i * Z8P_NPD_SHADOW_FRAME_BYTES,
+                             ring_slot_ptr(img, i),
+                             Z8P_NPD_SHADOW_FRAME_BYTES) == 0,
+                      "ring slot %u differs in emitted file", i);
+            }
+            free(file);
+        }
+        fclose(fh);
+    }
+
+    /* Card-not-ready retry: no writes increment, then retry succeeds */
+    g_fail_create = 1;
+    g_card_fs_calls = 0u;
+    z8p_test_cv += 96000000ull;
+    z8p_npd_poll(g_c);
+    CHECK(st->writes == 1u && g_card_fs_calls > 0u,
+          "retry fail writes=%u calls=%u", st->writes, g_card_fs_calls);
+    g_fail_create = 0;
+    calls_before = g_card_fs_calls;
+    z8p_npd_poll(g_c);
+    CHECK(st->writes == 2u && g_card_fs_calls > calls_before,
+          "retry ok writes=%u calls=%u", st->writes, g_card_fs_calls);
+    fh = fopen(path, "rb");
+    CHECK(fh != NULL, "missing file after retry");
+    if (fh != NULL) {
+        file = (uint8_t *)malloc(Z8P_NPD_SHADOW_FILE_BYTES);
+        if (file != NULL) {
+            CHECK(fread(file, 1, Z8P_NPD_SHADOW_FILE_BYTES, fh) ==
+                  Z8P_NPD_SHADOW_FILE_BYTES, "short read retry");
+            check_header_matches_state(file, st, 2u);
+            free(file);
+        }
+        fclose(fh);
+    }
+
+    /* flushing flag: CPU0 still scores but skips ring append (no block) */
+    st->flushing = 1u;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->total_h14_frames == 9ull && st->ring_seq == 5u &&
+          st->dropped_flushing >= 1u,
+          "flushing skip total=%llu ring=%u drop=%u",
+          (unsigned long long)st->total_h14_frames, st->ring_seq,
+          st->dropped_flushing);
+    st->flushing = 0u;
+
+    /* Up to 30 refreshes cap */
+    while (st->writes < Z8P_NPD_SHADOW_MAX_WRITES) {
+        z8p_test_cv += 96000000ull;
+        z8p_npd_poll(g_c);
+        CHECK(st->writes <= Z8P_NPD_SHADOW_MAX_WRITES,
+              "writes exceeded cap %u", st->writes);
+    }
+    CHECK(st->writes == Z8P_NPD_SHADOW_MAX_WRITES,
+          "cap writes=%u", st->writes);
+    calls_before = g_card_fs_calls;
+    z8p_test_cv += 96000000ull;
+    z8p_npd_poll(g_c);
+    CHECK(st->writes == Z8P_NPD_SHADOW_MAX_WRITES &&
+          g_card_fs_calls == calls_before,
+          "post-cap poll wrote calls=%u->%u", calls_before,
+          g_card_fs_calls);
+    fh = fopen(path, "rb");
+    CHECK(fh != NULL, "missing final file");
+    if (fh != NULL) {
+        file = (uint8_t *)malloc(Z8P_NPD_SHADOW_FILE_BYTES);
+        if (file != NULL) {
+            CHECK(fread(file, 1, Z8P_NPD_SHADOW_FILE_BYTES, fh) ==
+                  Z8P_NPD_SHADOW_FILE_BYTES, "short read final");
+            check_header_matches_state(file, st,
+                                       Z8P_NPD_SHADOW_MAX_WRITES);
+            CHECK(memcmp(file + Z8P_NPD_SHADOW_FOOTER_OFF, "END5", 4) == 0,
+                  "final footer magic");
+            CHECK(r32(file, Z8P_NPD_SHADOW_CRC_OFF) ==
+                  z8p_crc32(file, Z8P_NPD_SHADOW_CRC_LEN),
+                  "final CRC32");
+            free(file);
+        }
+        fclose(fh);
+    }
+    printf("NPD shadow ring/flush/layout/CRC/retry/cap PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 6: DDR aperture / alignment / map-hole rejection              */
+/* ------------------------------------------------------------------ */
+static void test_aperture_rejection(void)
+{
+    z8p_npd_shadow_state_t *st;
+    uint64_t rec;
+    uint32_t hits0, ring0;
+
+    mock_reset(24000000ull);
+    mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+    st = z8p_npd_state();
+    z8p_test_cv = 700000000ull;
+    mock_lens(900, 1000);
+
+    z8p_npd_on_grid_done(0x10000000ull);
+    CHECK(st->total_h14_frames == 1ull && st->total_windows_eval == 0ull &&
+          st->ring_seq == 0u, "MMIO ctx captured");
+    z8p_npd_on_grid_done(NPD_CTX_VA_T + 2ull);
+    CHECK(st->total_h14_frames == 2ull && st->ring_seq == 0u,
+          "misaligned ctx captured");
+    z8p_npd_on_grid_done(0xAFFFFF000ull);
+    z8p_npd_on_grid_done(0x50000000ull);
+    CHECK(st->total_h14_frames == 4ull && st->ring_seq == 0u,
+          "boundary/unmapped ctx captured hits=%llu ring=%u",
+          (unsigned long long)st->total_h14_frames, st->ring_seq);
+
+    w16(g_ctx, Z8P_NPD_CTX_COUNT, 0u);
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    w16(g_ctx, Z8P_NPD_CTX_COUNT, 494u);
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    w16(g_ctx, Z8P_NPD_CTX_COUNT, 120u);
+    CHECK(st->total_h14_frames == 6ull && st->ring_seq == 0u,
+          "count invalid captured total=%llu",
+          (unsigned long long)st->total_h14_frames);
+
+    g_block_lo = NPD_CTX_VA_T + Z8P_NPD_CTX_G_OFF70;
+    g_block_hi = g_block_lo + 4ull;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->total_h14_frames == 7ull && st->ring_seq == 0u,
+          "map-hole g_off captured");
+    g_block_lo = 0ull;
+    g_block_hi = 0ull;
+
+    rec = NPD_CTX_VA_T + 4ull +
+          (uint64_t)g_layout_k[0] * Z8P_NPD_REC_STRIDE;
+    g_block_lo = rec + 0x138ull + 259ull;
+    g_block_hi = g_block_lo + 1ull;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->total_h14_frames == 8ull && st->ring_seq == 0u,
+          "partial L map-hole captured total=%llu ring=%u",
+          (unsigned long long)st->total_h14_frames, st->ring_seq);
+    g_block_lo = 0ull;
+    g_block_hi = 0ull;
+
+    hits0 = (uint32_t)st->total_h14_frames;
+    ring0 = st->ring_seq;
+    st->magic = 0u;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK((uint32_t)st->total_h14_frames == hits0 &&
+          st->ring_seq == ring0, "bad magic touched counters");
+    z8p_npd_init(g_c);
+    printf("NPD shadow aperture/alignment/map-bounds rejection PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 7: rich final emit for parse_z8npdshd.py showcase              */
+/* ------------------------------------------------------------------ */
+static void test_parser_showcase(void)
+{
+    z8p_npd_shadow_state_t *st;
+    z8_npd_frame_out_t ref;
+    int32_t nd;
+    uint32_t i;
+    char path[1200];
+    FILE *fh;
+    uint8_t *file;
+
+    mock_reset(24000000ull);
+    compute_same_curve_ref(g_good_L, g_good_R, &ref);
+    nd = ref.disp_fused_q8[0];
+    st = z8p_npd_state();
+    z8p_test_auto_tick = 1;
+
+    /* f1 idle clean; step 1200 -> 50us infer / 150us hook */
+    mock_setup_layout(g_good_L, g_good_R, nd, 0u);
+    z8p_np2k_live()->hz60.shoot_mode_last = 0x207u;
+    z8p_test_auto_step = 1200ull;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+
+    /* f2 halfpress: 6 clean + 8 D3 nonempty highconf + 2 D3 empty */
+    mock_setup_layout(g_good_L, g_good_R, nd, 0u);
+    for (i = 0u; i < 16u; i++) {
+        uint32_t kk = g_layout_k[i];
+        if (i >= 6u && i < 14u) {
+            w32(rec_at(kk), 0x018u, 3u);
+        } else if (i >= 14u) {
+            w32(rec_at(kk), 0x018u, 3u);
+            set_rec_curve(kk, NULL, NULL);
+        }
+    }
+    z8p_np2k_live()->hz60.shoot_mode_last = 0x20Au;
+    z8p_test_auto_step = 4800ull; /* 200us infer */
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+
+    /* f3 H20 bimodal: valid disps nd-600 / nd+600 (spread 1200 >= 1024) */
+    mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+    for (i = 0u; i < 16u; i++) {
+        uint32_t kk = g_layout_k[i];
+        int32_t nk = (i < 8u) ? (nd - 600) : (nd + 600);
+        uint8_t *r = rec_at(kk);
+        w32(r, 0x3B4u, (uint32_t)nk);
+        w32(r, 0x0C0u,
+            (uint32_t)test_raw_c0(r32(r, 0x004u), nk, 300u,
+                                  r32(r, 0x028u), 128u, 2u,
+                                  rs32(r, 0x3ACu)));
+    }
+    z8p_np2k_live()->hz60.shoot_mode_last = 0x20Du;
+    z8p_test_auto_step = 36000ull; /* 1500us infer */
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+
+    /* f4 H20 all-red-box rescued */
+    mock_setup_layout(g_good_L, g_good_R, nd, 3u);
+    z8p_test_auto_step = 12000ull; /* 500us infer */
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+
+    /* f5..f8 H20 clean at 2500 / 1000 / 600 / 300 us inference */
+    {
+        static const uint64_t steps[4] = { 60000ull, 24000ull, 14400ull,
+                                           7200ull };
+        for (i = 0u; i < 4u; i++) {
+            mock_setup_layout(g_good_L, g_good_R, nd, 0u);
+            z8p_test_auto_step = steps[i];
+            z8p_npd_on_grid_done(NPD_CTX_VA_T);
+        }
+    }
+
+    z8p_test_auto_tick = 0;
+    CHECK(st->total_h14_frames == 8ull && st->ring_seq == 7u &&
+          st->mode[0].count == 1ull && st->mode[1].count == 1ull &&
+          st->mode[2].count == 6ull && st->bimodal_frames == 1u &&
+          st->redbox_frames == 1u && st->d3_total == 26u &&
+          st->d3_nn_agree_lt2px == 8u,
+          "showcase state total=%llu ring=%u modes=%llu/%llu/%llu",
+          (unsigned long long)st->total_h14_frames, st->ring_seq,
+          (unsigned long long)st->mode[0].count,
+          (unsigned long long)st->mode[1].count,
+          (unsigned long long)st->mode[2].count);
+    z8p_test_cv = st->first_ts + 96000000ull;
+    z8p_npd_poll(g_c);
+    CHECK(st->writes == 1u, "showcase emit writes=%u", st->writes);
+    snprintf(path, sizeof(path), "%s/Z8NPDSHD.BIN", g_outdir);
+    fh = fopen(path, "rb");
+    CHECK(fh != NULL, "showcase file missing");
+    if (fh != NULL) {
+        file = (uint8_t *)malloc(Z8P_NPD_SHADOW_FILE_BYTES);
+        if (file != NULL) {
+            CHECK(fread(file, 1, Z8P_NPD_SHADOW_FILE_BYTES, fh) ==
+                  Z8P_NPD_SHADOW_FILE_BYTES, "showcase short read");
+            CHECK(r32(file, Z8P_NPD_H_WRITES) == 1u &&
+                  r32(file, Z8P_NPD_SHADOW_CRC_OFF) ==
+                      z8p_crc32(file, Z8P_NPD_SHADOW_CRC_LEN),
+                  "showcase header/CRC");
+            check_header_matches_state(file, st, 1u);
+            free(file);
+        }
+        fclose(fh);
+    }
+    printf("NPD shadow parser showcase PASS\n");
+}
+
+int main(int argc, char **argv)
+{
+    const char *parity_path;
+    if (argc < 2) {
+        fprintf(stderr, "usage: %s <outdir> [parity_vectors.bin]\n", argv[0]);
+        return 2;
+    }
+    g_outdir = argv[1];
+    parity_path = (argc >= 3) ? argv[2] : "parity_vectors.bin";
+
+    test_workspace_parity(parity_path);
+    CHECK(g_have_good_curve, "no good curve for shadow tests");
+    if (g_have_good_curve) {
+        test_clean_accounting();
+        test_d3_gate_redbox();
+        test_bimodal();
+        test_timing_h20();
+        test_ring_flush_layout();
+        test_aperture_rejection();
+        test_parser_showcase();
+    }
+    printf("R0485 NPD shadow PASS checks=%d failures=%d\n",
+           g_checks, g_failures);
+    return (g_failures == 0) ? 0 : 1;
+}

@@ -1,7 +1,7 @@
-# v4.84 — rel_0484_npd_cap
+# v4.85 — rel_0485_npd_shadow
 
-C 4.84: Hook #14 4x4 16-window raw PDAF waveform recorder
+C 4.85: Live 16-window Batch-8 NEON Neural PDAF Shadow Mode
 
-- Source files archived: 80 (strictly 0 firmware .bin / build artifacts)
-- To inspect diff vs another release: `git diff <prev_tag>..v4.84`
+- Source files archived: 86 (strictly 0 firmware .bin / build artifacts)
+- To inspect diff vs another release: `git diff <prev_tag>..v4.85`
 - For standalone one-command build on `main`, see `scripts/build_firmware.py`.

@@ -1,8 +1,8 @@
-"""Release 04.84.00 package opener.
+"""Release 04.85.00 package opener.
 
 The shared toolkit's `Package` validates the embedded EG module name against
-`eg2070_\\d{4}[a-z]\\d\\.bi`.  The approved release identity is `04.84.00`,
-whose module is `eg2070_048400.bi`: that regex is the only gate that rejects
+`eg2070_\\d{4}[a-z]\\d\\.bi`.  The approved release identity is `04.85.00`,
+whose module is `eg2070_048500.bi`: that regex is the only gate that rejects
 it.  This helper suppresses ONLY that one validation message (never a CRC,
 layout, SHA1 or module-hash failure), then asserts the exact approved name.
 
@@ -18,11 +18,11 @@ sys.path.insert(0, str(ROOT / "repos" / "z8-452v3-toolkit" / "toolkit"))
 
 import z8prores.package as _pkg  # noqa: E402
 
-REL0473_EG_NAME = "eg2070_048400.bi"
+REL0485_EG_NAME = "eg2070_048500.bi"
 _ORIG_REQUIRE = _pkg.require
 
 
-def _rel0453_require(condition, message):
+def _rel0485_require(condition, message):
     if not condition and message == "Unsupported EG module identity":
         return
     _ORIG_REQUIRE(condition, message)
@@ -31,12 +31,12 @@ def _rel0453_require(condition, message):
 def open_package(source) -> "_pkg.Package":
     raw = source if isinstance(source, (bytes, bytearray)) else Path(
         source).read_bytes()
-    _pkg.require = _rel0453_require
+    _pkg.require = _rel0485_require
     try:
         package = _pkg.Package(bytes(raw))
     finally:
         _pkg.require = _ORIG_REQUIRE
     name = package.modules[2]["name"]
-    if name != REL0473_EG_NAME:
+    if name != REL0485_EG_NAME:
         raise ValueError(f"unexpected release EG module name: {name!r}")
     return package

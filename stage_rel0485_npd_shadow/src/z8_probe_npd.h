@@ -1,0 +1,302 @@
+/* 04.85.00 Live 16-Window (4x4) Batch-8 NEON Neural PDAF Shadow Mode.
+ *
+ * PURE READ-ONLY Hook #14 observer.  Every dereference of live Nikon DDR is
+ * aperture- and alignment-checked.  The only writable memory is the private
+ * 80 KiB RW window 0xA101C0000..0xA101D3FFF (Z8P_SCRATCH_VA..Z8P_CONTROL_VA):
+ *
+ *   0x00000 .. 0x03FFF  16 KiB  z8_npd_workspace_t (CPU0 Hook #14 only)
+ *   0x04000 .. 0x137FF  62 KiB  single atomic Z8NPDSHD.BIN image
+ *       +0x00000  1,024 B  scorecard header ("NSH1", version 1)
+ *       +0x00400 61,440 B  320 x 192 B frame ring
+ *       +0x0F400      4 B  "END5"
+ *       +0x0F404      4 B  CRC32 over bytes [0 .. 0xF403]
+ *      image ends at 0xA101D3408; >1 KiB cache-line gap before state
+ *   0x13C00 .. 0x13FFF   1 KiB  z8p_npd_shadow_state_t (live counters +
+ *                               ring cursor + lock-free CPU0/CPU1 handshake)
+ *
+ * File layout (little endian, exactly 62,472 bytes):
+ *   Header      1,024 B
+ *   Ring       320 x 192 B  (64 B summary + 16 x 8 B window tuples)
+ *   Footer        8 B  ("END5" + CRC32)
+ *
+ * CPU0 updates the live cumulative scorecard on EVERY AF frame under a
+ * lock-free seqlock, appends compact frame records to the ring (>=100 ms
+ * pacing, immediate on bimodal / red-box / H20), and never spins or blocks.
+ * CPU1 snapshots the scorecard + ring into the staging image every 4 s (once
+ * total_h14_frames >= 8, up to 30 refreshes), sets END5 + CRC32, and emits
+ * A:\/B:\Z8NPDSHD.BIN via z8p_card_emit.  While flushing, CPU1 sets a simple
+ * flag: CPU0 still performs inference + scorecard accounting but skips ring
+ * appends (no blocking, no torn image).
+ */
+#ifndef Z8_PROBE_NPD_H
+#define Z8_PROBE_NPD_H
+
+#include <stdint.h>
+#include "z8_npd_infer.h"
+
+#ifndef Z8P_NPD_CAP_ENABLED
+#define Z8P_NPD_CAP_ENABLED 1
+#endif
+
+/* File / ring geometry. */
+#define Z8P_NPD_SHADOW_FILE_BYTES        62472u
+#define Z8P_NPD_SHADOW_HEADER_BYTES      1024u
+#define Z8P_NPD_SHADOW_RING_SLOTS        320u
+#define Z8P_NPD_SHADOW_FRAME_BYTES       192u
+#define Z8P_NPD_SHADOW_FRAME_SUMMARY     64u
+#define Z8P_NPD_SHADOW_WIN_TUPLES        16u
+#define Z8P_NPD_WINDOWS                  16u
+#define Z8P_NPD_SHADOW_WIN_TUPLE_BYTES   8u
+#define Z8P_NPD_SHADOW_RING_OFF          1024u
+#define Z8P_NPD_SHADOW_RING_BYTES        (Z8P_NPD_SHADOW_RING_SLOTS * \
+                                          Z8P_NPD_SHADOW_FRAME_BYTES)
+#define Z8P_NPD_SHADOW_FOOTER_OFF        (Z8P_NPD_SHADOW_HEADER_BYTES + \
+                                          Z8P_NPD_SHADOW_RING_BYTES)
+#define Z8P_NPD_SHADOW_CRC_OFF           (Z8P_NPD_SHADOW_FOOTER_OFF + 4u)
+#define Z8P_NPD_SHADOW_CRC_LEN           Z8P_NPD_SHADOW_CRC_OFF
+#define Z8P_NPD_SHADOW_MAX_WRITES        30u
+#define Z8P_NPD_SHADOW_MIN_FRAMES_FLUSH  8u
+#define Z8P_NPD_SHADOW_FLUSH_PERIOD_MS   4000u
+#define Z8P_NPD_SHADOW_RING_GAP_TICKS    (100u * 24000u) /* 100 ms @ 24 MHz */
+
+#define Z8P_NPD_SHADOW_MAGIC             0x3148534Eu /* "NSH1" */
+#define Z8P_NPD_SHADOW_END_MAGIC         0x35444E45u /* "END5" */
+#define Z8P_NPD_SHADOW_FRAME_MAGIC       0x35384853u /* "SH85" */
+#define Z8P_NPD_SHADOW_VERSION           1u
+
+/* Private 80 KiB RW window offsets. */
+#define Z8P_NPD_WS_OFF                   0x00000u
+#define Z8P_NPD_SHADOW_OFF               0x04000u
+#define Z8P_NPD_STATE_OFF                0x13C00u
+#define Z8P_NPD_WINDOW_BYTES             81920u
+
+/* Scorecard header (1,024 B) offsets. */
+#define Z8P_NPD_H_MAGIC                  0x000u /* u32 "NSH1"             */
+#define Z8P_NPD_H_VERSION                0x004u /* u32 = 1                */
+#define Z8P_NPD_H_WRITES                 0x008u /* u32 refresh/write no.  */
+#define Z8P_NPD_H_CNTFRQ                 0x00Cu /* u32 counter frequency  */
+#define Z8P_NPD_H_FIRST_TS               0x010u /* u64 first Hook #14 ts  */
+#define Z8P_NPD_H_LAST_TS                0x018u /* u64 last Hook #14 ts   */
+#define Z8P_NPD_H_TOTAL_H14              0x020u /* u64 every Hook #14     */
+#define Z8P_NPD_H_TOTAL_WINDOWS          0x028u /* u64 evaluated windows  */
+#define Z8P_NPD_H_INFER_TICKS_SUM        0x030u /* u64 pure infer ticks   */
+#define Z8P_NPD_H_HOOK_TICKS_SUM         0x038u /* u64 total Hook #14     */
+#define Z8P_NPD_H_INFER_MIN_US           0x040u
+#define Z8P_NPD_H_INFER_MAX_US           0x044u
+#define Z8P_NPD_H_HOOK_MIN_US            0x048u
+#define Z8P_NPD_H_HOOK_MAX_US            0x04Cu
+#define Z8P_NPD_H_INFER_HIST             0x050u /* u32[16]                */
+#define Z8P_NPD_H_AF_HIST                0x090u /* u32[16]                */
+#define Z8P_NPD_H_MODE_BASE              0x0D0u /* 3 x 64 B shoot modes   */
+#define Z8P_NPD_H_MODE_STRIDE            0x040u
+#define Z8P_NPD_H_MODE_IDLE              0u
+#define Z8P_NPD_H_MODE_HALF              1u
+#define Z8P_NPD_H_MODE_H20               2u
+#define Z8P_NPD_H_M_COUNT                0x00u
+#define Z8P_NPD_H_M_INFER_TICKS          0x08u
+#define Z8P_NPD_H_M_HOOK_TICKS           0x10u
+#define Z8P_NPD_H_M_INFER_US_SUM         0x18u
+#define Z8P_NPD_H_M_HOOK_US_SUM          0x20u
+#define Z8P_NPD_H_M_INFER_MIN_US         0x28u
+#define Z8P_NPD_H_M_INFER_MAX_US         0x2Cu
+#define Z8P_NPD_H_M_HOOK_MIN_US          0x30u
+#define Z8P_NPD_H_M_HOOK_MAX_US          0x34u
+#define Z8P_NPD_H_CLEAN_CNT              0x190u
+#define Z8P_NPD_H_SINGLE_ERR_SUM         0x198u
+#define Z8P_NPD_H_FUSED_ERR_SUM          0x1A0u
+#define Z8P_NPD_H_RAW_C0_ERR_SUM         0x1A8u
+#define Z8P_NPD_H_FUSED_LT_0P5           0x1B0u
+#define Z8P_NPD_H_FUSED_LT_1P0           0x1B4u
+#define Z8P_NPD_H_FUSED_LT_2P0           0x1B8u
+#define Z8P_NPD_H_SINGLE_SIGN_OK         0x1BCu
+#define Z8P_NPD_H_FUSED_SIGN_OK          0x1C0u
+#define Z8P_NPD_H_RAW_C0_CNT             0x1C4u
+#define Z8P_NPD_H_FINAL_ERR_SUM          0x1C8u
+#define Z8P_NPD_H_FINAL_CNT              0x1D0u
+#define Z8P_NPD_H_D3_TOTAL               0x1D8u
+#define Z8P_NPD_H_D3_EMPTY_GATED         0x1DCu
+#define Z8P_NPD_H_D3_NONEMPTY            0x1E0u
+#define Z8P_NPD_H_D3_NN_HIGHCONF         0x1E4u
+#define Z8P_NPD_H_D3_NN_AGREE_LT2PX      0x1E8u
+#define Z8P_NPD_H_D3_CHECKED_WITH_REF    0x1ECu
+#define Z8P_NPD_H_BIMODAL_FRAMES         0x1F0u
+#define Z8P_NPD_H_BIMODAL_WINDOWS        0x1F4u
+#define Z8P_NPD_H_BIMODAL_TIGHTER        0x1F8u
+#define Z8P_NPD_H_REDBOX_FRAMES          0x1FCu
+#define Z8P_NPD_H_REDBOX_NONEMPTY        0x200u
+#define Z8P_NPD_H_REDBOX_RESCUED         0x204u
+#define Z8P_NPD_H_RING_HEAD              0x208u
+#define Z8P_NPD_H_RING_COUNT             0x20Cu
+#define Z8P_NPD_H_RING_SEQ               0x210u
+#define Z8P_NPD_H_DROPPED_FLUSH          0x214u
+#define Z8P_NPD_H_NORM_TICKS_SUM         0x218u
+#define Z8P_NPD_H_RESERVED               0x220u /* ..0x3FF zero           */
+
+/* 64 B frame summary offsets (little endian). */
+#define Z8P_NPD_FR_MAGIC                 0x00u
+#define Z8P_NPD_FR_SEQ                   0x04u
+#define Z8P_NPD_FR_TS                    0x08u
+#define Z8P_NPD_FR_INFER_US              0x10u
+#define Z8P_NPD_FR_HOOK_US               0x14u
+#define Z8P_NPD_FR_AF_PERIOD_US          0x18u
+#define Z8P_NPD_FR_SHOOT_MODE            0x1Cu
+#define Z8P_NPD_FR_AF_SUBJ_MODE          0x1Eu
+#define Z8P_NPD_FR_K_LENS                0x20u
+#define Z8P_NPD_FR_COUNT                 0x24u
+#define Z8P_NPD_FR_N_WIN                 0x26u
+#define Z8P_NPD_FR_N_VALID_NIKON         0x27u
+#define Z8P_NPD_FR_N_HIGHCONF_NN         0x28u
+#define Z8P_NPD_FR_N_GATED_EMPTY         0x29u
+#define Z8P_NPD_FR_NIKON_MED             0x2Cu
+#define Z8P_NPD_FR_NN_MED                0x30u
+#define Z8P_NPD_FR_NIKON_SPREAD          0x34u
+#define Z8P_NPD_FR_NN_SPREAD             0x38u
+#define Z8P_NPD_FR_FLAGS                 0x3Cu
+
+#define Z8P_NPD_FR_FLAG_BIMODAL          0x01u
+#define Z8P_NPD_FR_FLAG_REDBOX           0x02u
+#define Z8P_NPD_FR_FLAG_H20_BURST        0x04u
+
+/* 8 B per-window tuple offsets. */
+#define Z8P_NPD_WT_MODE_D                0u /* u8 (mode<<4)|(state_D&0xF) */
+#define Z8P_NPD_WT_NN_QUAL               1u
+#define Z8P_NPD_WT_NN_VALID              2u
+#define Z8P_NPD_WT_FLAGS                 3u /* bit0 = gated             */
+#define Z8P_NPD_WT_NIKON_DISP_Q4         4u /* s16, 0x7FFF = invalid    */
+#define Z8P_NPD_WT_NN_FUSED_Q4           6u /* s16                      */
+#define Z8P_NPD_WT_FLAG_GATED            0x01u
+#define Z8P_NPD_WT_INVALID_DISP_S16      0x7FFF
+
+/* Nikon C 3.11 verified ctx/record offsets (read-only). */
+#define Z8P_NPD_CTX_COUNT         0x00000u
+#define Z8P_NPD_CTX_ROW_OFF       0x8AFA2u
+#define Z8P_NPD_CTX_ROI_FLAG      0x8AF10u
+#define Z8P_NPD_CTX_ROI0          0x8AEE8u
+#define Z8P_NPD_CTX_ROI1          0x8AEF0u
+#define Z8P_NPD_CTX_K_LENS        0x89F2Cu
+#define Z8P_NPD_CTX_G_OFF70       0x8B038u
+#define Z8P_NPD_CTX_SCALE_0C      0x8AF62u
+#define Z8P_NPD_CTX_MODE6_SHIFT   0x8AF60u
+#define Z8P_NPD_CTX_W2_4E         0x89E8Eu
+#define Z8P_NPD_CTX_GRID_C        0x74898u
+#define Z8P_NPD_CTX_GRID_E        0x7504Cu
+#define Z8P_NPD_CTX_REC_BASE      4u
+#define Z8P_NPD_REC_STRIDE        0x3BCu
+#define Z8P_NPD_CTX_SPAN          0x8B040u
+#define Z8P_NPD_LENS_POS_VA       0xA037D963Cull
+#define Z8P_NPD_LENS_TGT_VA       0xA037D9640ull
+#define Z8P_NPD_INVALID_DISPARITY 0x3E700
+
+#define Z8P_NPD_STATE_MAGIC 0x5353504Eu /* "NPSS" */
+
+/* Per shoot-mode latency accumulator. */
+typedef struct z8p_npd_mode_stat {
+    uint64_t count;                 /* 0x00 */
+    uint64_t infer_ticks_sum;       /* 0x08 */
+    uint64_t hook_ticks_sum;        /* 0x10 */
+    uint64_t infer_us_sum;          /* 0x18 */
+    uint64_t hook_us_sum;           /* 0x20 */
+    uint32_t infer_min_us;          /* 0x28 */
+    uint32_t infer_max_us;          /* 0x2C */
+    uint32_t hook_min_us;           /* 0x30 */
+    uint32_t hook_max_us;           /* 0x34 */
+} z8p_npd_mode_stat_t;
+_Static_assert(sizeof(z8p_npd_mode_stat_t) == 56u, "mode stat layout");
+
+/* Live shadow state at 0xA101D3C00..0xA101D3FFF (<= 1 KiB).  Live cumulative
+ * counters live here; CPU1 serializes the 1,024 B NSH1 header from them. */
+typedef struct z8p_npd_shadow_state {
+    uint32_t magic;
+    volatile uint32_t flushing;
+    volatile uint32_t append_busy;
+    volatile uint32_t score_seq;
+    volatile uint32_t writes;
+    volatile uint32_t ring_head;
+    volatile uint32_t ring_count;
+    volatile uint32_t ring_seq;
+    volatile uint32_t have_last_h14;
+    volatile uint32_t have_last_append;
+    volatile uint32_t dropped_flushing;
+    uint32_t reserved0;
+    uint64_t cntfrq;
+    uint64_t total_h14_frames;
+    uint64_t total_windows_eval;
+    uint64_t first_ts;
+    uint64_t last_ts;
+    uint64_t last_h14_ts;
+    uint64_t last_append_ts;
+    uint64_t last_flush_ts;
+    uint64_t infer_ticks_sum;
+    uint64_t total_hook_ticks_sum;
+    uint64_t norm_ticks_sum;
+    uint32_t infer_min_us;
+    uint32_t infer_max_us;
+    uint32_t hook_min_us;
+    uint32_t hook_max_us;
+    uint32_t infer_us_hist[16];
+    uint32_t af_period_us_hist[16];
+    z8p_npd_mode_stat_t mode[3];
+    uint64_t clean_cnt;
+    uint64_t single_err_sum;
+    uint64_t fused_err_sum;
+    uint64_t raw_c0_err_sum;
+    uint64_t final_err_sum;
+    uint32_t raw_c0_cnt;
+    uint32_t final_cnt;
+    uint32_t fused_lt_0p5;
+    uint32_t fused_lt_1p0;
+    uint32_t fused_lt_2p0;
+    uint32_t single_sign_ok;
+    uint32_t fused_sign_ok;
+    uint32_t d3_total;
+    uint32_t d3_empty_gated;
+    uint32_t d3_nonempty;
+    uint32_t d3_nn_highconf;
+    uint32_t d3_nn_agree_lt2px;
+    uint32_t d3_nn_checked_with_ref;
+    uint32_t bimodal_frames;
+    uint32_t bimodal_windows;
+    uint32_t bimodal_nn_tighter_spread;
+    uint32_t redbox_frames;
+    uint32_t redbox_frames_nonempty;
+    uint32_t redbox_frames_nn_rescued;
+    uint32_t reserved[4];
+} z8p_npd_shadow_state_t;
+
+_Static_assert(sizeof(z8p_npd_shadow_state_t) <= 1024u,
+               "shadow state must fit 1 KiB");
+_Static_assert(Z8P_NPD_SHADOW_HEADER_BYTES +
+               Z8P_NPD_SHADOW_RING_BYTES + 8u ==
+               Z8P_NPD_SHADOW_FILE_BYTES, "shadow file layout");
+_Static_assert(Z8P_NPD_SHADOW_FRAME_SUMMARY +
+               Z8P_NPD_SHADOW_WIN_TUPLES * Z8P_NPD_SHADOW_WIN_TUPLE_BYTES ==
+               Z8P_NPD_SHADOW_FRAME_BYTES, "shadow frame layout");
+_Static_assert(Z8P_NPD_SHADOW_OFF + Z8P_NPD_SHADOW_FILE_BYTES <=
+               Z8P_NPD_STATE_OFF, "shadow image before state");
+_Static_assert(Z8P_NPD_STATE_OFF - (Z8P_NPD_SHADOW_OFF +
+               Z8P_NPD_SHADOW_FILE_BYTES) >= 1024u,
+               ">=1 KiB cache line separation image/state");
+_Static_assert(Z8P_NPD_STATE_OFF + sizeof(z8p_npd_shadow_state_t) <=
+               Z8P_NPD_WINDOW_BYTES, "shadow state fits 80 KiB window");
+_Static_assert(Z8P_NPD_WS_OFF + sizeof(z8_npd_workspace_t) <=
+               Z8P_NPD_SHADOW_OFF, "workspace fits 16 KiB slot");
+
+struct z8p_control;
+
+#if Z8P_NPD_CAP_ENABLED
+void z8p_npd_init(struct z8p_control *c);
+void z8p_npd_on_grid_done(uint64_t ctx_va);
+void z8p_npd_poll(struct z8p_control *c);
+uint8_t *z8p_npd_staging(void);
+z8p_npd_shadow_state_t *z8p_npd_state(void);
+z8_npd_workspace_t *z8p_npd_workspace(void);
+#else
+static inline void z8p_npd_init(struct z8p_control *c) { (void)c; }
+static inline void z8p_npd_on_grid_done(uint64_t ctx_va) { (void)ctx_va; }
+static inline void z8p_npd_poll(struct z8p_control *c) { (void)c; }
+static inline uint8_t *z8p_npd_staging(void) { return 0; }
+static inline z8p_npd_shadow_state_t *z8p_npd_state(void) { return 0; }
+static inline z8_npd_workspace_t *z8p_npd_workspace(void) { return 0; }
+#endif
+
+#endif /* Z8_PROBE_NPD_H */

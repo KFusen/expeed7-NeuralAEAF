@@ -1,0 +1,463 @@
+#!/usr/bin/env python3
+"""Decode Nikon Z8 C 4.85 `Z8NPDSHD.BIN` (NSH1) live Neural PDAF shadow file.
+
+Layout (little endian, exactly 62,472 bytes):
+  1,024 B  scorecard header (magic "NSH1", version 1)
+ 61,440 B  320-slot frame ring (320 x 192 B = 64 B summary + 16 x 8 B tuples)
+      8 B  footer ("END5" + CRC32 over bytes [0:62468])
+
+The decoder verifies size, NSH1/END5 magic, CRC32, ring cursor consistency,
+decodes all cumulative scorecard fields and prints human-readable latency
+histograms, H20 vs idle/halfpress latency, clean-window MAE, D==3 rescue
+rates, bimodal & all-red-box statistics, and sample per-frame comparisons.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import struct
+import sys
+import zlib
+
+FILE_BYTES = 62472
+HEADER_BYTES = 1024
+RING_SLOTS = 320
+FRAME_BYTES = 192
+FRAME_SUMMARY = 64
+WIN_TUPLES = 16
+WIN_TUPLE_BYTES = 8
+RING_OFF = 1024
+FOOTER_OFF = 1024 + RING_SLOTS * FRAME_BYTES
+CRC_OFF = FOOTER_OFF + 4
+CRC_LEN = CRC_OFF
+MAGIC = b"NSH1"
+END_MAGIC = b"END5"
+FRAME_MAGIC = b"SH85"
+VERSION = 1
+
+# Header field offsets (must match z8_probe_npd.h).
+OFF_H_MAGIC = 0x000
+OFF_H_VERSION = 0x004
+OFF_H_WRITES = 0x008
+OFF_H_CNTFRQ = 0x00C
+OFF_H_FIRST_TS = 0x010
+OFF_H_LAST_TS = 0x018
+OFF_H_TOTAL_H14 = 0x020
+OFF_H_TOTAL_WINDOWS = 0x028
+OFF_H_INFER_TICKS_SUM = 0x030
+OFF_H_HOOK_TICKS_SUM = 0x038
+OFF_H_INFER_MIN_US = 0x040
+OFF_H_INFER_MAX_US = 0x044
+OFF_H_HOOK_MIN_US = 0x048
+OFF_H_HOOK_MAX_US = 0x04C
+OFF_H_INFER_HIST = 0x050
+OFF_H_AF_HIST = 0x090
+OFF_H_MODE_BASE = 0x0D0
+MODE_STRIDE = 0x040
+OFF_H_CLEAN_CNT = 0x190
+OFF_H_SINGLE_ERR_SUM = 0x198
+OFF_H_FUSED_ERR_SUM = 0x1A0
+OFF_H_RAW_C0_ERR_SUM = 0x1A8
+OFF_H_FUSED_LT_0P5 = 0x1B0
+OFF_H_FUSED_LT_1P0 = 0x1B4
+OFF_H_FUSED_LT_2P0 = 0x1B8
+OFF_H_SINGLE_SIGN_OK = 0x1BC
+OFF_H_FUSED_SIGN_OK = 0x1C0
+OFF_H_RAW_C0_CNT = 0x1C4
+OFF_H_FINAL_ERR_SUM = 0x1C8
+OFF_H_FINAL_CNT = 0x1D0
+OFF_H_D3_TOTAL = 0x1D8
+OFF_H_D3_EMPTY_GATED = 0x1DC
+OFF_H_D3_NONEMPTY = 0x1E0
+OFF_H_D3_NN_HIGHCONF = 0x1E4
+OFF_H_D3_NN_AGREE_LT2PX = 0x1E8
+OFF_H_D3_CHECKED_WITH_REF = 0x1EC
+OFF_H_BIMODAL_FRAMES = 0x1F0
+OFF_H_BIMODAL_WINDOWS = 0x1F4
+OFF_H_BIMODAL_TIGHTER = 0x1F8
+OFF_H_REDBOX_FRAMES = 0x1FC
+OFF_H_REDBOX_NONEMPTY = 0x200
+OFF_H_REDBOX_RESCUED = 0x204
+OFF_H_RING_HEAD = 0x208
+OFF_H_RING_COUNT = 0x20C
+OFF_H_RING_SEQ = 0x210
+OFF_H_DROPPED_FLUSH = 0x214
+OFF_H_NORM_TICKS_SUM = 0x218
+OFF_H_RESERVED = 0x220
+
+INFER_HIST_LABELS = [
+    "0-100us", "100-200", "200-300", "300-400", "400-500", "500-600",
+    "600-700", "700-800", "800-900", "900-1000", "1000-1100",
+    "1100-1200", "1200-1300", "1300-1400", "1400-1500", ">=1500us",
+]
+AF_HIST_LABELS = [
+    "<4ms", "4-6ms", "6-9ms", "9-12ms", "12-18ms", "18-25ms",
+    "25-35ms", "35-50ms", ">=50ms", "extra9", "extra10", "extra11",
+    "extra12", "extra13", "extra14", "extra15",
+]
+MODE_NAMES = ["idle", "halfpress", "h20_burst"]
+
+
+def s16(v: int) -> int:
+    v &= 0xFFFF
+    return v - 0x10000 if v & 0x8000 else v
+
+
+def s32(v: int) -> int:
+    v &= 0xFFFFFFFF
+    return v - 0x100000000 if v & 0x80000000 else v
+
+
+def u32(data: bytes, off: int) -> int:
+    return struct.unpack_from("<I", data, off)[0]
+
+
+def u64(data: bytes, off: int) -> int:
+    return struct.unpack_from("<Q", data, off)[0]
+
+
+def decode(data: bytes) -> dict:
+    errors: list[str] = []
+    if len(data) != FILE_BYTES:
+        errors.append(f"size {len(data)} != {FILE_BYTES}")
+
+    def need(off: int, n: int) -> bytes:
+        return data[off:off + n]
+
+    hdr = {
+        "magic": need(OFF_H_MAGIC, 4).decode("latin1"),
+        "version": u32(data, OFF_H_VERSION),
+        "writes": u32(data, OFF_H_WRITES),
+        "cntfrq": u32(data, OFF_H_CNTFRQ),
+        "first_ts": u64(data, OFF_H_FIRST_TS),
+        "last_ts": u64(data, OFF_H_LAST_TS),
+        "total_h14_frames": u64(data, OFF_H_TOTAL_H14),
+        "total_windows_eval": u64(data, OFF_H_TOTAL_WINDOWS),
+        "infer_ticks_sum": u64(data, OFF_H_INFER_TICKS_SUM),
+        "total_hook_ticks_sum": u64(data, OFF_H_HOOK_TICKS_SUM),
+        "infer_min_us": u32(data, OFF_H_INFER_MIN_US),
+        "infer_max_us": u32(data, OFF_H_INFER_MAX_US),
+        "hook_min_us": u32(data, OFF_H_HOOK_MIN_US),
+        "hook_max_us": u32(data, OFF_H_HOOK_MAX_US),
+        "infer_us_hist": list(struct.unpack_from("<16I", data, OFF_H_INFER_HIST)),
+        "af_period_us_hist": list(
+            struct.unpack_from("<16I", data, OFF_H_AF_HIST)),
+    }
+    if need(OFF_H_MAGIC, 4) != MAGIC:
+        errors.append(f"header magic {need(OFF_H_MAGIC, 4)!r} != b'NSH1'")
+    if hdr["version"] != VERSION:
+        errors.append(f"version {hdr['version']} != {VERSION}")
+    if hdr["writes"] < 1:
+        errors.append(f"writes {hdr['writes']} < 1")
+    if hdr["cntfrq"] == 0:
+        errors.append("cntfrq == 0")
+    if u32(data, OFF_H_RESERVED) != 0 or any(
+            data[OFF_H_RESERVED:RING_OFF]):
+        # reserved bytes may be touched only by future versions; flag non-zero
+        errors.append("header reserved bytes non-zero")
+
+    modes = []
+    for mi, name in enumerate(MODE_NAMES):
+        base = OFF_H_MODE_BASE + mi * MODE_STRIDE
+        modes.append({
+            "name": name,
+            "count": u64(data, base + 0x00),
+            "infer_ticks_sum": u64(data, base + 0x08),
+            "hook_ticks_sum": u64(data, base + 0x10),
+            "infer_us_sum": u64(data, base + 0x18),
+            "hook_us_sum": u64(data, base + 0x20),
+            "infer_min_us": u32(data, base + 0x28),
+            "infer_max_us": u32(data, base + 0x2C),
+            "hook_min_us": u32(data, base + 0x30),
+            "hook_max_us": u32(data, base + 0x34),
+        })
+    hdr["shoot_modes"] = modes
+    hdr["clean"] = {
+        "cnt": u64(data, OFF_H_CLEAN_CNT),
+        "single_abs_err_q8_sum": u64(data, OFF_H_SINGLE_ERR_SUM),
+        "fused_abs_err_q8_sum": u64(data, OFF_H_FUSED_ERR_SUM),
+        "raw_c0_abs_err_sum": u64(data, OFF_H_RAW_C0_ERR_SUM),
+        "fused_lt_0p5px": u32(data, OFF_H_FUSED_LT_0P5),
+        "fused_lt_1p0px": u32(data, OFF_H_FUSED_LT_1P0),
+        "fused_lt_2p0px": u32(data, OFF_H_FUSED_LT_2P0),
+        "single_sign_ok": u32(data, OFF_H_SINGLE_SIGN_OK),
+        "fused_sign_ok": u32(data, OFF_H_FUSED_SIGN_OK),
+        "raw_c0_cnt": u32(data, OFF_H_RAW_C0_CNT),
+        "final_abs_err_sum": u64(data, OFF_H_FINAL_ERR_SUM),
+        "final_cnt": u32(data, OFF_H_FINAL_CNT),
+    }
+    hdr["d3_rescue"] = {
+        "total": u32(data, OFF_H_D3_TOTAL),
+        "empty_gated": u32(data, OFF_H_D3_EMPTY_GATED),
+        "nonempty": u32(data, OFF_H_D3_NONEMPTY),
+        "nn_highconf": u32(data, OFF_H_D3_NN_HIGHCONF),
+        "nn_agree_lt2px": u32(data, OFF_H_D3_NN_AGREE_LT2PX),
+        "nn_checked_with_ref": u32(data, OFF_H_D3_CHECKED_WITH_REF),
+    }
+    hdr["bimodal"] = {
+        "frames": u32(data, OFF_H_BIMODAL_FRAMES),
+        "windows": u32(data, OFF_H_BIMODAL_WINDOWS),
+        "nn_tighter_spread": u32(data, OFF_H_BIMODAL_TIGHTER),
+    }
+    hdr["redbox"] = {
+        "frames": u32(data, OFF_H_REDBOX_FRAMES),
+        "frames_nonempty": u32(data, OFF_H_REDBOX_NONEMPTY),
+        "frames_nn_rescued": u32(data, OFF_H_REDBOX_RESCUED),
+    }
+    hdr["ring"] = {
+        "head": u32(data, OFF_H_RING_HEAD),
+        "count": u32(data, OFF_H_RING_COUNT),
+        "seq": u32(data, OFF_H_RING_SEQ),
+        "dropped_flushing": u32(data, OFF_H_DROPPED_FLUSH),
+        "norm_ticks_sum": u64(data, OFF_H_NORM_TICKS_SUM),
+    }
+
+    footer_magic = need(FOOTER_OFF, 4)
+    stored_crc = u32(data, CRC_OFF)
+    calc_crc = zlib.crc32(data[:CRC_LEN]) & 0xFFFFFFFF
+    crc_ok = footer_magic == END_MAGIC and stored_crc == calc_crc
+    if footer_magic != END_MAGIC:
+        errors.append(f"footer magic {footer_magic!r} != b'END5'")
+    if stored_crc != calc_crc:
+        errors.append(f"CRC32 0x{stored_crc:08x} != 0x{calc_crc:08x}")
+
+    # Ring decode.
+    records = []
+    bad_slots = []
+    for slot in range(RING_SLOTS):
+        off = RING_OFF + slot * FRAME_BYTES
+        raw = data[off:off + FRAME_BYTES]
+        if raw == bytes(FRAME_BYTES):
+            continue
+        if raw[:4] != FRAME_MAGIC:
+            bad_slots.append(slot)
+            continue
+        seq = u32(raw, 0x04)
+        ts = u64(raw, 0x08)
+        rec = {
+            "slot": slot,
+            "magic": raw[:4].decode("latin1"),
+            "seq": seq,
+            "ts_24mhz": ts,
+            "infer_us": u32(raw, 0x10),
+            "hook_us": u32(raw, 0x14),
+            "af_period_us": u32(raw, 0x18),
+            "shoot_mode": struct.unpack_from("<H", raw, 0x1C)[0],
+            "af_subject_mode": struct.unpack_from("<H", raw, 0x1E)[0],
+            "K_lens": u32(raw, 0x20),
+            "count": struct.unpack_from("<H", raw, 0x24)[0],
+            "n_win": raw[0x26],
+            "n_valid_nikon": raw[0x27],
+            "n_highconf_nn": raw[0x28],
+            "n_gated_empty": raw[0x29],
+            "nikon_med_disp_q8": s32(u32(raw, 0x2C)),
+            "nn_med_disp_q8": s32(u32(raw, 0x30)),
+            "nikon_spread_q8": s32(u32(raw, 0x34)),
+            "nn_spread_q8": s32(u32(raw, 0x38)),
+            "flags": u32(raw, 0x3C),
+            "windows": [],
+        }
+        rec["flags_decoded"] = {
+            "bimodal": bool(rec["flags"] & 1),
+            "redbox": bool(rec["flags"] & 2),
+            "h20_burst": bool(rec["flags"] & 4),
+        }
+        for wi in range(WIN_TUPLES):
+            to = FRAME_SUMMARY + wi * WIN_TUPLE_BYTES
+            md = raw[to + 0]
+            qual = raw[to + 1]
+            val = raw[to + 2]
+            wf = raw[to + 3]
+            nk_q4 = s16(struct.unpack_from("<H", raw, to + 4)[0])
+            nn_q4 = s16(struct.unpack_from("<H", raw, to + 6)[0])
+            rec["windows"].append({
+                "index": wi,
+                "mode": (md >> 4) & 0x0F,
+                "state_D": md & 0x0F,
+                "nn_qual": qual,
+                "nn_valid": val,
+                "flags": wf,
+                "gated": bool(wf & 1),
+                "nikon_disp_q4": None if nk_q4 == 0x7FFF else nk_q4,
+                "nikon_disp_px": None if nk_q4 == 0x7FFF else nk_q4 / 16.0,
+                "nikon_disp_invalid": nk_q4 == 0x7FFF,
+                "nn_fused_disp_q4": nn_q4,
+                "nn_fused_disp_px": nn_q4 / 16.0,
+            })
+        records.append(rec)
+
+    if bad_slots:
+        errors.append(f"ring slots with non-zero/non-SH85 data: {bad_slots[:8]}")
+    records_sorted = sorted(records, key=lambda r: r["seq"])
+    if len(records) != hdr["ring"]["count"]:
+        errors.append(
+            f"ring valid records {len(records)} != header ring_count "
+            f"{hdr['ring']['count']}")
+    if hdr["ring"]["seq"] % RING_SLOTS != hdr["ring"]["head"]:
+        errors.append(
+            f"ring head {hdr['ring']['head']} != seq%320 "
+            f"{hdr['ring']['seq'] % RING_SLOTS}")
+    if min(hdr["ring"]["seq"], RING_SLOTS) != hdr["ring"]["count"]:
+        errors.append(
+            f"ring count {hdr['ring']['count']} != min(seq,320)")
+    seqs = [r["seq"] for r in records_sorted]
+    if len(set(seqs)) != len(seqs):
+        errors.append("duplicate frame seq in ring")
+
+    return {
+        "file_bytes": len(data),
+        "header": hdr,
+        "footer": {
+            "magic": footer_magic.decode("latin1"),
+            "stored_crc": stored_crc,
+            "calc_crc": calc_crc,
+            "crc_ok": crc_ok,
+        },
+        "ring_records": records_sorted,
+        "ring_slots_nonempty": len(records),
+        "errors": errors,
+        "ok": not errors,
+    }
+
+
+def _fmt_us(v: float) -> str:
+    return f"{v:.1f}"
+
+
+def print_report(path: pathlib.Path, rep: dict) -> None:
+    h = rep["header"]
+    f = rep["footer"]
+    total = h["total_h14_frames"]
+    cnt = h["cntfrq"] if h["cntfrq"] else 1
+    print(f"Z8NPDSHD file={path} bytes={rep['file_bytes']} "
+          f"magic={h['magic']} version={h['version']} writes={h['writes']} "
+          f"cntfrq={h['cntfrq']}")
+    print(f"CRC32 {'OK' if f['crc_ok'] else 'FAIL'} "
+          f"stored=0x{f['stored_crc']:08x} calc=0x{f['calc_crc']:08x}")
+    print(f"frames total_h14={total} total_windows={h['total_windows_eval']} "
+          f"first_ts={h['first_ts']} last_ts={h['last_ts']}")
+
+    # Latency summary.
+    inf_ticks = h["infer_ticks_sum"]
+    hook_ticks = h["total_hook_ticks_sum"]
+    denom = total if total else 1
+    avg_inf_us = (inf_ticks / 24.0 / denom) if total else 0.0
+    avg_hook_us = (hook_ticks / 24.0 / denom) if total else 0.0
+    print(f"Latency: infer_sum_ticks={inf_ticks} "
+          f"({inf_ticks / 24.0:.1f} us total) avg={_fmt_us(avg_inf_us)}us "
+          f"min={h['infer_min_us']}us max={h['infer_max_us']}us")
+    print(f"         hook_sum_ticks={hook_ticks} "
+          f"({hook_ticks / 24.0:.1f} us total) avg={_fmt_us(avg_hook_us)}us "
+          f"min={h['hook_min_us']}us max={h['hook_max_us']}us")
+    print(f"         norm_sum_ticks={h['ring']['norm_ticks_sum']} "
+          f"({h['ring']['norm_ticks_sum'] / 24.0:.1f} us total)")
+    print("Infer us histogram:")
+    for label, c in zip(INFER_HIST_LABELS, h["infer_us_hist"]):
+        if c:
+            print(f"  {label:>10}: {c}")
+    print("AF period us histogram:")
+    for label, c in zip(AF_HIST_LABELS, h["af_period_us_hist"]):
+        if c:
+            print(f"  {label:>10}: {c}")
+
+    print("Shoot-mode latency:")
+    for m in h["shoot_modes"]:
+        n = m["count"]
+        ai = (m["infer_ticks_sum"] / 24.0 / n) if n else 0.0
+        ah = (m["hook_ticks_sum"] / 24.0 / n) if n else 0.0
+        print(f"  {m['name']:>9}: n={n} infer_avg={_fmt_us(ai)}us "
+              f"infer_min={m['infer_min_us']}us infer_max={m['infer_max_us']}us "
+              f"hook_avg={_fmt_us(ah)}us "
+              f"hook_min={m['hook_min_us']}us hook_max={m['hook_max_us']}us "
+              f"infer_us_sum={m['infer_us_sum']} hook_us_sum={m['hook_us_sum']}")
+
+    c = h["clean"]
+    n = c["cnt"] if c["cnt"] else 1
+    print(f"Clean vs Nikon: n={c['cnt']} "
+          f"single_MAE={c['single_abs_err_q8_sum'] / n / 256.0:.4f}px "
+          f"fused_MAE={c['fused_abs_err_q8_sum'] / n / 256.0:.4f}px")
+    print(f"  fused <0.5px={c['fused_lt_0p5px']} <1.0px={c['fused_lt_1p0px']} "
+          f"<2.0px={c['fused_lt_2p0px']} "
+          f"single_sign_ok={c['single_sign_ok']}/{c['cnt']} "
+          f"fused_sign_ok={c['fused_sign_ok']}/{c['cnt']}")
+    rc_n = c["raw_c0_cnt"] if c["raw_c0_cnt"] else 1
+    fn_n = c["final_cnt"] if c["final_cnt"] else 1
+    print(f"  raw_c0_MAE={c['raw_c0_abs_err_sum'] / rc_n:.2f} "
+          f"raw_c0_cnt={c['raw_c0_cnt']} "
+          f"final_MAE(extra)={c['final_abs_err_sum'] / fn_n:.2f} "
+          f"final_cnt={c['final_cnt']}")
+
+    d = h["d3_rescue"]
+    agree_rate = (d["nn_agree_lt2px"] / d["nn_checked_with_ref"]
+                  if d["nn_checked_with_ref"] else 0.0)
+    print(f"D==3 rescue: total={d['total']} empty_gated={d['empty_gated']} "
+          f"nonempty={d['nonempty']} nn_highconf={d['nn_highconf']} "
+          f"checked_with_ref={d['nn_checked_with_ref']} "
+          f"agree_lt2px={d['nn_agree_lt2px']} rate={agree_rate:.3f}")
+    b = h["bimodal"]
+    print(f"Bimodal: frames={b['frames']} windows={b['windows']} "
+          f"nn_tighter_spread={b['nn_tighter_spread']}")
+    rb = h["redbox"]
+    print(f"All-red-box: frames={rb['frames']} "
+          f"nonempty={rb['frames_nonempty']} "
+          f"nn_rescued={rb['frames_nn_rescued']}")
+    print(f"Ring: head={h['ring']['head']} count={h['ring']['count']} "
+          f"seq={h['ring']['seq']} "
+          f"dropped_flushing={h['ring']['dropped_flushing']}")
+
+    recs = rep["ring_records"]
+    if recs:
+        print(f"Ring frames ({len(recs)}):")
+        idxs = list(range(len(recs))) if len(recs) <= 8 else (
+            list(range(4)) + list(range(len(recs) - 4, len(recs))))
+        for idx in idxs:
+            r = recs[idx]
+            fl = r["flags"]
+            print(f"  seq={r['seq']:>5} slot={r['slot']:>3} "
+                  f"ts={r['ts_24mhz']} infer={r['infer_us']}us "
+                  f"hook={r['hook_us']}us af={r['af_period_us']}us "
+                  f"sm=0x{r['shoot_mode']:03x} subj={r['af_subject_mode']} "
+                  f"K={r['K_lens']} cnt={r['count']} nwin={r['n_win']} "
+                  f"nikon_valid={r['n_valid_nikon']} nn_hc={r['n_highconf_nn']} "
+                  f"gated={r['n_gated_empty']} "
+                  f"nikon_med_q8={r['nikon_med_disp_q8']} "
+                  f"nn_med_q8={r['nn_med_disp_q8']} "
+                  f"nikon_spread_q8={r['nikon_spread_q8']} "
+                  f"nn_spread_q8={r['nn_spread_q8']} "
+                  f"flags=0x{fl:02x}"
+                  f"{'(B)' if fl & 1 else ''}"
+                  f"{'(R)' if fl & 2 else ''}"
+                  f"{'(H20)' if fl & 4 else ''}")
+            print("    win: " + " ".join(
+                f"{w['index']}:m{w['mode']}/D{w['state_D']}"
+                f"{'G' if w['gated'] else ''} q{w['nn_qual']} v{w['nn_valid']} "
+                f"nk={w['nikon_disp_q4'] if w['nikon_disp_q4'] is not None else 'INV'} "
+                f"nn={w['nn_fused_disp_q4']}"
+                for w in r["windows"]))
+    else:
+        print("Ring frames: (none)")
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("file", type=pathlib.Path)
+    ap.add_argument("--json", type=pathlib.Path, default=None)
+    ns = ap.parse_args(argv[1:])
+
+    raw = ns.file.read_bytes()
+    rep = decode(raw)
+    print_report(ns.file, rep)
+    for e in rep["errors"][:20]:
+        print(f"ERROR: {e}")
+    if ns.json is not None:
+        ns.json.parent.mkdir(parents=True, exist_ok=True)
+        ns.json.write_text(json.dumps(rep, indent=2) + "\n",
+                           encoding="utf-8")
+    ok = rep["ok"]
+    print(f"Z8NPDSHD {ns.file.name} {'PASS' if ok else 'FAIL'}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

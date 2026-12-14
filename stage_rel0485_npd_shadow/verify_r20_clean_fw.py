@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Independent 04.84.00 (`C 4.84`) NPD-Cap dual-skeleton firmware audit.
+"""Independent 04.85.00 (`C 4.85`) NPD-Shadow dual-skeleton firmware audit.
 
 Re-derives every release, contract, 14-hook, cave, sanitizer, embedded qdata
-and NPD-only card/writer invariant directly from
-`dist-probe-0484-npd-cap/Z_8_0484.bin`, official `Z_8_0311.bin`, and
+and NPD-shadow-only card/writer invariant directly from
+`dist-probe-0485-npd-shadow/Z_8_0485.bin`, official `Z_8_0311.bin`, and
 proven real-Z8 base `Z_8_0464.bin`.
 """
 from __future__ import annotations
@@ -30,10 +30,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0484-npd-cap" / "Z_8_0484.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0484-npd-cap" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0484-npd-cap" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0484-npd-cap" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0485-npd-shadow" / "Z_8_0485.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0485-npd-shadow" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0485-npd-shadow" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0485-npd-shadow" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -41,11 +41,11 @@ OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
 
-BUILD_DIR = HERE.parent / "build_rel0484_npd_cap"
+BUILD_DIR = HERE.parent / "build_rel0485_npd_shadow"
 PROBE_BIN = BUILD_DIR / "z8_probe_linked.bin"
 PROBE_LINK = BUILD_DIR / "z8_probe_link.json"
-PROBE_ASM = BUILD_DIR / "stage_rel0484_npd_cap_asm_audit.json"
-PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0484_npd_cap_link_audit.json"
+PROBE_ASM = BUILD_DIR / "stage_rel0485_npd_shadow_asm_audit.json"
+PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0485_npd_shadow_link_audit.json"
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_link.json"
 
@@ -64,9 +64,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "04.84.00"
-PUBLIC = "04.84"
-EG_NAME = "eg2070_048400.bi"
+IDENTITY = "04.85.00"
+PUBLIC = "04.85"
+EG_NAME = "eg2070_048500.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -265,7 +265,7 @@ def audit_qdata_slot(slot_bytes: bytes, expected_convs: int, stock_path: pathlib
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0484_npd_cap_verify.json")
+                    default=HERE / "stage_rel0485_npd_shadow_verify.json")
     ap.add_argument("--firmware", type=pathlib.Path, default=FINAL)
     args = ap.parse_args()
 
@@ -283,11 +283,11 @@ def main() -> int:
     pkg = open_lax(raw)
     eg = pkg.eg
     check("eg_bytes_81807711", len(eg) == EG_LEN, len(eg))
-    check("eg_name_eg2070_048400_bi", pkg.modules[2]["name"] == EG_NAME,
+    check("eg_name_eg2070_048500_bi", pkg.modules[2]["name"] == EG_NAME,
           pkg.modules[2]["name"])
-    check("identity_runtime_04_84_00",
+    check("identity_runtime_04_85_00",
           eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
-    check("identity_trailer_04_84_00",
+    check("identity_trailer_04_85_00",
           eg[TRAILER_ID_OFF:TRAILER_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
     check("eg_crc16", binascii.crc_hqx(eg, 0) == 0)
 
@@ -311,7 +311,7 @@ def main() -> int:
     check("outer_all_module_crc_and_sha", mod_ok)
 
     # Public display version "04.84" (C 4.84)
-    check("public_version_words_04_84",
+    check("public_version_words_04_85",
           eg[PUB_VER_OFF:PUB_VER_END] == public_words(PUBLIC),
           eg[PUB_VER_OFF:PUB_VER_END].hex())
 
@@ -407,8 +407,8 @@ def main() -> int:
             i += 1
     check("diff_vs_0464_only_allowed_spans", not stray, stray[:8])
 
-    # 04.84 NPD-only card contract: ZERO Z8BR* path strings; NPD path
-    # templates present; z8p_card_emit retained for Z8P_NPD_CAP_ENABLED=1.
+    # 04.85 NPD-shadow-only card contract: ZERO Z8BR* / Z8NPD00 path strings;
+    # Z8NPDSHD path templates present; z8p_card_emit retained for shadow.
     _np2k_a = b"A:\\Z8BRNP2K.BIN"
     _np2k_b = b"B:\\Z8BRNP2K.BIN"
     check("release_no_z8brnp2k_card_path",
@@ -417,17 +417,20 @@ def main() -> int:
     check("release_zero_z8br_path_strings",
           all(s not in probe for s in CARD_STRINGS))
     check("release_npd_path_templates",
-          b"A:\\Z8NPD00.BIN" in probe and b"B:\\Z8NPD00.BIN" in probe)
+          b"A:\\Z8NPDSHD.BIN" in probe and b"B:\\Z8NPDSHD.BIN" in probe)
+    check("release_old_z8npd00_absent",
+          b"A:\\Z8NPD00.BIN" not in probe and
+          b"B:\\Z8NPD00.BIN" not in probe)
     _other_bin = True
     _pos = 0
     while True:
         _i = probe.find(b".BIN", _pos)
         if _i < 0:
             break
-        if _i < 7 or probe[_i - 7:_i + 4] != b"Z8NPD00.BIN":
+        if _i < 8 or probe[_i - 8:_i + 4] != b"Z8NPDSHD.BIN":
             _other_bin = False
         _pos = _i + 4
-    check("release_only_z8npd_bin_strings", _other_bin)
+    check("release_only_z8npdshd_bin_strings", _other_bin)
 
     # All 14 hooks verified
     symbols = link["symbols"]
@@ -436,6 +439,8 @@ def main() -> int:
     check("release_npd_recorder_symbols",
           "z8p_npd_poll" in symbols and
           "z8p_npd_on_grid_done" in symbols and
+          "z8_npd_infer_q7_neon" in symbols and
+          "z8_npd_normalize_window_into" in symbols and
           "z8_probe_npd_trampoline" in symbols)
     hook_ok = True
     hook_records = []
@@ -511,9 +516,13 @@ def main() -> int:
         ("p0_test_log", "p0_test.log", "failures=0 PASS"),
         ("r20_test_log", "r20_test.log", "failures=0 PASS"),
         ("rev_test_log", "rev_test.log", "failures=0 PASS"),
-        ("npd_test_log", "npd_test.log", "R0484 NPD recorder PASS checks="),
+        ("npd_test_log", "npd_test.log", "R0485 NPD shadow PASS checks="),
+        ("npd_parity_host_log", "npd_test.log",
+         "Z8-NPDNet-v1 workspace parity"),
         ("npd_parse_log", "npd_parse.log", "CRC32 OK"),
-        ("npd_formula_log", "npd_parse.log", "Nikon formula cross-check PASS"),
+        ("npd_parse_pass_log", "npd_parse.log", "Z8NPDSHD Z8NPDSHD.BIN PASS"),
+        ("npd_parity_a64_log", "npd_parity_a64.log",
+         "RESULT: PASS  max_abs_diff = 0"),
         ("neon_host_test_log", "neon_host_test.log", "max_abs_diff=0 failures=0 PASS"),
         ("neon_a64_test_log", "neon_a64_test.log", "max_abs_diff=0 failures=0 PASS"),
         ("np2k_selftest_log", "np2k_selftest.log", "DIG1 block"),
@@ -544,24 +553,42 @@ def main() -> int:
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0484.bin"]["sha256"] == sha(raw))
-    check("manifest_npd_card",
-          man.get("npd_cap", {}).get("enabled") is True
-          and man.get("npd_cap", {}).get("npd_cap_enabled") == 1
-          and man.get("npd_cap", {}).get("np2k_card_log_enabled") == 0
-          and man.get("npd_cap", {}).get("file_bytes") == 74824
-          and man.get("npd_cap", {}).get("frames_per_file") == 8
-          and man.get("npd_cap", {}).get("frame_bytes") == 9344
-          and man.get("npd_cap", {}).get("windows_per_frame") == 16
-          and man.get("npd_cap", {}).get("win_bytes") == 580
-          and man.get("npd_cap", {}).get("max_files") == 24
-          and man.get("npd_cap", {}).get("windows_layout") == "4x4"
-          and man.get("npd_cap", {}).get("total_windows_max") == 3072
+          man["outputs"]["Z_8_0485.bin"]["sha256"] == sha(raw))
+    check("manifest_npd_shadow",
+          man.get("npd_shadow", {}).get("enabled") is True
+          and man.get("npd_shadow", {}).get("npd_shadow_enabled") == 1
+          and man.get("npd_shadow", {}).get("np2k_card_log_enabled") == 0
+          and man.get("npd_shadow", {}).get("file_bytes") == 62472
+          and man.get("npd_shadow", {}).get("header_bytes") == 1024
+          and man.get("npd_shadow", {}).get("ring_slots") == 320
+          and man.get("npd_shadow", {}).get("frame_bytes") == 192
+          and man.get("npd_shadow", {}).get("frame_summary_bytes") == 64
+          and man.get("npd_shadow", {}).get("window_tuple_bytes") == 8
+          and man.get("npd_shadow", {}).get("windows_per_frame") == 16
+          and man.get("npd_shadow", {}).get("magic") == "NSH1"
+          and man.get("npd_shadow", {}).get("end_magic") == "END5"
+          and man.get("npd_shadow", {}).get("version") == 1
+          and man.get("npd_shadow", {}).get("max_refreshes") == 30
+          and man.get("npd_shadow", {}).get("flush_period_ms") == 4000
+          and man.get("npd_shadow", {}).get("workspace_bytes") == 16384
+          and man.get("npd_shadow", {}).get("infer_worker") ==
+              "z8_npd_infer_q7_neon"
+          and man.get("npd_shadow", {}).get("stack_frames", {}).get(
+              "z8p_npd_on_grid_done", 9999) < 1024
+          and man.get("npd_shadow", {}).get("stack_frames", {}).get(
+              "z8_npd_infer_q7_neon", 9999) < 1024
           and man.get("silent_card", {}).get("np2k_card_log_enabled") == 0
-          and man.get("silent_card", {}).get("npd_cap_enabled") == 1
+          and man.get("silent_card", {}).get("npd_shadow_enabled") == 1
           and man.get("silent_card", {}).get("probe_z8brnp2k_string_present") is False
           and man.get("silent_card", {}).get("probe_z8npd_path_present") is True
           and man.get("silent_card", {}).get("probe_card_emit_symbol_present") is True)
+    check("asm_fp_stack_gates",
+          asm.get("checks", {}).get("zero_fp_mnemonics_anywhere") is True
+          and asm.get("checks", {}).get(
+              "zero_fp_sysreg_outside_trampoline") is True
+          and asm.get("checks", {}).get("npd_neon_integer_ops") is True
+          and asm.get("checks", {}).get("hook_npd_stack_lt_1024") is True
+          and asm.get("checks", {}).get("neon_stack_lt_1024") is True)
     check("manifest_qdata_sha_match",
           man["qdata"]["people_0x1f"]["sha256"] == p_info["sha256"]
           and man["qdata"]["bird_0x20"]["sha256"] == b_info["sha256"])
@@ -575,9 +602,17 @@ def main() -> int:
           and pa["second_cave_zero"] is True
           and pa["elf3_tables_verified"] is True
           and pa["public_display_version"] == PUBLIC
-          and pa.get("npd_cap_enabled") is True
+          and pa.get("npd_shadow_enabled") is True
           and pa.get("np2k_card_log_enabled") == 0
           and pa.get("npd_only_card_output") is True
+          and pa.get("npd_file_bytes") == 62472
+          and pa.get("npd_header_bytes") == 1024
+          and pa.get("npd_ring_slots") == 320
+          and pa.get("npd_frame_bytes") == 192
+          and pa.get("npd_magic") == "NSH1"
+          and pa.get("npd_end_magic") == "END5"
+          and pa.get("zero_fp_anywhere") is True
+          and pa.get("integer_neon_only") is True
           and pa.get("probe_z8brnp2k_string_present") is False
           and pa.get("probe_z8npd_path_present") is True
           and pa.get("probe_card_emit_symbol_present") is True)
@@ -585,7 +620,7 @@ def main() -> int:
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0484-npd-cap-verify/v1",
+        "schema": "z8-probe-0485-npd-shadow-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw), "identity": IDENTITY,
                     "eg_name": EG_NAME, "public_version": PUBLIC},
@@ -601,7 +636,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0484_NPD_CAP verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0485_NPD_SHADOW verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("FAILED:", failed)
