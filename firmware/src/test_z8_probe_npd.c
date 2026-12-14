@@ -1195,6 +1195,12 @@ static void check_header_matches_state(const uint8_t *file,
           memcmp(file + Z8P_NPD_H_LENS_MAKE, st->lens_make, 8u) == 0 &&
           memcmp(file + Z8P_NPD_H_LENS_MODEL, st->lens_model, 48u) == 0,
           "hdr v3 lens telemetry mismatch");
+    CHECK(r32(file, Z8P_NPD_H_LL_LEAD_FRAMES) == st->ll_lead_frames &&
+          r32(file, Z8P_NPD_H_LL_BRAKE_FRAMES) == st->ll_brake_frames &&
+          r32(file, Z8P_NPD_H_LL_DAMP_FRAMES) == st->ll_damp_frames &&
+          r32(file, Z8P_NPD_H_ACTIVE_TIERBC_REDBOX) ==
+              st->active_tierbc_redbox_frames,
+          "hdr v4 leadlag/tierbc telemetry mismatch");
     if (total == 0ull) {
         CHECK(r32(file, Z8P_NPD_H_INFER_MIN_US) == 0u,
               "hdr empty min");
@@ -1897,6 +1903,109 @@ static void test_viltrox_lens_and_support_mask(void)
     printf("NPD 05.10 Viltrox lens routing / support-mask / sparse-redbox PASS\n");
 }
 
+/* ------------------------------------------------------------------ */
+/* Test 10: 05.12.00 Clean 1.0x optical truth & D=1 full-speed rescue */
+/* ------------------------------------------------------------------ */
+static void test_clean_rescue_d1(void)
+{
+    z8p_npd_shadow_state_t *st;
+    z8_npd_frame_out_t ref_raw;
+    int32_t cal_d;
+    uint32_t i;
+
+    for (i = 0u; i < 16u; i++)
+        z8_npd_normalize_window(g_good_L, g_good_R, g_ref_ws.q7[i]);
+    memset(&ref_raw, 0, sizeof(ref_raw));
+    z8_npd_infer_q7_scalar(g_ref_ws.q7, &ref_raw, &g_ref_ws);
+    z8_npd_apply_support_mask(g_ref_ws.q7, &ref_raw);
+    cal_d = ref_raw.disp_fused_q8[0] - 48; /* Viltrox Profile 1 calibrated */
+
+    /* 10a: Even after sign-flip / fast approach / growing lag on Viltrox,
+     * Hook #14 feeds pure 1.0x undistorted optical disparity (0 lead/brake/damp)
+     * so Nikon's internal 0x40E0E530 predictive velocity estimator stays clean. */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+    mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+    st = z8p_npd_state();
+    z8p_test_cv = 2000000000ull;
+    st->ll_have_prev = 1u;
+    st->ll_prev_ts = z8p_test_cv - 800000ull;
+    st->ll_prev_med_q8 = (cal_d >= 0) ? -2048 : 2048;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->ll_damp_frames == 0u && st->ll_brake_frames == 0u &&
+          st->ll_lead_frames == 0u &&
+          rs32(rec_at(g_layout_k[0]), 0x3B4u) == cal_d,
+          "clean 1.0x optical truth failed damp=%u brake=%u lead=%u got=%d want=%d",
+          st->ll_damp_frames, st->ll_brake_frames, st->ll_lead_frames,
+          rs32(rec_at(g_layout_k[0]), 0x3B4u), cal_d);
+
+    /* 10b: Fast approach frame still writes pure 1.0x optical cal_d */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+    mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+    st = z8p_npd_state();
+    z8p_test_cv = 2000000000ull;
+    st->ll_have_prev = 1u;
+    st->ll_prev_ts = z8p_test_cv - 800000ull;
+    st->ll_prev_med_q8 = (cal_d >= 0) ? (cal_d + 1280) : (cal_d - 1280);
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->ll_brake_frames == 0u &&
+          rs32(rec_at(g_layout_k[0]), 0x3B4u) == cal_d,
+          "fast approach must stay 1.0x got=%d want=%d",
+          rs32(rec_at(g_layout_k[0]), 0x3B4u), cal_d);
+
+    /* 10c: NIKKOR Z Profile 0 pure 1.0x with -32 Q8 bias */
+    mock_reset(24000000ull);
+    mock_set_lens_id("NIKON", "NIKKOR Z 24-70mm f/2.8 S", 0x02D4u, 1u, 70u);
+    mock_setup_layout(g_good_L, g_good_R, ref_raw.disp_fused_q8[0] + 300, 0u);
+    st = z8p_npd_state();
+    z8p_test_cv = 2000000000ull;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->ll_lead_frames == 0u && st->ll_brake_frames == 0u &&
+          st->ll_damp_frames == 0u &&
+          rs32(rec_at(g_layout_k[0]), 0x3B4u) == ref_raw.disp_fused_q8[0] - 32,
+          "nikkor 1.0x failed disp=%d", rs32(rec_at(g_layout_k[0]), 0x3B4u));
+
+    /* 10d: Tier C 3-win cluster rescue writes D==1 (sub==0) & 1.0x full drive
+     * so Nikon's 0x40E1F300/0x40E1F4DC voter (which skips D>=2) actually votes! */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+    mock_setup_layout(NULL, NULL, 0x3E700, 3u);
+    set_rec_curve(g_layout_k[0], g_good_L, g_good_R);
+    set_rec_curve(g_layout_k[1], g_good_L, g_good_R);
+    set_rec_curve(g_layout_k[2], g_good_L, g_good_R);
+    for (i = 0u; i < 16u; i++) {
+        uint32_t gr = (g_cell_row[i] + 3u) * 29u + g_cell_col[i];
+        w32(rec_at(g_layout_k[i]), 0x004u, 0u);
+        w32(rec_at(g_layout_k[i]), 0x028u, 0u);
+        w16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * gr, 3u);
+        mock_grid_e(gr, 0x000Fu);
+    }
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    {
+        uint32_t g0 = (g_cell_row[0] + 3u) * 29u + g_cell_col[0];
+        uint32_t g3 = (g_cell_row[3] + 3u) * 29u + g_cell_col[3];
+        CHECK(st->active_tierbc_redbox_frames == 1u &&
+              st->active_redbox_frames == 1u &&
+              st->active_redbox_wins == 3u &&
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0) == 1u &&
+              r32(rec_at(g_layout_k[0]), 0x018u) == 1u &&
+              r32(rec_at(g_layout_k[0]), 0x08Cu) == 0u &&
+              rs32(rec_at(g_layout_k[0]), 0x3B4u) == cal_d &&
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g3) == 3u,
+              "tier C D==1 1.0x rescue failed tbc=%u rb=%u wins=%u D0=%u sub0=%u disp0=%d want=%d D3=%u",
+              st->active_tierbc_redbox_frames, st->active_redbox_frames,
+              st->active_redbox_wins,
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0),
+              r32(rec_at(g_layout_k[0]), 0x08Cu),
+              rs32(rec_at(g_layout_k[0]), 0x3B4u), cal_d,
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g3));
+    }
+
+    printf("NPD 05.12 clean 1.0x optical truth & D==1 full-speed rescue PASS\n");
+}
+
 int main(int argc, char **argv)
 {
     const char *parity_path;
@@ -1918,9 +2027,10 @@ int main(int argc, char **argv)
         test_aperture_rejection();
         test_active_writeback();
         test_viltrox_lens_and_support_mask();
+        test_clean_rescue_d1();
         test_parser_showcase();
     }
-    printf("R0510 NPD viltrox PASS checks=%d failures=%d\n",
+    printf("R0512 NPD clean rescue PASS checks=%d failures=%d\n",
            g_checks, g_failures);
     return (g_failures == 0) ? 0 : 1;
 }

@@ -1,11 +1,11 @@
-# Nikon Z 8 Neural AF & Active Neural PDAF (`C 5.10`)
+# Nikon Z 8 Neural AF & Active Neural PDAF (`C 5.12`)
 
 > **基于 Nikon Z 8 EXPEED 7 硬件的双骨架 NPU 主体识别 + 全主动 16 窗 Batch-8 NEON 神经相位对焦（Neural PDAF）与多镜头自动标定系统**
 >
 > **Hardware-Native Dual-Skeleton NPU Subject Detection + Full Active 16-Window (`4×4`) Batch-8 ARM64 NEON Neural PDAF & Live Multi-Lens Calibration for Nikon Z 8 (EXPEED 7)**
 
 [![Target](https://img.shields.io/badge/Target-Nikon%20Z%208%20(EXPEED%207)-FFCC00?style=flat-square&logoColor=black)](#)
-[![Lineage](https://img.shields.io/badge/Lineage-C%204.52%20%E2%86%92%20C%205.10-0078D4?style=flat-square)](docs/CHANGELOG.md)
+[![Lineage](https://img.shields.io/badge/Lineage-C%204.52%20%E2%86%92%20C%205.12-0078D4?style=flat-square)](docs/CHANGELOG.md)
 [![NEON Parity](https://img.shields.io/badge/ARM64%20NEON%20Parity-max__abs__diff%20%3D%200-2EA043?style=flat-square)](#)
 [![QEMU Part C](https://img.shields.io/badge/Real--RTOS%20QEMU%20Part%20C-73%2F73%20PASS-2EA043?style=flat-square)](#)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
@@ -14,9 +14,9 @@
 
 ## 概览 / Overview
 
-本项目记录并开源了围绕 **Nikon Z 8（EXPEED 7 / 4× Cortex-A57 + 专用 NeuPro-S NPU + IPU）** 从 **`C 4.52`** 起步、历经 **`C 4.64`–`C 4.83`**（双骨架 NPU 并行 + H20 连拍追焦 + `R19/L2/P0/P1/R21/R22` 伺服稳态）一直演进至 **`C 5.10` (`05.10.00`)**（全主动 16 窗 Batch-8 NEON Neural PDAF + 实时多镜头自动标定）的完整源码、训练/量化管线、静态与指令级审计工具、真实 RTOS QEMU 验收框架及遥测解析器（完整演进见 [docs/CHANGELOG.md](docs/CHANGELOG.md)）。
+本项目记录并开源了围绕 **Nikon Z 8（EXPEED 7 / 4× Cortex-A57 + 专用 NeuPro-S NPU + IPU）** 从 **`C 4.52`** 起步、历经 **`C 4.64`–`C 4.83`**（双骨架 NPU 并行 + H20 连拍追焦 + `R19/L2/P0/P1/R21/R22` 伺服稳态）一直演进至 **`C 5.12` (`05.12.00`)**（全主动 16 窗 Batch-8 NEON Neural PDAF + 实时多镜头自动标定 + `D == 1` 全速红框救援）的完整源码、训练/量化管线、静态与指令级审计工具、真实 RTOS QEMU 验收框架及遥测解析器（完整演进见 [docs/CHANGELOG.md](docs/CHANGELOG.md)）。
 
-This repository spans the full engineering evolution on **Nikon Z 8 (EXPEED 7)** from **`C 4.52`** through **`C 4.83`** (hardware-native dual-skeleton NPU 60 Hz parallelism, H20 burst tracking, `R19/L2/P0/P1/R21/R22` AF servo control) to **`C 5.10` (`05.10.00`)** (**Full Active 16-Window (`4×4`) Batch-8 NEON Neural PDAF** + **live multi-lens auto-calibration**) — see [docs/CHANGELOG.md](docs/CHANGELOG.md) for the complete milestone breakdown.
+This repository spans the full engineering evolution on **Nikon Z 8 (EXPEED 7)** from **`C 4.52`** through **`C 4.83`** (hardware-native dual-skeleton NPU 60 Hz parallelism, H20 burst tracking, `R19/L2/P0/P1/R21/R22` AF servo control) to **`C 5.12` (`05.12.00`)** (**Full Active 16-Window (`4×4`) Batch-8 NEON Neural PDAF**, **live multi-lens auto-calibration**, and **`D == 1` full-speed red-box rescue**) — see [docs/CHANGELOG.md](docs/CHANGELOG.md) for the complete milestone breakdown.
 
 > **⚠️ Legal & Safety Disclaimer / 法律与安全声明**
 > 本仓库**不包含**任何尼康官方固件二进制镜像（如 `Z_8_0311.bin` 或打包后的 `99 MB` 固件 `.bin` 文件），仅包含自主编写的 C/ARM64 汇编源码、Python 训练/审计/验证/打包脚本、轻量级自训 INT8 权重头文件与开源文档。所有研究仅用于技术学习与个人设备实验。
@@ -49,7 +49,7 @@ flowchart LR
     end
 
     subgraph TELEM["CPU1 Lock-Free Telemetry (4 s Flush)"]
-        SHD["Z8NPDSHD.BIN (NSH1 v3, 62,472 B)\nScorecard + 320-Frame Ring + Live Lens Probe"]
+        SHD["Z8NPDSHD.BIN (NSH1 v4, 62,472 B)\nScorecard + 320-Frame Ring + Live Lens Probe"]
     end
 
     UPIN -->|"60 Hz Box/Eye Tracking"| AF["Nikon Z 8 120 Hz AF Servo"]
@@ -59,7 +59,7 @@ flowchart LR
 
 ---
 
-## 从 `C 4.52` 到 `C 5.10` 的完整演进 / Full Evolution (`C 4.52` → `C 5.10`)
+## 从 `C 4.52` 到 `C 5.12` 的完整演进 / Full Evolution (`C 4.52` → `C 5.12`)
 
 ### Stage 1 · `C 4.52` → `C 4.63`：探针基座、伺服防抖与区域投票 (`R19 / R20 / R21 / R22 / L2 / P0 / P1`)
 * **EXPEED 7 双核架构与 128 KiB 第一洞探针**：确立 `0x40BA0000` 零浮点、零 `.data/.bss`、严格 DDR 边界保护的 EL1 探针与 CPU1 低优先级常驻服务。
@@ -75,17 +75,19 @@ flowchart LR
 * **H20 高压帧自稳阀与 `d0_0` 跨帧接力**：加入 H20 总线压力保护阀（高负载自适应 `1-on/1-off`，常规负载 100% 全速 `0x1F`），修复 H20 下骨架丢弃问题并引入同帧接力与 `Tier3 / Tier4` 极速回锁。
 * **清障与去阻尼闭环**：恢复 `H4/H7/H9` 原厂精眼健康时的无损旁路，关闭第 4 处“呆鸟”阻尼提升转头瞬态响应，清除鸟类 `H3`（`0x40FEEDF4`）虚假车辆合并，定型零写卡开销的 **`C 4.83`** 日常版。
 
-### Stage 4 · `C 4.84` → `C 5.10`：全主动 16 窗 Batch-8 NEON Neural PDAF 与多镜头自动标定
+### Stage 4 · `C 4.84` → `C 5.12`：全主动 16 窗 Batch-8 NEON Neural PDAF、多镜头自动标定与 `D==1` 全速红框救援
 * **`C 4.84` 原始波形采集与一期逆向**：新增 Hook #14（`0x40E2C1A4`）采集 `4×4` 16 窗原始 `L[65]/R[65]` SAD 曲线（`Z8NPD00..23.BIN`），完整逆向尼康 `0x40DF9538` / `0x40DF9938` 离焦线性化整数公式。
 * **`C 4.85` Shadow Mode**：训练 `1.2 KB` 纯整数 INT8 `Z8-NPDNet-v1` 与 ARM64 NEON Batch-8 核（`max_abs_diff = 0`），建立 CPU1 无锁 `Z8NPDSHD.BIN` 实机记分卡。
 * **`C 5.00` Fast Kernel v2 + Scheme-B 全主动写回**：单除法位精确倒数归一化 + 零栈溢出无分支 NEON 卷积将 16 窗推理提速 **`4.14×`（`1,930 us → 467 us`）**，全链路写回每窗 `rec` 与 493 窗全局网格 `A/B/D/E`。
 * **`C 5.10` 多镜头自动标定 + 唯卓仕 135/1.8 LAB Z 优化**：新增 `mode=2` 非零支撑掩码与分离保护（彻底根除 `-35.8 px` 边缘假峰）、实时多镜头自动路由（`F_Q8` / `Z-Root` / `LensModel`）、大光圈浅景深稀疏红框救援、64/32-bit 字拷贝提速及 `NSH1 v3` 镜头识别探针。
+* **`C 5.11` 副厂通信延迟 Lead-Lag A/B 实机实验**：新增 `NSH1 v4` 遥测与 2 帧 Lead-Lag / Tier B/C 红框实验；真机数据反向证实上游 `BRAKE/LEAD` 会与尼康伺服速度预测器及唯卓仕内部 VCM 闭环产生双重补偿打架。
+* **`C 5.12` 纯净 `1.0×` 光学真值 + `D == 1` 全速红框救援**：通过反汇编尼康主 AF 投票循环（`0x40E1F300` / `0x40E1F4DC`：`cmp #2, D; b.ls SKIP`），发现原厂主投票器仅接收 `D < 2`（静默跳过 `D == 2`）；随即将全部红框救援与 `D == 3` 补窗升级为 **`D == 1` + `1.0×` 全速拉回**，并恢复纯净无失真 `1.0×` 光学输出，实机唯卓仕 135/1.8 达成 **`0.2056 px` MAE / `<0.5 px = 92.9%` / `D==3 = 89.9%`** 及 **`3×` 红框回拉提速**。
 
 *(逐版本完整明细与指标见 [docs/CHANGELOG.md](docs/CHANGELOG.md))*
 
 ---
 
-## 核心特性 / Key Features (`C 5.10`)
+## 核心特性 / Key Features (`C 5.12`)
 
 ### 1. 全主动 16 窗（`4×4`）Batch-8 NEON Neural PDAF
 * **极速纯整数 NEON 内核（Fast Kernel v2）**：1 次除法位精确 `2^40/rng` 倒数归一化 + 8-lag 零填充无分支特化卷积，**零浮点（`0 FP`）、零 `SDOT`、零寄存器栈溢出（`0 B` 卷积栈帧）**。
@@ -129,26 +131,27 @@ flowchart LR
 | **Viltrox AF 135/1.8 LAB Z** (`C 5.00` 实机) | 915 帧 / 14,640 窗 | 568 us | 734 us (120 Hz) | 0.484 px | 79.2% / 97.5% / 99.3% | +0.218 px | 25 |
 | **Viltrox AF 135/1.8 LAB Z** (`C 5.10` 实机 Run 1) | 2,022 帧 / 32,352 窗 | **454 us min** | **735 us** (492 帧 120 Hz) | 0.304 / 0.374 px | 73.9% / 95.5% / **99.67%** | **+0.064 px** | **0** |
 | **Viltrox AF 135/1.8 LAB Z** (`C 5.10` 实机 Run 2) | 1,674 帧 / **15,809 干净窗** | **456 us min** | **722 us** (171 帧 120 Hz) | **0.222 / 0.236 px** | **89.2% / 98.8% / 99.97%** | — | **0** |
+| **Viltrox AF 135/1.8 LAB Z** (`C 5.12` 实机) | 1,155 帧 / **7,862 干净窗** | **454 us min** | **712 us** (423 帧 120 Hz) | **0.206 / 0.207 px** | **92.9% / 98.7% / 99.92%** | — | **0** |
 | **Viltrox 135/1.8 重度焦外硬负样本** (`Z8NPD00..23`) | 192 帧重度虚化 | — | — | — | — | — | **0/192 误触发** |
 
-> **`C 5.10` Run 2 亮点**：在 15,809 个真实唯卓仕 135/1.8 干净窗口上，单窗 MAE 低至 **`0.2224 px`**、融合 MAE **`0.2360 px`**，**`<2.0 px` 达 `99.97%`（15,804 / 15,809）**，`D==3` 救援准确率 **`86.5%`（3,061 / 3,540）**，双峰枝叶压缩胜率 **`75.3%`（201 / 267）**，两轮合计 **3,696 帧 / 59,136 窗 `clamped_skip = 0`**！
+> **`C 5.12` 实机突破**：在唯卓仕 135/1.8 LAB Z 上刷新全项目最佳光学精度（`single_MAE = 0.2056 px`、`fused_MAE = 0.2074 px`、`<0.5 px = 92.9%`、`D==3` 救援准确率 **`89.9%`**、`clamped_skip = 0`）；升级 `D == 1` 全速红框救援后，大离焦红框回拉速度提升 **`3×`（`-2.00 px/帧`，2 帧 `-3.66 px`）**，连续剧烈前后往复（`+16.4 ↔ -18.7 px`）全程 0 红框且落焦零过冲。
 
 ---
 
-## 仓库结构 / Repository Layout (`C 4.52` → `C 5.10` Full Codebase)
+## 仓库结构 / Repository Layout (`C 4.52` → `C 5.12` Full Codebase)
 
 ```text
-nikon-z8-neural-af/
+expeed7-NeuralAEAF/
 ├── README.md                         # 本说明文档（中英双语）
 ├── LICENSE                           # MIT License
 ├── .gitignore                        # 严格屏蔽固件 .bin / 构建产物 / 原始采样
 ├── docs/
-│   ├── CHANGELOG.md                  # C 4.52 -> C 5.10 完整演进日志
+│   ├── CHANGELOG.md                  # C 4.52 -> C 5.12 完整演进日志
 │   ├── ARCHITECTURE.md               # 架构详解：14-Hook 管线、Neural PDAF 与多镜头路由
 │   ├── neural_pdaf_re_spec.md        # Nikon Z 8 EXPEED 7 PDAF 一期逆向规格书
 │   └── audits/                       # ELF3 亚像素审计与原生追踪器 Tier-3 审计报告
 ├── firmware/
-│   ├── src/                          # C 5.10 完整探针（含 C 4.52..4.83 全部模块）、NEON 核与 10 组单测
+│   ├── src/                          # C 5.12 完整探针（含 C 4.52..4.83 全部模块）、NEON 核与 10 组单测
 │   ├── capture_0484/                 # C 4.84 原始 PDAF 波形采集版（Z8NPD00..23.BIN）源码
 │   └── scripts/                      # 编译、ASM/Link 审计、打包、qdata_codec 与 QEMU Part C
 ├── npu_compiler/                     # EXPEED 7 NeuPro-S qdata 编译器、协议规格书与闭环单测
@@ -167,7 +170,7 @@ nikon-z8-neural-af/
 │   ├── z8_live_af_re/                # Stage 3a 实时 AF 调用图与 MMU 逆向研究
 │   └── z8_fw_module/                 # Stage 2a 固件模块与 QEMU 运行时验证
 └── tools/
-    ├── parse_z8npdshd.py             # Z8NPDSHD.BIN (NSH1 v1/v2/v3) 遥测与镜头探针解析器
+    ├── parse_z8npdshd.py             # Z8NPDSHD.BIN (NSH1 v1/v2/v3/v4) 遥测与镜头探针解析器
     ├── parse_z8npd.py                # Z8NPD00..23.BIN 原始 PDAF 波形与线性化校验解析器
     ├── parse_z8brnp2k_v2.py          # Z8BRNP2K.BIN v2 双骨架主体识别遥测解析器
     └── dataset_tools/                # 人脸对齐、关键点与鸟头裁剪数据集工具
@@ -177,7 +180,7 @@ nikon-z8-neural-af/
 
 ## 验证与使用指南 / Verification & Quickstart
 
-### 1. 解析实机回传的 `Z8NPDSHD.BIN`（支持 v1 / v2 / v3 多镜头探针）
+### 1. 解析实机回传的 `Z8NPDSHD.BIN`（支持 v1 / v2 / v3 / v4）
 ```bash
 python tools/parse_z8npdshd.py path/to/Z8NPDSHD.BIN --json report.json
 ```
@@ -198,10 +201,10 @@ qemu-aarch64 -cpu max /tmp/test_npd_parity_a64 neural_pdaf/parity/parity_vectors
 # 期望输出: RESULT: PASS  max_abs_diff = 0  total_mismatches = 0
 ```
 
-### 3. `C 5.10` (`05.10.00`) 门禁验收摘要
-* **Host ASan + UBSan + LSan 全部 10 组单测**：`0` 失败（含 `R0510 NPD viltrox PASS` 多镜头路由 / 支撑掩码 / 稀疏红框救援）
+### 3. `C 5.12` (`05.12.00`) 门禁验收摘要
+* **Host ASan + UBSan + LSan 全部 10 组单测**：`0` 失败（含 `R0512 NPD clean rescue PASS` 纯净 `1.0×` 光学输出与 `D == 1` 全速红框救援）
 * **ARM64 实机指令级 NEON Batch-8 校验**：`max_abs_diff = 0, total_mismatches = 0`
-* **ASM / Link 审计**：`nonworker_simd_fp = 0`, `neon_fp = 0`, `neon_dot = 0`, `npd_div = 0`, `stack_hook = 592 B`, `stack_neon = 112 B`
+* **ASM / Link 审计**：`probe = 89,432 B`（128 KB 主洞余 `41,640 B`，`second_cave = 0 B`），`nonworker_simd_fp = 0`, `neon_fp = 0`, `neon_dot = 0`, `npd_div = 0`
 * **独立固件校验（`verify_r20_clean_fw.py`）**：`109 / 109 PASS`
 * **终检（含字节级可复现重打包）**：`94 / 94 PASS`
 * **真实 RTOS QEMU Part C（开机 + LCD + 菜单 + AF + Hook #14 NEON + CPU1 FAT32 写出）**：`73 / 73 PASS`

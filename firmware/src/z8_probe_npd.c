@@ -136,6 +136,15 @@ typedef struct npd_fs {
     uint32_t active_deadband_kept;
     uint32_t active_clamped_skip;
     uint32_t active_sparse_redbox_frames;
+    uint32_t active_tierbc_redbox_frames;
+    uint32_t ll_lead_frames;
+    uint32_t ll_brake_frames;
+    uint32_t ll_damp_frames;
+    uint32_t redbox_tier; /* 0=none, 1=A_std, 2=B_soft_bokeh, 3=C_cluster3, 4=D_sparse */
+    uint32_t ll_valid;
+    int32_t  ll_curr_med_q8;
+    int32_t  ll_scale16;
+    int32_t  ll_lead_q8;
     uint32_t flags;
     uint32_t af_period_us;
 } npd_fs_t;
@@ -148,6 +157,10 @@ typedef struct npd_lens_profile {
     uint8_t  sparse_min_wins;
     uint8_t  sparse_min_q;
     int32_t  sparse_max_spread_q8;
+    uint8_t  leadlag_enabled;
+    uint8_t  tierbc_enabled;
+    uint8_t  pad0;
+    uint8_t  pad1;
 } npd_lens_profile_t;
 
 typedef struct npd_lens_obs {
@@ -163,12 +176,12 @@ typedef struct npd_lens_obs {
 } npd_lens_obs_t;
 
 static const npd_lens_profile_t npd_lens_profiles[3] = {
-    /* 0: NIKKOR Z / Default (-0.125 px calibrated center, standard 4-win redbox) */
-    { Z8P_NPD_LENS_PROF_NIKKOR,        -32, 0u, 16u, 4u, 180u, 512 },
-    /* 1: Viltrox AF 135/1.8 LAB Z (-0.188 px center + shallow-DOF sparse rescue) */
-    { Z8P_NPD_LENS_PROF_VILTROX_135,   -48, 1u, 10u, 2u, 190u, 512 },
-    /* 2: Third-Party Fast Prime (-0.188 px center + strict sparse rescue) */
-    { Z8P_NPD_LENS_PROF_3RDPARTY_FAST, -48, 1u, 10u, 2u, 195u, 384 },
+    /* 0: NIKKOR Z / Default (-0.125 px center, stock servo, standard 4-win redbox) */
+    { Z8P_NPD_LENS_PROF_NIKKOR,        -32, 0u, 16u, 4u, 180u, 512, 0u, 0u, 0u, 0u },
+    /* 1: Viltrox AF 135/1.8 LAB Z (-0.188 px + Lead-Lag + Tier B/C/D rescue) */
+    { Z8P_NPD_LENS_PROF_VILTROX_135,   -48, 1u, 10u, 2u, 190u, 512, 1u, 1u, 0u, 0u },
+    /* 2: Third-Party Fast Prime (-0.188 px + Lead-Lag + Tier B/C/D rescue) */
+    { Z8P_NPD_LENS_PROF_3RDPARTY_FAST, -48, 1u, 10u, 2u, 195u, 384, 1u, 1u, 0u, 0u },
 };
 
 static inline void npd_dmb(void)
@@ -1045,9 +1058,111 @@ static void npd_score_frame(const z8_npd_workspace_t *ws, npd_probe_aux_t *aux,
                 if (d < 0) d = -d;
                 if (d <= 512) consistent++;
             }
-            if (consistent >= 4u) fs->redbox_frames_nn_rescued = 1u;
+            if (consistent >= 4u) {
+                fs->redbox_frames_nn_rescued = 1u;
+                fs->redbox_tier = 1u;
+            }
         }
-        /* 05.10.00 Shallow-DOF sparse red-box rescue (fast f/1.8 primes):
+        /* 05.11.00 Tier C: depth-gradient 3-window high-conf cluster rescue
+         * (>=3 wins v>=128, q>=128 within <=2.0 px of cluster anchor). */
+        if (fs->redbox_frames_nn_rescued == 0u &&
+            prof != 0 && prof->tierbc_enabled != 0u && nh >= 3u) {
+            uint32_t best_cnt = 0u, j;
+            int32_t best_anchor = 0;
+            for (i = 0u; i < n_win; i++) {
+                uint32_t cnt = 0u;
+                int32_t d0;
+                if (!(aux->win[i].gate == 0u && out->valid[i] >= 128u &&
+                      out->quality[i] >= 128u)) continue;
+                d0 = out->disp_fused_q8[i];
+                for (j = 0u; j < n_win; j++) {
+                    int64_t dd;
+                    if (!(aux->win[j].gate == 0u && out->valid[j] >= 128u &&
+                          out->quality[j] >= 128u)) continue;
+                    dd = (int64_t)out->disp_fused_q8[j] - (int64_t)d0;
+                    if (dd < 0) dd = -dd;
+                    if (dd <= 512) cnt++;
+                }
+                if (cnt > best_cnt) {
+                    best_cnt = cnt;
+                    best_anchor = d0;
+                }
+            }
+            if (best_cnt >= 3u) {
+                uint32_t nc = 0u;
+                for (i = 0u; i < n_win; i++) {
+                    int64_t dd;
+                    if (!(aux->win[i].gate == 0u && out->valid[i] >= 128u &&
+                          out->quality[i] >= 128u)) continue;
+                    dd = (int64_t)out->disp_fused_q8[i] - (int64_t)best_anchor;
+                    if (dd < 0) dd = -dd;
+                    if (dd <= 512) aux->nnvals[nc++] = out->disp_fused_q8[i];
+                }
+                if (nc >= 3u) {
+                    fs->nn_med = npd_median(aux->nnvals, nc);
+                    fs->nn_spread = npd_clamp_s32(
+                        (int64_t)aux->nnvals[nc - 1u] - (int64_t)aux->nnvals[0]);
+                    fs->redbox_frames_nn_rescued = 1u;
+                    fs->active_tierbc_redbox_frames = 1u;
+                    fs->redbox_tier = 3u;
+                    fs->flags |= Z8P_NPD_FR_FLAG_TIERBC_REDBOX;
+                }
+            }
+        }
+        /* 05.12.00 Tier B: large-defocus soft-bokeh consensus rescue
+         * (>=4 wins v>=88, q>=88 within <=2.0 px of cluster anchor, max q>=112). */
+        if (fs->redbox_frames_nn_rescued == 0u &&
+            prof != 0 && prof->tierbc_enabled != 0u) {
+            uint32_t best_cnt = 0u, j;
+            int32_t best_anchor = 0;
+            uint8_t best_maxq = 0u;
+            for (i = 0u; i < n_win; i++) {
+                uint32_t cnt = 0u;
+                uint8_t maxq = 0u;
+                int32_t d0;
+                if (!(aux->win[i].gate == 0u && out->valid[i] >= 88u &&
+                      out->quality[i] >= 88u)) continue;
+                d0 = out->disp_fused_q8[i];
+                for (j = 0u; j < n_win; j++) {
+                    int64_t dd;
+                    if (!(aux->win[j].gate == 0u && out->valid[j] >= 88u &&
+                          out->quality[j] >= 88u)) continue;
+                    dd = (int64_t)out->disp_fused_q8[j] - (int64_t)d0;
+                    if (dd < 0) dd = -dd;
+                    if (dd <= 512) {
+                        cnt++;
+                        if (out->quality[j] > maxq) maxq = out->quality[j];
+                    }
+                }
+                if (maxq >= 112u && (cnt > best_cnt ||
+                    (cnt == best_cnt && maxq > best_maxq))) {
+                    best_cnt = cnt;
+                    best_anchor = d0;
+                    best_maxq = maxq;
+                }
+            }
+            if (best_cnt >= 4u && best_maxq >= 112u) {
+                uint32_t nc = 0u;
+                for (i = 0u; i < n_win; i++) {
+                    int64_t dd;
+                    if (!(aux->win[i].gate == 0u && out->valid[i] >= 88u &&
+                          out->quality[i] >= 88u)) continue;
+                    dd = (int64_t)out->disp_fused_q8[i] - (int64_t)best_anchor;
+                    if (dd < 0) dd = -dd;
+                    if (dd <= 512) aux->nnvals[nc++] = out->disp_fused_q8[i];
+                }
+                if (nc >= 4u) {
+                    fs->nn_med = npd_median(aux->nnvals, nc);
+                    fs->nn_spread = npd_clamp_s32(
+                        (int64_t)aux->nnvals[nc - 1u] - (int64_t)aux->nnvals[0]);
+                    fs->redbox_frames_nn_rescued = 1u;
+                    fs->active_tierbc_redbox_frames = 1u;
+                    fs->redbox_tier = 2u;
+                    fs->flags |= Z8P_NPD_FR_FLAG_TIERBC_REDBOX;
+                }
+            }
+        }
+        /* 05.10.00 Tier D: Shallow-DOF sparse red-box rescue (fast f/1.8 primes):
          * when >=10/16 windows are empty-gated (shallow bokeh), rescue if
          * >=2 very high-confidence windows tightly agree within spread limit. */
         if (fs->redbox_frames_nn_rescued == 0u &&
@@ -1070,11 +1185,47 @@ static void npd_score_frame(const z8_npd_workspace_t *ws, npd_probe_aux_t *aux,
                     fs->nn_spread = sp_spread;
                     fs->redbox_frames_nn_rescued = 1u;
                     fs->active_sparse_redbox_frames = 1u;
+                    fs->redbox_tier = 4u;
                     fs->flags |= Z8P_NPD_FR_FLAG_SPARSE_REDBOX;
                 }
             }
         }
     }
+}
+
+/* 05.12.00 Clean 1.0x optical truth telemetry tracker.
+ * Real-Z8 C 5.11 logs proved that modifying Hook #14 disparity per-frame via
+ * BRAKE (0.75x) / LEAD (+0.25*delta) poisons Nikon's internal 0x40E0E530
+ * predictive AF-C velocity estimator (stalling convergence -3.07 -> -0.03
+ * px/frame).  Hook #14 now always feeds 100% undistorted 1.0x optical defocus
+ * while preserving the NSH1 v4 header/ring ABI cleanly. */
+static void npd_leadlag_compute(const z8p_npd_shadow_state_t *st,
+                                const npd_lens_profile_t *prof,
+                                uint64_t now, uint64_t f, npd_fs_t *fs)
+{
+    int32_t curr = 0;
+    int have_curr = 0;
+
+    (void)st;
+    (void)prof;
+    (void)now;
+    (void)f;
+
+    fs->ll_scale16 = 16;
+    fs->ll_lead_q8 = 0;
+    fs->ll_valid = 0u;
+
+    if (fs->n_valid_nikon > 0u && fs->n_highconf_nn > 0u) {
+        curr = fs->nn_med;
+        have_curr = 1;
+    } else if (fs->n_valid_nikon == 0u && fs->redbox_frames_nn_rescued != 0u) {
+        curr = fs->nn_med;
+        have_curr = 1;
+    }
+    if (have_curr == 0) return;
+
+    fs->ll_valid = 1u;
+    fs->ll_curr_med_q8 = curr;
 }
 
 #if Z8P_NPD_ACTIVE_ENABLED
@@ -1126,25 +1277,34 @@ static void npd_active_writeback(uint64_t ctx_va, const z8_npd_workspace_t *ws,
 
     if (ci->K_lens == 0u || ci->scale_0c == 0u) return;
 
-    /* Case 1: All-red-box frame (Nikon 0/16 valid).  Standard rescue requires
-     * >=4 high-confidence Neural windows agreeing within <=2 px; on shallow-DOF
-     * fast-prime profiles, sparse rescue allows >=2 very high-conf windows
-     * agreeing tightly when >=10 windows are empty-gated. */
+    /* Case 1: All-red-box frame (Nikon 0/16 valid).
+     * 05.12.00: Disassembly of Nikon's main AF voter (0x40E1F300 & 0x40E1F4DC:
+     * `cmp #2, D[idx]; b.ls SKIP`) proved D==2 is silently discarded by the
+     * voter and only D < 2 (D==0 or D==1) actually drives the lens.  All
+     * rescued red-box tiers therefore write pure 1.0x optical disparity with
+     * new_d = 1u (sub = 0u) so Nikon immediately pulls the lens back at full
+     * speed. */
     if (fs->n_valid_nikon == 0u) {
-        uint8_t min_q = (fs->active_sparse_redbox_frames != 0u && prof != 0)
-                            ? prof->sparse_min_q : 128u;
-        int32_t max_d = (fs->active_sparse_redbox_frames != 0u && prof != 0)
-                            ? prof->sparse_max_spread_q8 : 512;
+        uint8_t min_v = 128u;
+        uint8_t min_q = 128u;
+        int32_t max_d = 512;
         if (fs->redbox_frames_nn_rescued == 0u) return;
+        if (fs->redbox_tier == 2u) {
+            min_v = 88u;
+            min_q = 88u;
+            max_d = 512;
+        } else if (fs->redbox_tier == 4u && prof != 0) {
+            min_q = prof->sparse_min_q;
+            max_d = prof->sparse_max_spread_q8;
+        }
         for (i = 0u; i < n_win; i++) {
             const npd_win_meta_t *wm = &aux->win[i];
             int32_t nn_disp, k_eff_ch, raw_c0, c_lin, lin_14, final_a;
             int64_t d;
             int okraw = 0;
-            uint32_t new_d;
             uint64_t rec;
 
-            if (wm->gate != 0u || out->valid[i] < 128u ||
+            if (wm->gate != 0u || out->valid[i] < min_v ||
                 out->quality[i] < min_q) continue;
             nn_disp = out->disp_fused_q8[i];
             d = (int64_t)nn_disp - (int64_t)fs->nn_med;
@@ -1160,13 +1320,11 @@ static void npd_active_writeback(uint64_t ctx_va, const z8_npd_workspace_t *ws,
             lin_14 = z8_npd_nikon_linearize(raw_c0, ci->w2_4e, c_lin);
             final_a = (int32_t)((uint32_t)lin_14 + (uint32_t)wm->field_curv +
                                 (uint32_t)ci->g_off70);
-            new_d = (out->valid[i] >= 176u && out->quality[i] >= 176u)
-                        ? 1u : 2u;
             rec = ctx_va + Z8P_NPD_CTX_REC_BASE +
                   (uint64_t)aux->sel_k[i] * Z8P_NPD_REC_STRIDE;
             if (npd_write_rescued_win(ctx_va, rec, aux->sel_g[i], wm,
                                       nn_disp, raw_c0, lin_14, final_a,
-                                      new_d) != 0) {
+                                      1u) != 0) {
                 fs->active_redbox_wins++;
                 fs->active_redbox_frames = 1u;
                 fs->active_frames_written = 1u;
@@ -1175,8 +1333,9 @@ static void npd_active_writeback(uint64_t ctx_va, const z8_npd_workspace_t *ws,
         return;
     }
 
-    /* Case 2: Full Active across all high-confidence windows (clean override +
-     * micro-deadband guard + isolated branch suppression + D==3 rescue). */
+    /* Case 2: Full Active across all high-confidence windows (pure 1.0x clean
+     * optical override + micro-deadband guard + isolated branch suppression +
+     * D==3 -> D==1 active rescue). */
     for (i = 0u; i < n_win; i++) {
         const npd_win_meta_t *wm = &aux->win[i];
         int32_t nn_disp, k_eff_ch, raw_c0, c_lin, lin_14, final_a;
@@ -1234,7 +1393,6 @@ static void npd_active_writeback(uint64_t ctx_va, const z8_npd_workspace_t *ws,
             }
         } else {
             int64_t dm = (int64_t)nn_disp - (int64_t)fs->nn_med;
-            uint32_t new_d;
             if (dm < 0) dm = -dm;
             if (dm > 512) continue;
             raw_c0 = npd_nikon_raw_c0(wm->mode, nn_disp, ci->K_lens,
@@ -1245,11 +1403,9 @@ static void npd_active_writeback(uint64_t ctx_va, const z8_npd_workspace_t *ws,
             lin_14 = z8_npd_nikon_linearize(raw_c0, ci->w2_4e, c_lin);
             final_a = (int32_t)((uint32_t)lin_14 + (uint32_t)wm->field_curv +
                                 (uint32_t)ci->g_off70);
-            new_d = (out->valid[i] >= 176u && out->quality[i] >= 176u)
-                        ? 1u : 2u;
             if (npd_write_rescued_win(ctx_va, rec, aux->sel_g[i], wm,
                                       nn_disp, raw_c0, lin_14, final_a,
-                                      new_d) != 0) {
+                                      1u) != 0) {
                 fs->active_d3_rescued_wins++;
                 fs->active_frames_written = 1u;
             }
@@ -1343,6 +1499,15 @@ static void npd_score_apply(z8p_npd_shadow_state_t *st, const npd_fs_t *fs,
         st->active_deadband_kept += fs->active_deadband_kept;
         st->active_clamped_skip += fs->active_clamped_skip;
         st->active_sparse_redbox_frames += fs->active_sparse_redbox_frames;
+        st->active_tierbc_redbox_frames += fs->active_tierbc_redbox_frames;
+        st->ll_lead_frames += fs->ll_lead_frames;
+        st->ll_brake_frames += fs->ll_brake_frames;
+        st->ll_damp_frames += fs->ll_damp_frames;
+        if (fs->ll_valid != 0u) {
+            st->ll_prev_med_q8 = fs->ll_curr_med_q8;
+            st->ll_prev_ts = now;
+            st->ll_have_prev = 1u;
+        }
         if (lobs != 0) {
             uint32_t li;
             st->lens_profile_id = lobs->profile_id;
@@ -1587,6 +1752,7 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
         did_infer = 1;
         infer_us = npd_ticks_to_us(infer_ticks);
         npd_score_frame(ws, aux, &ci, lobs.prof, n_win, &fs);
+        npd_leadlag_compute(st, lobs.prof, now, f, &fs);
 #if Z8P_NPD_ACTIVE_ENABLED
         npd_active_writeback(ctx_va, ws, aux, &ci, lobs.prof, n_win, &fs);
 #endif
@@ -1732,6 +1898,11 @@ static void npd_hdr_write(uint8_t *img, const z8p_npd_shadow_state_t *st,
     npd_put32(img + Z8P_NPD_H_LENS_DETECT_FLAGS, st->lens_detect_flags);
     npd_memcpy(img + Z8P_NPD_H_LENS_MAKE, st->lens_make, 8u);
     npd_memcpy(img + Z8P_NPD_H_LENS_MODEL, st->lens_model, 48u);
+    npd_put32(img + Z8P_NPD_H_LL_LEAD_FRAMES, st->ll_lead_frames);
+    npd_put32(img + Z8P_NPD_H_LL_BRAKE_FRAMES, st->ll_brake_frames);
+    npd_put32(img + Z8P_NPD_H_LL_DAMP_FRAMES, st->ll_damp_frames);
+    npd_put32(img + Z8P_NPD_H_ACTIVE_TIERBC_REDBOX,
+              st->active_tierbc_redbox_frames);
 }
 
 /* ------------------------------------------------------------------ */
