@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 04.66.00 Dual-Skeleton Concurrent NeuPro-S test firmware build.
+# 04.67.00 Calibrated Dual-Skeleton Concurrent NeuPro-S test firmware build.
 #
 # Clean clone of the real-Z8-verified 04.64.00 pipeline with:
 #   * the legacy Z8BRPPL.BIN card serializer disabled in firmware (host tests
@@ -12,10 +12,10 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0466_np2k_dual/src
-OUT=build_rel0466_np2k_dual
-STAGE=stage_rel0466_np2k_dual
-DIST=../../dist-probe-0466-np2k-dual
+SRC=stage_rel0467_np2k_cal/src
+OUT=build_rel0467_np2k_cal
+STAGE=stage_rel0467_np2k_cal
+DIST=../../dist-probe-0467-np2k-cal
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -178,14 +178,14 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0466_np2k_dual_asm_audit.json" \
+  --json "$OUT/stage_rel0467_np2k_cal_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
 
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0466_np2k_dual_link_audit.json" \
+  --json "$OUT/stage_rel0467_np2k_cal_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
 
@@ -199,7 +199,7 @@ echo "$rc" > "$OUT/host_test.exit"
 tail -12 "$OUT/host_test.log"
 
 rcdual=0
-cp "$OUT/host_test.log" "$OUT/dual_test.log"
+cp "$OUT/host_test.log" "$OUT/cal_test.log"
 
 echo "== NP2K v2 parser self-test + host dump decode =="
 python3 ./parse_z8brnp2k_v2.py --selftest > "$OUT/np2k_selftest.log" 2>&1 || {
@@ -295,15 +295,15 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 04.66.00 firmware (dist-probe-0466-np2k-dual) =="
+echo "== pack 04.67.00 calibrated firmware (dist-probe-0467-np2k-cal) =="
 mkdir -p "$DIST"
-python3 "$STAGE/pack_0466_dual.py" --out-dir "$DIST" \
+python3 "$STAGE/pack_0467_cal.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
 tail -30 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0466_np2k_dual_verify.json" \
+  --json "$STAGE/stage_rel0467_np2k_cal_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release 04.53.00 linked-probe audit.
+"""Release 04.67.00 linked-probe audit.
 
 Re-derives every cave invariant from build_rel0453/z8_probe_linked.bin and
 build_rel0453/z8_probe_link.json:
@@ -106,10 +106,10 @@ def blob(doc, data, name, n):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0466_np2k_dual" /
+                    default=HERE.parent / "build_rel0467_np2k_cal" /
                     "z8_probe_linked.bin")
     ap.add_argument("--link", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0466_np2k_dual" /
+                    default=HERE.parent / "build_rel0467_np2k_cal" /
                     "z8_probe_link.json")
     ap.add_argument("--base-bin", type=pathlib.Path,
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
@@ -118,7 +118,7 @@ def main() -> int:
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
                     "z8_probe_link.json")
     ap.add_argument("--offsets", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0466_np2k_dual" / "offsets.txt")
+                    default=HERE.parent / "build_rel0467_np2k_cal" / "offsets.txt")
     ap.add_argument("--json", type=pathlib.Path, default=None)
     args = ap.parse_args()
 

@@ -1,12 +1,17 @@
-/* 04.66.00 Dual-Skeleton Concurrent NeuPro-S probe (`Z8BRNP2K.BIN` v2).
+/* 04.67.00 Calibrated Dual-Skeleton Concurrent NeuPro-S probe
+ * (`Z8BRNP2K.BIN` v2).
  *
- * PURE DDR-ONLY, VALIDATED: every dereference is checked for the Nikon DDR
- * aperture 0xA00000000..0xA80000000, 4-byte alignment and whole-range fit.
- * No MMIO, no `at s1e1r`, no `par_el1`, no NEON/FP, no division.
+ * PURE DDR-ONLY, VALIDATED: every dereference is checked against one of the
+ * three real-Z8 RAM apertures (low cached 0x40000000..0x80000000, primary
+ * 0x840000000..0xB00000000, high cached alias 0xC40000000..0xF00000000),
+ * 4-byte (or 2-byte for u16) alignment and whole-range fit.  No MMIO, no
+ * `at s1e1r`, no `par_el1`, no NEON/FP, no division.
  *
  * v2 is exactly 2,048 bytes.  It carries both live skeleton box arrays
  * (16 x 16 B `0x1F` People and 16 x 16 B `0x20` Bird), the live RAM threshold
- * tables, the H1/H2/H3 counters and the mode/context telemetry.
+ * tables, the H1/H2/H3 counters, the mode/context telemetry, and the 04.67
+ * `DIG1` calibration block at 0x300.  Files written by 04.66 have zeros at
+ * 0x300 and are still accepted by the parser.
  *
  * File layout (little endian):
  *   0x000  magic "NP2K", version=2, hdr_bytes=0x40, total=2048, flags
@@ -27,7 +32,8 @@
  *   0x0F8  reserved2 u64
  *   0x100  ani_boxes[16][16]  (`0x1F` People skeleton keypoints)
  *   0x200  veh_boxes[16][16]  (`0x20` Bird skeleton keypoints)
- *   0x300 .. 0x7FB reserved / diagnostic
+ *   0x300  DIG1 diagnostic block (04.67; all zero in a 04.66 file)
+ *   0x340 .. 0x7FB reserved
  *   0x7FC  IEEE CRC32 over 0x000..0x7FB
  */
 #ifndef Z8_PROBE_NP2K_H
@@ -94,6 +100,31 @@
 #define Z8P_NP2K_FL_THR20     0x0100u
 #define Z8P_NP2K_FL_STREAM    0x0200u
 
+/* 04.67 `DIG1` calibration block at file offset 0x300.  The header flags and
+ * every byte in 0x000..0x2FF keep their exact 04.66 meaning; the block is
+ * detected by its magic, never by a new flag bit. */
+#define Z8P_NP2K_DIAG_MAGIC   0x31474944u  /* "DIG1" */
+#define Z8P_NP2K_DIAG_OFF     0x300u
+
+/* H1 per-guard failure bitmap (cumulative OR in z8p_np2k_dual_t). */
+#define Z8P_NP2K_H1_FAIL_CTX       0x0001u  /* ctx not in a RAM aperture    */
+#define Z8P_NP2K_H1_FAIL_X21       0x0002u  /* x21 not in a RAM aperture    */
+#define Z8P_NP2K_H1_FAIL_FRAME     0x0004u  /* frame invalid / not RAM      */
+#define Z8P_NP2K_H1_FAIL_CFG       0x0008u  /* cfg invalid / not RAM        */
+#define Z8P_NP2K_H1_FAIL_MODE      0x0010u  /* mode or mask load failed     */
+#define Z8P_NP2K_H1_FAIL_LV_OFF    0x0020u  /* LiveView gate closed         */
+#define Z8P_NP2K_H1_FAIL_PTR0_BAD  0x0040u  /* np2k_ptr0 outside RAM        */
+
+/* Runtime `diag_flags` bits (RAM only; not part of the file block). */
+#define Z8P_NP2K_DIAG_CTX_SEEN     0x0001u
+#define Z8P_NP2K_DIAG_FRAME_SEEN   0x0002u
+#define Z8P_NP2K_DIAG_CFG_SEEN     0x0004u
+#define Z8P_NP2K_DIAG_H1_FAILED    0x0008u
+#define Z8P_NP2K_DIAG_1F_SEEN      0x0010u
+#define Z8P_NP2K_DIAG_20_SEEN      0x0020u
+#define Z8P_NP2K_DIAG_H2_CADENCE   0x0040u
+#define Z8P_NP2K_DIAG_H3_CADENCE   0x0080u
+
 /* Live calibrated RAM thresholds written by H1. */
 #define Z8P_NP2K_THR1F_COUNT  10u
 #define Z8P_NP2K_THR20_COUNT  8u
@@ -143,7 +174,22 @@ typedef struct z8p_np2k_file {
     uint64_t reserved2;                   /* 0x0F8 */
     uint8_t  ani_boxes[Z8P_NP2K_MAX_BOXES][16]; /* 0x100 */
     uint8_t  veh_boxes[Z8P_NP2K_MAX_BOXES][16]; /* 0x200 */
-    uint8_t  reserved3[0x7FCu - 0x300u];  /* 0x300..0x7FB */
+    /* 04.67 DIG1 calibration block (replaces the start of reserved3).  A
+     * 04.66 writer leaves this whole range zero, so the 0x000..0x2FF
+     * contract and every older parser remain 100% backward compatible. */
+    uint32_t diag_magic;                  /* 0x300 "DIG1"               */
+    uint32_t h1_fail_mask;                /* 0x304 H1 guard bitmap      */
+    uint64_t h1_last_ctx;                 /* 0x308 last ctx argument    */
+    uint64_t h1_last_frame;               /* 0x310 ctx+0x58 frame       */
+    uint64_t h1_last_cfg;                 /* 0x318 frame+0x9E0 cfg      */
+    uint32_t min_dt_1f_all;               /* 0x320 true all-frame dt 1F */
+    uint32_t min_dt_20_all;               /* 0x324 true all-frame dt 20 */
+    uint16_t peak_score_1f;               /* 0x328 max 0x1F box score   */
+    uint16_t peak_score_20;               /* 0x32A max 0x20 box score   */
+    uint8_t  cls_hits_1f[10];             /* 0x32C People 0..9 hits     */
+    uint8_t  cls_hits_20[8];              /* 0x336 Bird 0..7 hits       */
+    uint8_t  pad_diag[2];                 /* 0x33E reserved, zero       */
+    uint8_t  reserved3[0x7FCu - 0x340u];  /* 0x340..0x7FB               */
     uint32_t crc32;                       /* 0x7FC */
 } z8p_np2k_file_t;
 
@@ -176,6 +222,32 @@ _Static_assert(__builtin_offsetof(z8p_np2k_file_t, veh_boxes) == 0x200u,
                "NP2K v2 0x20 boxes offset");
 _Static_assert(__builtin_offsetof(z8p_np2k_file_t, crc32) == 0x7FCu,
                "NP2K v2 CRC offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, diag_magic) == 0x300u,
+               "NP2K v2 DIG1 magic offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, h1_fail_mask) == 0x304u,
+               "NP2K v2 DIG1 fail mask offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, h1_last_ctx) == 0x308u,
+               "NP2K v2 DIG1 ctx offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, h1_last_frame) == 0x310u,
+               "NP2K v2 DIG1 frame offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, h1_last_cfg) == 0x318u,
+               "NP2K v2 DIG1 cfg offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, min_dt_1f_all) == 0x320u,
+               "NP2K v2 DIG1 1F cadence offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, min_dt_20_all) == 0x324u,
+               "NP2K v2 DIG1 20 cadence offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, peak_score_1f) == 0x328u,
+               "NP2K v2 DIG1 1F peak offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, peak_score_20) == 0x32Au,
+               "NP2K v2 DIG1 20 peak offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, cls_hits_1f) == 0x32Cu,
+               "NP2K v2 DIG1 People histogram offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, cls_hits_20) == 0x336u,
+               "NP2K v2 DIG1 Bird histogram offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, pad_diag) == 0x33Eu,
+               "NP2K v2 DIG1 pad offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, reserved3) == 0x340u,
+               "NP2K v2 reserved3 offset");
 
 struct z8p_control;
 

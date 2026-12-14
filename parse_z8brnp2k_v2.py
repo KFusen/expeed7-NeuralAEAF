@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
-"""Decode `Z8BRNP2K.BIN` v2 -- the 04.66.00 dual-skeleton NP2K capture.
+"""Decode `Z8BRNP2K.BIN` v2 -- the 04.67.00 calibrated dual-skeleton dump.
 
-The file is exactly 2,048 bytes and is emitted from CPU1 by the 04.66.00
+The file is exactly 2,048 bytes and is emitted from CPU1 by the 04.67.00
 firmware after H1/H2/H3 have observed live skeleton data.  It carries:
 
   * H1 telemetry and the 0x1D single-shot / concurrent-launch counters,
   * the live calibrated RAM threshold tables (NP2K +0x598[10], +0x760[8]),
   * the full 16 x 16 B `0x1F` People skeleton boxes,
   * the full 16 x 16 B `0x20` Bird skeleton boxes,
+  * the 04.67 `DIG1` calibration block at 0x300 (H1 pointer chain + guard
+    bitmap, true all-frame cadence, peak scores and per-class histograms),
   * IEEE CRC32 over 0x000..0x7FB at 0x7FC.
+
+A 04.66 file has zeros at 0x300 and is still accepted (DIG1 absent).
+Pointers may live in any of the three real-Z8 RAM apertures:
+0x40000000..0x80000000, 0x840000000..0xB00000000 and
+0xC40000000..0xF00000000.
 
 Usage:
     python parse_z8brnp2k_v2.py Z8BRNP2K.BIN
@@ -30,10 +37,14 @@ CRC_OFF = 0x7FC
 MAGIC = b"NP2K"
 VERSION = 2
 HDR_BYTES = 0x40
+DDR_LOW_LO = 0x40000000
+DDR_LOW_HI = 0x80000000
 DDR_LO = 0x840000000
 DDR_HI = 0xB00000000
 DDR_CACHED_LO = 0xC40000000
 DDR_CACHED_HI = 0xF00000000
+DIAG_OFF = 0x300
+DIAG_MAGIC = 0x31474944  # "DIG1"
 
 FLAGS = {
     0x0001: "LIVE",
@@ -47,6 +58,17 @@ FLAGS = {
     0x0100: "THR20",
     0x0200: "STREAM",
 }
+
+DIAG_FAIL_BITS = {
+    0x0001: "ctx",
+    0x0002: "x21",
+    0x0004: "frame",
+    0x0008: "cfg",
+    0x0010: "mode/mask",
+    0x0020: "lv_off",
+    0x0040: "ptr0_bad",
+}
+
 
 PEOPLE_KP = {
     0: "left_eye", 1: "right_eye", 2: "nose", 3: "left_ear", 4: "right_ear",
@@ -81,11 +103,19 @@ def u64(b: bytes, off: int) -> int:
 
 
 def ddr_ok(p: int, n: int = 1, allow_cached: bool = False) -> bool:
+    """Accept all three real-Z8 RAM apertures; reject MMIO and wrapping.
+
+    `allow_cached` is retained for callers that want to document the high
+    cached alias explicitly; all three apertures are now always valid because
+    the 04.67 firmware validates pointers with np2k_ram_ok().
+    """
     if (p & 3) != 0:
         return False
+    if DDR_LOW_LO <= p < DDR_LOW_HI and n <= DDR_LOW_HI - p:
+        return True
     if DDR_LO <= p < DDR_HI and n <= DDR_HI - p:
         return True
-    if allow_cached and DDR_CACHED_LO <= p < DDR_CACHED_HI and n <= DDR_CACHED_HI - p:
+    if DDR_CACHED_LO <= p < DDR_CACHED_HI and n <= DDR_CACHED_HI - p:
         return True
     return False
 
@@ -129,8 +159,8 @@ def parse(data: bytes) -> dict:
     desc_1f = u64(data, 0x0B8)
     desc_20 = u64(data, 0x0C0)
     for name, p, cached in (("np2k_ptr0", np2k_ptr0, True),
-                          ("desc_1f", desc_1f, False),
-                          ("desc_20", desc_20, False)):
+                          ("desc_1f", desc_1f, True),
+                          ("desc_20", desc_20, True)):
         if p != 0 and not ddr_ok(p, 0x10, allow_cached=cached):
             raise Np2kError(f"{name} {p:#x} is not a valid DDR pointer")
 
@@ -143,6 +173,65 @@ def parse(data: bytes) -> dict:
         raise Np2kError(f"box count {ani_count}/{veh_count} > 16")
     if u32(data, 0x090) > 16 or u32(data, 0x094) > 16:
         raise Np2kError("last box count > 16")
+
+    # ---- 04.67 DIG1 calibration block (0x300) ------------------------
+    diag_magic = u32(data, DIAG_OFF)
+
+    def cadence(ticks: int) -> dict:
+        if not ticks:
+            return {"ticks": 0, "ms": 0.0, "fps": 0.0}
+        return {"ticks": int(ticks),
+                "ms": round(ticks * 1000.0 / cntfrq, 6),
+                "fps": round(cntfrq / ticks, 6)}
+
+    if diag_magic == DIAG_MAGIC:
+        fail = u32(data, 0x304)
+        ctx = u64(data, 0x308)
+        frame = u64(data, 0x310)
+        cfg = u64(data, 0x318)
+        diag = {
+            "present": True,
+            "magic": diag_magic,
+            "h1_fail_mask": fail,
+            "h1_fail_names": [n for bit, n in DIAG_FAIL_BITS.items()
+                              if fail & bit],
+            "h1_last_ctx": ctx,
+            "h1_last_ctx_valid": ctx != 0 and ddr_ok(ctx, 0x60),
+            "h1_last_frame": frame,
+            "h1_last_frame_valid": frame != 0 and ddr_ok(frame, 0x9E8),
+            "h1_last_cfg": cfg,
+            "h1_last_cfg_valid": cfg != 0 and ddr_ok(cfg, 0x2C98),
+            "min_dt_1f_all": cadence(u32(data, 0x320)),
+            "min_dt_20_all": cadence(u32(data, 0x324)),
+            "peak_score_1f": u16(data, 0x328),
+            "peak_score_20": u16(data, 0x32A),
+            "cls_hits_1f": list(data[0x32C:0x336]),
+            "cls_hits_20": list(data[0x336:0x33E]),
+            "pad": data[0x33E:0x340].hex(),
+        }
+    else:
+        # 100% backward compatibility: a 04.66 writer left 0x300.. zero.
+        if any(data[DIAG_OFF:0x340]):
+            raise Np2kError(f"bad DIG1 magic 0x{diag_magic:08x}")
+        diag = {
+            "present": False,
+            "magic": 0,
+            "h1_fail_mask": 0,
+            "h1_fail_names": [],
+            "h1_last_ctx": 0,
+            "h1_last_ctx_valid": False,
+            "h1_last_frame": 0,
+            "h1_last_frame_valid": False,
+            "h1_last_cfg": 0,
+            "h1_last_cfg_valid": False,
+            "min_dt_1f_all": cadence(0),
+            "min_dt_20_all": cadence(0),
+            "peak_score_1f": 0,
+            "peak_score_20": 0,
+            "cls_hits_1f": [0] * 10,
+            "cls_hits_20": [0] * 8,
+            "pad": "0000",
+        }
 
     people = [decode_box(data[ANI_BOX_OFF + 16 * i:
                                ANI_BOX_OFF + 16 * (i + 1)], i,
@@ -203,6 +292,7 @@ def parse(data: bytes) -> dict:
             "people_0x1f": [u16(data, THR1F_OFF + 2 * i) for i in range(10)],
             "bird_0x20": [u16(data, THR20_OFF + 2 * i) for i in range(8)],
         },
+        "diag": diag,
         "crc32": {"stored": crc_stored, "calculated": crc_calc, "ok": True},
     }
 
@@ -215,6 +305,28 @@ def print_boxes(title: str, boxes: list[dict]) -> None:
               f"score={b['score']:#010x}")
     if not boxes:
         print("    (none)")
+
+
+def print_diag(d: dict) -> None:
+    if not d.get("present"):
+        print("DIG1 diagnostics: absent (04.66-era file, 0x300..0x33F all zero)")
+        return
+    fail = d["h1_fail_mask"]
+    names = ",".join(d["h1_fail_names"]) or "none"
+    print(f"DIG1 diagnostics @0x300: magic=0x{d['magic']:08x} "
+          f"h1_fail_mask=0x{fail:04x} [{names}]")
+    print(f"   H1 last ctx=0x{d['h1_last_ctx']:x} (valid={d['h1_last_ctx_valid']}) "
+          f"frame=0x{d['h1_last_frame']:x} (valid={d['h1_last_frame_valid']}) "
+          f"cfg=0x{d['h1_last_cfg']:x} (valid={d['h1_last_cfg_valid']})")
+    c1 = d["min_dt_1f_all"]
+    c2 = d["min_dt_20_all"]
+    print(f"   true all-frame cadence 0x1F={c1['ticks']} ticks "
+          f"({c1['ms']} ms, {c1['fps']} fps)")
+    print(f"   true all-frame cadence 0x20={c2['ticks']} ticks "
+          f"({c2['ms']} ms, {c2['fps']} fps)")
+    print(f"   peak scores 0x1F={d['peak_score_1f']} 0x20={d['peak_score_20']}")
+    print(f"   People class hits (0..9)={d['cls_hits_1f']}")
+    print(f"   Bird   class hits (0..7)={d['cls_hits_20']}")
 
 
 def print_report(r: dict, views: bool) -> None:
@@ -243,6 +355,7 @@ def print_report(r: dict, views: bool) -> None:
     t = r["thresholds"]
     print(f"RAM thresholds 0x1F={t['people_0x1f']}")
     print(f"RAM thresholds 0x20={t['bird_0x20']}")
+    print_diag(r["diag"])
     if views:
         print("raw box bytes:")
         for tag, boxes in (("0x1F", r["h2"]["boxes"]),
@@ -254,7 +367,7 @@ def print_report(r: dict, views: bool) -> None:
                 print("    " + " ".join(f"{v:02x}" for v in raw))
 
 
-def build_selftest() -> bytes:
+def build_selftest(diag: bool = True) -> bytes:
     import binascii
     d = bytearray(FILE_BYTES)
     d[0:4] = MAGIC
@@ -266,7 +379,8 @@ def build_selftest() -> bytes:
     struct.pack_into("<I", d, 0x014, 5)
     struct.pack_into("<I", d, 0x018, 0x20)
     struct.pack_into("<I", d, 0x01C, 0x28)
-    struct.pack_into("<Q", d, 0x020, 0xA03BD1DE8)
+    # 04.67 exercises the low cached RAM aperture (0x40000000..0x80000000).
+    struct.pack_into("<Q", d, 0x020, 0x50000000)
     struct.pack_into("<Q", d, 0x028, 123456789)
     struct.pack_into("<I", d, 0x030, 1)
     struct.pack_into("<I", d, 0x034, 384)
@@ -303,18 +417,59 @@ def build_selftest() -> bytes:
     for i in range(2):
         struct.pack_into("<HHHHII", d, VEH_BOX_OFF + 16 * i,
                          50 + i, 60 + i, 70 + i, 80 + i, 1, 2000 + i)
+    if diag:
+        struct.pack_into("<I", d, 0x300, DIAG_MAGIC)
+        struct.pack_into("<I", d, 0x304, 0)
+        struct.pack_into("<Q", d, 0x308, 0xA029463B8)
+        struct.pack_into("<Q", d, 0x310, 0xA03BD25D0)
+        struct.pack_into("<Q", d, 0x318, 0xA03BD4340)
+        struct.pack_into("<I", d, 0x320, 20000)
+        struct.pack_into("<I", d, 0x324, 25000)
+        struct.pack_into("<H", d, 0x328, 977)
+        struct.pack_into("<H", d, 0x32A, 966)
+        for i in range(10):
+            d[0x32C + i] = i + 1
+        for i in range(8):
+            d[0x336 + i] = 10 + i
     struct.pack_into("<I", d, CRC_OFF, zlib.crc32(d[:CRC_OFF]) & 0xFFFFFFFF)
     return bytes(d)
 
 
 def selftest() -> int:
-    good = build_selftest()
+    good = build_selftest(True)
     r = parse(good)
     assert r["crc32"]["ok"]
     assert r["h2"]["count"] == 3 and r["h3"]["count"] == 2
     assert r["h2"]["boxes"][0]["name"] == "left_eye"
     assert r["h3"]["boxes"][1]["name"] == "right_eye"
     assert r["thresholds"]["people_0x1f"][0] == 250
+    assert r["h1"]["np2k_ptr0"] == 0x50000000  # low cached RAM accepted
+    d = r["diag"]
+    assert d["present"] and d["magic"] == DIAG_MAGIC
+    assert d["h1_fail_mask"] == 0 and d["h1_fail_names"] == []
+    assert d["h1_last_ctx"] == 0xA029463B8 and d["h1_last_ctx_valid"]
+    assert d["h1_last_frame"] == 0xA03BD25D0 and d["h1_last_frame_valid"]
+    assert d["h1_last_cfg"] == 0xA03BD4340 and d["h1_last_cfg_valid"]
+    assert d["min_dt_1f_all"]["ticks"] == 20000
+    assert d["min_dt_1f_all"]["ms"] == 0.32
+    assert d["min_dt_1f_all"]["fps"] == 3125.0
+    assert d["min_dt_20_all"]["ticks"] == 25000
+    assert d["peak_score_1f"] == 977 and d["peak_score_20"] == 966
+    assert d["cls_hits_1f"] == list(range(1, 11))
+    assert d["cls_hits_20"] == list(range(10, 18))
+    assert d["pad"] == "0000"
+    # 100% backward compatibility: a 04.66-era file has zeros at 0x300.
+    legacy = build_selftest(False)
+    rl = parse(legacy)
+    assert rl["diag"]["present"] is False
+    assert rl["diag"]["min_dt_1f_all"]["ticks"] == 0
+    assert rl["diag"]["cls_hits_1f"] == [0] * 10
+    # All three apertures are accepted for np2k_ptr0.
+    for ptr in (0x50000000, 0x840001000, 0xE19421800):
+        b = bytearray(good)
+        struct.pack_into("<Q", b, 0x020, ptr)
+        struct.pack_into("<I", b, CRC_OFF, zlib.crc32(b[:CRC_OFF]) & 0xFFFFFFFF)
+        assert parse(bytes(b))["h1"]["np2k_ptr0"] == ptr
     corruptions = []
     b = bytearray(good)
     struct.pack_into("<I", b, CRC_OFF, u32(b, CRC_OFF) ^ 1)
@@ -326,10 +481,12 @@ def selftest() -> int:
     for off, val, size in (
         (0x008, 99, 4),          # total_bytes
         (0x004, 3, 2),           # version
-        (0x020, 0x1FC00000, 8),  # np2k_ptr0 outside DDR
+        (0x020, 0x1FC00000, 8),  # np2k_ptr0 outside DDR (MMIO)
+        (0x020, 0x10000000, 8),  # np2k_ptr0 MMIO low
         (0x0B8, 0xA01000802, 8), # unaligned desc
         (0x0F0, 17, 4),          # 0x1F count > 16
         (0x0F4, 17, 4),          # 0x20 count > 16
+        (DIAG_OFF, 0xDEADBEEF, 4),  # garbage in the DIG1 slot
     ):
         b = bytearray(good)
         if size == 8:
@@ -350,8 +507,9 @@ def selftest() -> int:
         else:
             raise AssertionError("bad dump was accepted")
     assert bad_cases == len(corruptions)
-    print(f"parse_z8brnp2k_v2 selftest PASS: valid 2048 B + "
-          f"{bad_cases} rejected corruptions")
+    print(f"parse_z8brnp2k_v2 selftest PASS: valid 2048 B + DIG1 block + "
+          f"legacy zero block + 3 RAM apertures + {bad_cases} rejected "
+          f"corruptions")
     return 0
 
 

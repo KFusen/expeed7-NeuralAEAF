@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Stage 5A-1 host ASan+UBSan test.
  *
  * Verifies:
@@ -81,6 +81,10 @@ _Alignas(16) static uint8_t g_np2k_dsps_b[0x100];
 _Alignas(16) static uint8_t g_np2k_arena[0x4000];
 _Alignas(16) static uint8_t g_np2k_frame[0x1D60];
 _Alignas(16) static uint8_t g_np2k_ctx2[0x100];
+/* 04.67 aperture proofs: one 32 KiB mock chain per real-Z8 RAM window. */
+_Alignas(16) static uint8_t g_np2k_low[0x8000];
+_Alignas(16) static uint8_t g_np2k_high[0x8000];
+_Alignas(16) static uint8_t g_np2k_pri[0x8000];
 static uint64_t g_np2k_map_calls;
 static uint64_t g_np2k_bad_va;
 
@@ -91,6 +95,9 @@ static uint64_t g_np2k_bad_va;
 #define NP2K_ARENA_VA_T 0xA01000000ull
 #define NP2K_FRAME_VA_T 0xA03BD25D0ull
 #define NP2K_CTX2_VA_T  0xA029463B8ull
+#define NP2K_LOW_VA_T   0x50000000ull   /* low cached RAM  0x40000000..0x80000000 */
+#define NP2K_HIGH_VA_T  0xE10000000ull  /* high cached DDR 0xC40000000..0xF00000000 */
+#define NP2K_PRI_VA_T   0x900000000ull  /* primary DDR     0x840000000..0xB00000000 */
 
 const uint8_t *z8p_test_np2k_map(uint64_t va)
 {
@@ -120,6 +127,18 @@ const uint8_t *z8p_test_np2k_map(uint64_t va)
     if (va >= NP2K_CTX2_VA_T &&
         va < NP2K_CTX2_VA_T + sizeof(g_np2k_ctx2)) {
         return g_np2k_ctx2 + (va - NP2K_CTX2_VA_T);
+    }
+    if (va >= NP2K_LOW_VA_T &&
+        va < NP2K_LOW_VA_T + sizeof(g_np2k_low)) {
+        return g_np2k_low + (va - NP2K_LOW_VA_T);
+    }
+    if (va >= NP2K_HIGH_VA_T &&
+        va < NP2K_HIGH_VA_T + sizeof(g_np2k_high)) {
+        return g_np2k_high + (va - NP2K_HIGH_VA_T);
+    }
+    if (va >= NP2K_PRI_VA_T &&
+        va < NP2K_PRI_VA_T + sizeof(g_np2k_pri)) {
+        return g_np2k_pri + (va - NP2K_PRI_VA_T);
     }
     g_np2k_bad_va = va;
     return NULL;
@@ -7195,7 +7214,218 @@ static void np2k_setup_v2(void)
     np2k_put16(s + 0x38u, 256u);
 }
 
-static void test_rel0466_dual_hooks(void)
+/* 04.67: build a private ctx -> frame -> cfg chain inside one aperture. */
+static void np2k_chain_in(uint8_t *buf, uint64_t base, uint32_t mode,
+                          uint32_t mask)
+{
+    memset(buf, 0, 0x8000u);
+    np2k_put64(buf + 0x0058u, base + 0x1000ull);          /* ctx+0x58 */
+    np2k_put64(buf + 0x1000u + 0x09E0u, base + 0x3000ull);/* frame+0x9E0 */
+    put32le(buf + 0x3000u + 0x2C94u, mode);               /* cfg+0x2C94 */
+    put32le(buf + 0x0028u, mask);                         /* ctx+0x28 */
+}
+
+static void test_rel0467_cal_apertures(void)
+{
+    z8p_control_t *c = z8p_get_control();
+    z8p_np2k_dual_t *d = &c->np2k_dual;
+    uint8_t *x = g_np2k_ctx;
+    uint8_t *a = g_np2k_arena;
+    uint64_t bases[3] = { NP2K_LOW_VA_T, NP2K_PRI_VA_T, NP2K_HIGH_VA_T };
+    uint64_t ptrs[3] = { 0x50000000ull, 0x900000000ull, 0xE19421800ull };
+    uint8_t *bufs[3] = { g_np2k_low, g_np2k_pri, g_np2k_high };
+    uint32_t i, m0;
+
+    memset(z8p_test_control, 0, 16384u);
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    c->cntfrq = 1000000000ull;
+    np2k_setup_v2();
+    c->r16.lv_on = 1u;
+
+    /* ---------------- H1 accepts ALL THREE real-Z8 RAM apertures ------- */
+    for (i = 0u; i < 3u; i++) {
+        np2k_chain_in(bufs[i], bases[i], 2u, 0x703u);
+        np2k_put64(x + 0x000u, ptrs[i]);
+        memset(d, 0, sizeof(*d));
+        z8p_h1_safe_launch(bases[i], NP2K_FRAME_VA_T);
+        CHECK(d->h1_hits == 1u && d->h1_fail_mask == 0u &&
+              d->h1_launch_1f == 1u && d->h1_launch_20 == 0u &&
+              d->h1_last_ctx == bases[i] &&
+              d->h1_last_frame == bases[i] + 0x1000ull &&
+              d->h1_last_cfg == bases[i] + 0x3000ull &&
+              d->np2k_ptr0 == ptrs[i] &&
+              d->np2k_0x1d_loaded == 1u &&
+              d->stream_w == 384u && d->stream_h == 256u &&
+              *(uint32_t *)(void *)(bufs[i] + 0x28u) == 0x713u,
+              "H1 aperture %u ctx=0x%llx mask=0x%x fail=0x%x",
+              i, (unsigned long long)bases[i],
+              *(uint32_t *)(void *)(bufs[i] + 0x28u), d->h1_fail_mask);
+    }
+
+    /* ---------------- H1 rejects MMIO with exact fail bits ------------- */
+    np2k_chain_in(g_np2k_low, NP2K_LOW_VA_T, 2u, 0x703u);
+    np2k_put64(x + 0x000u, 0x50000000ull);
+    m0 = *(uint32_t *)(void *)(g_np2k_low + 0x28u);
+    memset(d, 0, sizeof(*d));
+    z8p_h1_safe_launch(0x10000000ull, NP2K_FRAME_VA_T);
+    CHECK(d->h1_fail_mask == Z8P_NP2K_H1_FAIL_CTX &&
+          d->h1_last_ctx == 0x10000000ull &&
+          d->h1_hits == 1u,
+          "H1 MMIO ctx fail=0x%x last=0x%llx", d->h1_fail_mask,
+          (unsigned long long)d->h1_last_ctx);
+    memset(d, 0, sizeof(*d));
+    z8p_h1_safe_launch(0xB8000000ull, NP2K_FRAME_VA_T);
+    CHECK(d->h1_fail_mask == Z8P_NP2K_H1_FAIL_CTX &&
+          d->h1_last_ctx == 0xB8000000ull,
+          "H1 MMIO 0xB8000000 ctx fail=0x%x", d->h1_fail_mask);
+
+    memset(d, 0, sizeof(*d));
+    z8p_h1_safe_launch(NP2K_LOW_VA_T, 0xB8000000ull);
+    CHECK(d->h1_fail_mask == Z8P_NP2K_H1_FAIL_X21 &&
+          d->h1_last_ctx == NP2K_LOW_VA_T,
+          "H1 MMIO x21 fail=0x%x", d->h1_fail_mask);
+
+    memset(d, 0, sizeof(*d));
+    np2k_put64(g_np2k_low + 0x0058u, 0x10000000ull);
+    z8p_h1_safe_launch(NP2K_LOW_VA_T, NP2K_FRAME_VA_T);
+    CHECK(d->h1_fail_mask == Z8P_NP2K_H1_FAIL_FRAME &&
+          d->h1_last_frame == 0x10000000ull &&
+          d->h1_last_ctx == NP2K_LOW_VA_T,
+          "H1 MMIO frame fail=0x%x frame=0x%llx", d->h1_fail_mask,
+          (unsigned long long)d->h1_last_frame);
+
+    memset(d, 0, sizeof(*d));
+    np2k_chain_in(g_np2k_low, NP2K_LOW_VA_T, 2u, 0x703u);
+    np2k_put64(g_np2k_low + 0x1000u + 0x09E0u, 0xB8000000ull);
+    z8p_h1_safe_launch(NP2K_LOW_VA_T, NP2K_FRAME_VA_T);
+    CHECK(d->h1_fail_mask == Z8P_NP2K_H1_FAIL_CFG &&
+          d->h1_last_cfg == 0xB8000000ull &&
+          d->h1_last_frame == NP2K_LOW_VA_T + 0x1000ull,
+          "H1 MMIO cfg fail=0x%x cfg=0x%llx", d->h1_fail_mask,
+          (unsigned long long)d->h1_last_cfg);
+
+    memset(d, 0, sizeof(*d));
+    np2k_chain_in(g_np2k_high, NP2K_HIGH_VA_T, 5u, 0x721u);
+    c->r16.lv_on = 0u;
+    z8p_h1_safe_launch(NP2K_HIGH_VA_T, NP2K_FRAME_VA_T);
+    CHECK(d->h1_fail_mask == Z8P_NP2K_H1_FAIL_LV_OFF &&
+          *(uint32_t *)(void *)(g_np2k_high + 0x28u) == 0x721u,
+          "H1 LV-off fail=0x%x", d->h1_fail_mask);
+    c->r16.lv_on = 1u;
+
+    memset(d, 0, sizeof(*d));
+    np2k_put64(x + 0x000u, 0x10000000ull);
+    z8p_h1_safe_launch(NP2K_HIGH_VA_T, NP2K_FRAME_VA_T);
+    CHECK(d->h1_fail_mask == Z8P_NP2K_H1_FAIL_PTR0_BAD &&
+          d->h1_last_ctx == NP2K_HIGH_VA_T &&
+          *(uint32_t *)(void *)(g_np2k_high + 0x28u) == 0x721u,
+          "H1 bad ptr0 fail=0x%x", d->h1_fail_mask);
+    /* The three accepted ptr0 apertures (0xE19421800 was the live C 4.66
+     * value) plus the low-RAM one are all reflected verbatim. */
+    CHECK(d->np2k_ptr0 == 0x10000000ull, "H1 ptr0 snapshot=0x%llx",
+          (unsigned long long)d->np2k_ptr0);
+    (void)m0;
+
+    /* ---------------- H2 diagnostics: cadence, hist, peak, latch ------ */
+    np2k_setup_v2();
+    c->r16.lv_on = 1u;
+    memset(d, 0, sizeof(*d));
+    z8p_test_cv = 1000u;
+    np2k_put16(a + 0xA00u, 6u);
+    for (i = 0u; i < 6u; i++) np2k_fill_box12(a + 0xB00u + 12u * i, i, i);
+    z8p_h2_people_capture();
+    CHECK(d->last_1f_count == 6u && d->min_dt_1f_all == 0u &&
+          d->cls_hits_1f[0] == 1u && d->cls_hits_1f[5] == 1u &&
+          d->cls_hits_1f[6] == 0u && d->cls_hits_1f[9] == 0u &&
+          d->peak_score_1f == 805u,
+          "H2 first frame count=%u hist=%u/%u/%u peak=%u",
+          d->last_1f_count, d->cls_hits_1f[0], d->cls_hits_1f[5],
+          d->cls_hits_1f[6], d->peak_score_1f);
+
+    z8p_test_cv += 20000u;
+    np2k_put16(a + 0xA00u, 0u);
+    z8p_h2_people_capture();
+    CHECK(d->min_dt_1f_all == 20000u && d->last_1f_count == 6u,
+          "H2 all-frame cadence empty dt=%u cnt=%u", d->min_dt_1f_all,
+          d->last_1f_count);
+
+    z8p_test_cv += 10000u;
+    np2k_put16(a + 0xA00u, 1u);
+    np2k_fill_box12(a + 0xB00u, 9u, 9u);
+    z8p_h2_people_capture();
+    CHECK(d->last_1f_count == 6u &&
+          np2k_get16(d->last_1f_boxes[0] + 0u) == 10u &&
+          *(uint32_t *)(void *)(d->last_1f_boxes[0] + 8u) == 0u &&
+          d->cls_hits_1f[9] == 1u && d->peak_score_1f == 809u &&
+          d->min_dt_1f_all == 10000u,
+          "H2 richest latch cnt=%u box0x=%u cls0=%u hist9=%u peak=%u dt=%u",
+          d->last_1f_count, np2k_get16(d->last_1f_boxes[0] + 0u),
+          *(uint32_t *)(void *)(d->last_1f_boxes[0] + 8u),
+          d->cls_hits_1f[9], d->peak_score_1f, d->min_dt_1f_all);
+
+    d->cls_hits_1f[9] = 255u;
+    z8p_test_cv += 10000u;
+    np2k_put16(a + 0xA00u, 1u);
+    z8p_h2_people_capture();
+    CHECK(d->cls_hits_1f[9] == 255u && d->last_1f_count == 6u,
+          "H2 histogram saturation=%u", d->cls_hits_1f[9]);
+
+    z8p_test_cv += 10000u;
+    np2k_put16(a + 0xA00u, 6u);
+    for (i = 0u; i < 6u; i++) {
+        np2k_fill_box12(a + 0xB00u + 12u * i, 100u + i, i);
+    }
+    z8p_h2_people_capture();
+    CHECK(d->last_1f_count == 6u &&
+          np2k_get16(d->last_1f_boxes[0] + 0u) == 110u,
+          "H2 equal-count refresh cnt=%u box0x=%u", d->last_1f_count,
+          np2k_get16(d->last_1f_boxes[0] + 0u));
+
+    /* ---------------- H3 diagnostics --------------------------------- */
+    memset(d, 0, sizeof(*d));
+    z8p_test_cv = 1000u;
+    np2k_put16(a + 0xC00u, 5u);
+    for (i = 0u; i < 5u; i++) np2k_fill_box12(a + 0xD00u + 12u * i, i, i);
+    z8p_h3_bird_capture();
+    CHECK(d->last_20_count == 5u && d->min_dt_20_all == 0u &&
+          d->cls_hits_20[0] == 1u && d->cls_hits_20[4] == 1u &&
+          d->cls_hits_20[5] == 0u && d->cls_hits_20[7] == 0u &&
+          d->peak_score_20 == 804u,
+          "H3 first frame count=%u hist=%u/%u peak=%u",
+          d->last_20_count, d->cls_hits_20[0], d->cls_hits_20[4],
+          d->peak_score_20);
+
+    z8p_test_cv += 25000u;
+    np2k_put16(a + 0xC00u, 0u);
+    z8p_h3_bird_capture();
+    CHECK(d->min_dt_20_all == 25000u && d->last_20_count == 5u,
+          "H3 all-frame cadence empty dt=%u cnt=%u", d->min_dt_20_all,
+          d->last_20_count);
+
+    z8p_test_cv += 10000u;
+    np2k_put16(a + 0xC00u, 1u);
+    np2k_fill_box12(a + 0xD00u, 7u, 7u);
+    z8p_h3_bird_capture();
+    CHECK(d->last_20_count == 5u &&
+          np2k_get16(d->last_20_boxes[0] + 0u) == 10u &&
+          d->cls_hits_20[7] == 1u && d->peak_score_20 == 807u &&
+          d->min_dt_20_all == 10000u,
+          "H3 richest latch cnt=%u box0x=%u hist7=%u peak=%u dt=%u",
+          d->last_20_count, np2k_get16(d->last_20_boxes[0] + 0u),
+          d->cls_hits_20[7], d->peak_score_20, d->min_dt_20_all);
+    d->cls_hits_20[7] = 255u;
+    z8p_test_cv += 10000u;
+    np2k_put16(a + 0xC00u, 1u);
+    z8p_h3_bird_capture();
+    CHECK(d->cls_hits_20[7] == 255u && d->last_20_count == 5u,
+          "H3 histogram saturation=%u", d->cls_hits_20[7]);
+
+    printf("R0467 cal PASS H1 3 RAM apertures + exact MMIO fail bits, "
+           "H2/H3 all-frame cadence + class histograms + peak scores + "
+           "richest-frame latch\n");
+}
+
+static void test_rel0467_cal_hooks(void)
 {
     z8p_control_t *c = z8p_get_control();
     z8p_np2k_dual_t *d = &c->np2k_dual;
@@ -7466,7 +7696,7 @@ static void test_rel0466_dual_hooks(void)
     CHECK(st->writes == 0u && g_card_fs_calls == calls0,
           "v2 wrote without live data");
 
-    printf("R0466 dual PASS H1@0x40FEBA20 native-mask, H2/H3 ELF3-only 12B->16B "
+    printf("R0467 cal PASS H1@0x40FEBA20 native-mask, H2/H3 ELF3-only 12B->16B "
            "capture + IPU-untouched + UI-zero + non-empty latch, Z8BRNP2K.BIN v2 CRC32\n");
     g_card_fs_calls = 0u;
 }
@@ -7540,7 +7770,8 @@ int main(int argc, char **argv)
     test_rel0464_type_agnostic_people();
     test_rel0464_real_land5_e2e();
     test_rel0464_ppl_probe();
-    test_rel0466_dual_hooks();
+    test_rel0467_cal_apertures();
+    test_rel0467_cal_hooks();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();
@@ -7603,7 +7834,8 @@ int main(int argc, char **argv)
     test_rel0464_type_agnostic_people();
     test_rel0464_real_land5_e2e();
     test_rel0464_ppl_probe();
-    test_rel0466_dual_hooks();
+    test_rel0467_cal_apertures();
+    test_rel0467_cal_hooks();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();

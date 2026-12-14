@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Independent 04.66.00 (`C 4.66`) Dual-Skeleton NP2K package audit.
+"""Independent 04.67.00 (`C 4.67`) calibrated dual-skeleton NP2K audit.
 
 Re-derives every release, contract, hook, cave, sanitizer, and embedded qdata
-invariant directly from `dist-probe-0466-np2k-dual/Z_8_0466.bin`, official
+invariant directly from `dist-probe-0467-np2k-cal/Z_8_0467.bin`, official
 `Z_8_0311.bin`, and proven real-Z8 base `Z_8_0464.bin`.
 """
 from __future__ import annotations
@@ -29,10 +29,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0466-np2k-dual" / "Z_8_0466.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0466-np2k-dual" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0466-np2k-dual" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0466-np2k-dual" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0467-np2k-cal" / "Z_8_0467.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0467-np2k-cal" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0467-np2k-cal" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0467-np2k-cal" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -40,11 +40,11 @@ OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
 
-BUILD_DIR = HERE.parent / "build_rel0466_np2k_dual"
+BUILD_DIR = HERE.parent / "build_rel0467_np2k_cal"
 PROBE_BIN = BUILD_DIR / "z8_probe_linked.bin"
 PROBE_LINK = BUILD_DIR / "z8_probe_link.json"
-PROBE_ASM = BUILD_DIR / "stage_rel0466_np2k_dual_asm_audit.json"
-PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0466_np2k_dual_link_audit.json"
+PROBE_ASM = BUILD_DIR / "stage_rel0467_np2k_cal_asm_audit.json"
+PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0467_np2k_cal_link_audit.json"
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_link.json"
 
@@ -63,9 +63,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "04.66.00"
-PUBLIC = "04.66"
-EG_NAME = "eg2070_046600.bi"
+IDENTITY = "04.67.00"
+PUBLIC = "04.67"
+EG_NAME = "eg2070_046700.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -76,7 +76,73 @@ SLIM_BYTES = 41096
 VETO_BYTES = 23488
 EXPECTED_OFFICIAL_SHA = "d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96"
 EXPECTED_0464_SHA = "df51d5fdd7fc7d0258ec3116d2195f89e14f733619fefab58d938b4319232ab8"
+EXPECTED_PEOPLE_SHA = "7bbef8776c02d1a8b8c287b0991b7769134e08210fbd9a23ef36774be08ef1cb"
+EXPECTED_BIRD_SHA = "f3bcf0e6ca2003a7e3645a23443d6a15b1521d0dbe75e7510956e8aec5c6eaeb"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
+
+# ---- 04.67 ELF3 post-process calibration tables (independent copy) --------
+ELF3_OFF = 0x01635120
+ELF3_LOADER_VA = 0x40C91FC8
+ANI_ANCHOR_OFF = 0x01A72ED4
+ANI_EFF_OFF = 0x01A72EE8
+ANI_REF_OFF = 0x01A72EFC
+ANI_THR_OFF = 0x01A72F10
+ANI_CV_OFF = 0x01A72F1C
+ANI_CVIDX_OFF = 0x01A7EA9C
+VEH_ANCHOR_OFF = 0x01A7EAB4
+VEH_EFF_OFF = 0x01A7EAC8
+VEH_REF_OFF = 0x01A7EAD8
+VEH_THR_OFF = 0x01A7EAE8
+VEH_CV_OFF = 0x01A7EAF4
+VEH_CVIDX_OFF = 0x01A9DEF4
+ANI_CV_BYTES = 48_000
+VEH_CV_BYTES = 128_000
+ANI_ANCHOR_STOCK = bytes.fromhex("070007003c003c00a0008c00c800c800")
+ANI_EFF_STOCK = bytes.fromhex(
+    "ad03ad032103210321032103ad03ad0321032103")
+ANI_REF_STOCK = bytes.fromhex(
+    "2c012c012c012c012c012c012c012c012c012c01")
+ANI_THR_STOCK = bytes.fromhex("9a99993e0000003fcdcc4c3f")
+ANI_CVIDX_STOCK = bytes.fromhex(
+    "120012060101130101071307000200030004000500080009")
+VEH_ANCHOR_STOCK = bytes.fromhex("0b000b00230023005a005a00af00af00")
+VEH_EFF_STOCK = bytes.fromhex("d503d503d503d503d503d503d503d503")
+VEH_REF_STOCK = bytes.fromhex("2c012c012c012c012c012c012c012c01")
+VEH_THR_STOCK = ANI_THR_STOCK
+VEH_CVIDX_STOCK = bytes.fromhex(
+    "0000010012001300000101011201130100020102120213020003010312031303"
+    "0004010412041304000501051205130500060106120613060007010712071307")
+ANI_EFF_NEW = struct.pack("<10H", *([250] * 10))
+ANI_REF_NEW = struct.pack("<10H", *([200] * 10))
+ANI_THR_NEW = struct.pack("<3f", 0.20, 0.25, 0.70)
+ANI_CVIDX_NEW = bytes((
+    0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x02,
+    0x00, 0x03, 0x00, 0x04, 0x01, 0x05, 0x01, 0x06,
+    0x00, 0x07, 0x00, 0x08, 0x01, 0x09, 0x12, 0x09,
+))
+VEH_EFF_NEW = struct.pack("<8H", *([280] * 8))
+VEH_REF_NEW = struct.pack("<8H", *([200] * 8))
+VEH_THR_NEW = struct.pack("<3f", 0.22, 0.28, 0.70)
+_CV_ROW = b"".join(struct.pack("<f", m / 1000.0) for m in range(1000))
+ANI_CV_NEW = _CV_ROW * 12
+VEH_CV_NEW = _CV_ROW * 32
+ELF3_TABLES = (
+    ("ANI ClassEffectiveTh_Table", ANI_EFF_OFF, ANI_EFF_STOCK, ANI_EFF_NEW),
+    ("ANI ClassReferenceTh_Table", ANI_REF_OFF, ANI_REF_STOCK, ANI_REF_NEW),
+    ("ANI Threshold_Table", ANI_THR_OFF, ANI_THR_STOCK, ANI_THR_NEW),
+    ("ANI Cv_Table", ANI_CV_OFF, None, ANI_CV_NEW),
+    ("ANI CvIndex_Table", ANI_CVIDX_OFF, ANI_CVIDX_STOCK, ANI_CVIDX_NEW),
+    ("VEH ClassEffectiveTh_Table", VEH_EFF_OFF, VEH_EFF_STOCK, VEH_EFF_NEW),
+    ("VEH ClassReferenceTh_Table", VEH_REF_OFF, VEH_REF_STOCK, VEH_REF_NEW),
+    ("VEH Threshold_Table", VEH_THR_OFF, VEH_THR_STOCK, VEH_THR_NEW),
+    ("VEH Cv_Table", VEH_CV_OFF, None, VEH_CV_NEW),
+)
+ELF3_UNTOUCHED = (
+    ("ANI AnchorBox_Table", ANI_ANCHOR_OFF, ANI_ANCHOR_STOCK),
+    ("VEH AnchorBox_Table", VEH_ANCHOR_OFF, VEH_ANCHOR_STOCK),
+    ("VEH CvIndex_Table", VEH_CVIDX_OFF, VEH_CVIDX_STOCK),
+)
+ELF3_SPANS = tuple((off, off + len(new)) for _n, off, _s, new in ELF3_TABLES)
 
 REV_BRAKE_VA = 0x40E0EB30
 HOOKS = (
@@ -196,7 +262,7 @@ def audit_qdata_slot(slot_bytes: bytes, expected_convs: int, stock_path: pathlib
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0466_np2k_dual_verify.json")
+                    default=HERE / "stage_rel0467_np2k_cal_verify.json")
     ap.add_argument("--firmware", type=pathlib.Path, default=FINAL)
     args = ap.parse_args()
 
@@ -214,7 +280,7 @@ def main() -> int:
     pkg = open_lax(raw)
     eg = pkg.eg
     check("eg_bytes_81807711", len(eg) == EG_LEN, len(eg))
-    check("eg_name_eg2070_046600_bi", pkg.modules[2]["name"] == EG_NAME,
+    check("eg_name_eg2070_046700_bi", pkg.modules[2]["name"] == EG_NAME,
           pkg.modules[2]["name"])
     check("identity_runtime_04_66_00",
           eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
@@ -241,8 +307,8 @@ def main() -> int:
     )
     check("outer_all_module_crc_and_sha", mod_ok)
 
-    # Public display version "04.66" (C 4.66)
-    check("public_version_words_04_66",
+    # Public display version "04.67" (C 4.67)
+    check("public_version_words_04_67",
           eg[PUB_VER_OFF:PUB_VER_END] == public_words(PUBLIC),
           eg[PUB_VER_OFF:PUB_VER_END].hex())
 
@@ -253,6 +319,41 @@ def main() -> int:
     base_raw = BASE_0464.read_bytes()
     check("base_0464_sha", sha(base_raw) == EXPECTED_0464_SHA)
     base_eg = open_lax(base_raw).eg
+
+    # ---- 04.67 ELF3 post-process table calibration ---------------------
+    check("elf3_magic", eg[ELF3_OFF:ELF3_OFF + 4] == b"\x7fELF")
+    check("elf3_machine_f5",
+          struct.unpack_from("<H", eg, ELF3_OFF + 18)[0] == 0xF5,
+          hex(struct.unpack_from("<H", eg, ELF3_OFF + 18)[0]))
+    ldr = ELF3_LOADER_VA - BASE_VA
+    check("elf3_loader_site_identical_official",
+          eg[ldr:ldr + 0x40] == official_eg[ldr:ldr + 0x40])
+    stock_ref_ok = all(
+        bytes(official_eg[off:off + len(stock)]) == stock
+        for _n, off, stock, _new in ELF3_TABLES if stock is not None)
+    check("elf3_stock_reference_matches_official", stock_ref_ok)
+    elf3_records = {}
+    for name, off, stock, new in ELF3_TABLES:
+        got = bytes(eg[off:off + len(new)])
+        check("elf3_" + name.lower().replace(" ", "_") + "_exact",
+              got == new, {"eg_offset": hex(off), "bytes": len(new),
+                           "sha256": sha(got)})
+        if stock is not None:
+            check("elf3_stock_" + name.lower().replace(" ", "_"),
+                  bytes(base_eg[off:off + len(stock)]) == stock)
+        elf3_records[name] = {"eg_offset": hex(off), "bytes": len(new),
+                              "sha256": sha(got), "exact": got == new}
+    for name, off, stock in ELF3_UNTOUCHED:
+        check("elf3_untouched_" + name.lower().replace(" ", "_"),
+              bytes(eg[off:off + len(stock)]) == stock)
+    check("elf3_ani_cv_stock_endpoints",
+          struct.unpack_from("<I", base_eg, ANI_CV_OFF)[0] == 0x3A7DC161 and
+          struct.unpack_from("<I", base_eg, ANI_CV_OFF + ANI_CV_BYTES - 4)[0] ==
+          0x3F7C6562)
+    check("elf3_veh_cv_stock_endpoints",
+          struct.unpack_from("<I", base_eg, VEH_CV_OFF)[0] == 0x3C23DB3C and
+          struct.unpack_from("<I", base_eg, VEH_CV_OFF + VEH_CV_BYTES - 4)[0] ==
+          0x3F800000)
 
     c_off = verify_contract(official_eg, eg, FEATURES)
     check("contract_vs_official_03_11", c_off.get("status") == "PASS", c_off.get("status"))
@@ -278,7 +379,17 @@ def main() -> int:
         (RUNTIME_ID_OFF, RUNTIME_ID_OFF + 8),
         (PUB_VER_OFF, PUB_VER_END),
         (TRAILER_ID_OFF, EG_LEN),
-    ] + [(va - BASE_VA, va - BASE_VA + 4) for va, _k, _s in HOOKS]
+    ] + [(va - BASE_VA, va - BASE_VA + 4) for va, _k, _s in HOOKS] \
+      + list(ELF3_SPANS)
+    # Adjacent allowed spans (the 04.67 ELF3 tables are contiguous) must be
+    # merged before the contiguous-diff-run containment test below.
+    merged_spans = []
+    for a, z in sorted(allowed_spans):
+        if merged_spans and a <= merged_spans[-1][1]:
+            merged_spans[-1] = (merged_spans[-1][0],
+                                max(merged_spans[-1][1], z))
+        else:
+            merged_spans.append((a, z))
     stray = []
     i = 0
     while i < EG_LEN:
@@ -286,7 +397,7 @@ def main() -> int:
             j = i
             while j < EG_LEN and eg[j] != base_eg[j]:
                 j += 1
-            if not any(i >= a and j <= z for a, z in allowed_spans):
+            if not any(i >= a and j <= z for a, z in merged_spans):
                 stray.append((hex(i), hex(j)))
             i = j
         else:
@@ -333,13 +444,17 @@ def main() -> int:
     )
     check("retired_and_stock_sites_untouched", stock_ok)
 
-    # Embedded qdata slots extracted directly from Z_8_0466.bin
+    # Embedded qdata slots extracted directly from Z_8_0467.bin
     people_slot = eg[PEOPLE_OFF:PEOPLE_OFF + PEOPLE_BYTES]
     bird_slot = eg[BIRD_OFF:BIRD_OFF + BIRD_BYTES]
     p_ok, p_info = audit_qdata_slot(people_slot, PEOPLE_CONVS, STOCK_ANIMAL)
     b_ok, b_info = audit_qdata_slot(bird_slot, BIRD_CONVS, STOCK_VEHICLE)
     check("embedded_people_0x1f_qdata_valid", p_ok, p_info)
     check("embedded_bird_0x20_qdata_valid", b_ok, b_info)
+    check("embedded_people_sha_exact", p_info["sha256"] == EXPECTED_PEOPLE_SHA,
+          p_info["sha256"])
+    check("embedded_bird_sha_exact", b_info["sha256"] == EXPECTED_BIRD_SHA,
+          b_info["sha256"])
 
     # Audits + host/QEMU test evidence
     asm = json.loads(PROBE_ASM.read_text(encoding="utf-8"))
@@ -361,8 +476,8 @@ def main() -> int:
           get_blob(base_link, base_probe, "z8_probe_veto_blob", VETO_BYTES))
 
     for log_name, needle in (
-        ("host_test.log", "R0466 dual PASS"),
-        ("rel_host_test.log", "R0466 dual PASS"),
+        ("host_test.log", "R0467 cal PASS"),
+        ("rel_host_test.log", "R0467 cal PASS"),
         ("af_test.log", "failures=0 PASS"),
         ("rel_af_test.log", "failures=0 PASS"),
         ("p0_test.log", "failures=0 PASS"),
@@ -370,36 +485,51 @@ def main() -> int:
         ("rev_test.log", "failures=0 PASS"),
         ("neon_host_test.log", "max_abs_diff=0 failures=0 PASS"),
         ("neon_a64_test.log", "max_abs_diff=0 failures=0 PASS"),
+        ("np2k_selftest.log", "DIG1 block"),
     ):
         txt = (BUILD_DIR / log_name).read_text(errors="ignore")
         ok = (needle in txt and "AddressSanitizer" not in txt
               and "runtime error:" not in txt)
         check(f"suite_{log_name.replace('.', '_')}", ok)
 
+    host_dump = BUILD_DIR / "z8brnp2k_host.json"
+    if host_dump.exists():
+        hd = json.loads(host_dump.read_text(encoding="utf-8"))
+        check("host_np2k_dig1_present",
+              hd.get("diag", {}).get("present") is True and
+              hd.get("crc32", {}).get("ok") is True)
+    else:
+        check("host_np2k_dig1_present", False)
+
     # Manifest & packer_audit consistency
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0466.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0467.bin"]["sha256"] == sha(raw))
     check("manifest_qdata_sha_match",
           man["qdata"]["people_0x1f"]["sha256"] == p_info["sha256"]
           and man["qdata"]["bird_0x20"]["sha256"] == b_info["sha256"])
+    check("manifest_elf3_tables_match",
+          all(man["elf3"]["tables"][n]["new_sha256"] == r["sha256"]
+              for n, r in elf3_records.items()))
     check("packer_audit_match",
           pa["package_sha256"] == sha(raw)
           and pa["hook_count"] == 12
           and pa["second_cave_zero"] is True
+          and pa["elf3_tables_verified"] is True
           and pa["public_display_version"] == PUBLIC)
 
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0466-np2k-dual-verify/v1",
+        "schema": "z8-probe-0467-np2k-cal-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw), "identity": IDENTITY,
                     "eg_name": EG_NAME, "public_version": PUBLIC},
         "probe": {"bytes": len(probe), "sha256": sha(probe),
                   "spare_first_cave": PROBE_RESERVE - len(probe)},
         "qdata": {"people_0x1f": p_info, "bird_0x20": b_info},
+        "elf3": elf3_records,
         "hooks": hook_records,
         "passed": sum(1 for v in checks.values() if v["ok"]),
         "total": len(checks),
@@ -408,7 +538,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0466_DUAL verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0467_CAL verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("FAILED:", failed)

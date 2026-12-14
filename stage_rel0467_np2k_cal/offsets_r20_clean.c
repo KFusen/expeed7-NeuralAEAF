@@ -92,6 +92,20 @@ int main(int argc, char **argv)
     printf("dual_boxes_1f=%zu dual_boxes_20=%zu\n",
            offsetof(z8p_control_t, np2k_dual.last_1f_boxes),
            offsetof(z8p_control_t, np2k_dual.last_20_boxes));
+    printf("dual_h1_ctx=%zu dual_h1_frame=%zu dual_h1_cfg=%zu dual_h1_fail=%zu\n",
+           offsetof(z8p_control_t, np2k_dual.h1_last_ctx),
+           offsetof(z8p_control_t, np2k_dual.h1_last_frame),
+           offsetof(z8p_control_t, np2k_dual.h1_last_cfg),
+           offsetof(z8p_control_t, np2k_dual.h1_fail_mask));
+    printf("dual_min_dt_1f_all=%zu dual_min_dt_20_all=%zu dual_cls1f=%zu dual_cls20=%zu\n",
+           offsetof(z8p_control_t, np2k_dual.min_dt_1f_all),
+           offsetof(z8p_control_t, np2k_dual.min_dt_20_all),
+           offsetof(z8p_control_t, np2k_dual.cls_hits_1f),
+           offsetof(z8p_control_t, np2k_dual.cls_hits_20));
+    printf("dual_peak_1f=%zu dual_peak_20=%zu dual_diag_flags=%zu\n",
+           offsetof(z8p_control_t, np2k_dual.peak_score_1f),
+           offsetof(z8p_control_t, np2k_dual.peak_score_20),
+           offsetof(z8p_control_t, np2k_dual.diag_flags));
     printf("alignof_control=%zu alignof_b2=%zu\n", _Alignof(z8p_control_t), _Alignof(z8p_b2_state_t));
     printf("af=%zu\n", offsetof(z8p_control_t, af));
     printf("latest_live_result=%zu\n",

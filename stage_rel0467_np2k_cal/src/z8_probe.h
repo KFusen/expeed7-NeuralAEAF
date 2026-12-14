@@ -604,16 +604,18 @@ _Static_assert(sizeof(z8p_r19_state_t) == 240u,
                "R19 state must exactly replace the two dead bench records");
 
 /* ------------------------------------------------------------------ */
-/* 04.66.00 H1/H2/H3 dual-skeleton concurrent state                     */
+/* 04.67.00 H1/H2/H3 calibrated dual-skeleton state + diagnostics       */
 /* ------------------------------------------------------------------ */
 /* The 9 inherited hooks, the AF pipeline, b2p and every proven control
- * offset are kept bit-identical.  The three new hooks need 640 bytes of
- * persistent state (counters, calibrated thresholds, and the full 16 x 16 B
- * 0x1F/0x20 skeleton boxes).  It is overlaid on the retired Stage 5A boot
- * preview / legacy result-ring telemetry window at 416..1128: that window is
- * exactly 712 bytes and is no longer written by 04.66 firmware (the dual
- * state replaces it).  `Z8P_DUAL_STATE=0` keeps the legacy host suites
- * byte-compatible; firmware and the dedicated dual suite set it to 1. */
+ * offset are kept bit-identical.  The three NP2K hooks need the full
+ * 712-byte (0x2C8) legacy overlay: counters, calibrated thresholds, the
+ * full 16 x 16 B 0x1F/0x20 skeleton boxes, and the 04.67 calibration
+ * diagnostics discovered from the real-Z8 C 4.66 `Z8BRNP2K.BIN` dump
+ * (H1 hits=533 but mode=0/ptr0=0/launch1f=0/launch20=0).  Extending the
+ * struct from 0x280 to exactly 0x2C8 keeps the union size unchanged, so
+ * every later control offset and sizeof(z8p_control_t) == 0x2000 stay
+ * bit-identical.  `Z8P_DUAL_STATE=0` keeps the legacy host suites
+ * byte-compatible; firmware and the dedicated suites set it to 1. */
 #ifndef Z8P_DUAL_STATE
 #define Z8P_DUAL_STATE 0
 #endif
@@ -650,9 +652,54 @@ typedef struct z8p_np2k_dual {
     uint64_t desc_20;                    /* 0x078 last validated desc 0x20 */
     uint8_t  last_1f_boxes[16][16];      /* 0x080 full 0x1F skeleton boxes */
     uint8_t  last_20_boxes[16][16];      /* 0x180 full 0x20 skeleton boxes */
-} z8p_np2k_dual_t;                       /* 0x280 = 640 B                 */
+    /* 04.67 real-Z8 calibration diagnostics.  H1 records the exact pointer
+     * chain and a per-guard failure bitmap even when it bails out, and H2/H3
+     * record true all-frame cadence, per-class hit histograms and peak box
+     * scores.  All of this lives in the union's former 72-byte tail, so the
+     * 712-byte overlay (and sizeof(z8p_control_t) == 0x2000) is unchanged. */
+    uint64_t h1_last_ctx;                /* 0x280 last ctx argument        */
+    uint64_t h1_last_frame;              /* 0x288 *(u64*)(ctx + 0x58)      */
+    uint64_t h1_last_cfg;                /* 0x290 *(u64*)(frame + 0x9E0)   */
+    volatile uint32_t h1_fail_mask;      /* 0x298 per-guard failure bitmap */
+    volatile uint32_t min_dt_1f_all;     /* 0x29C true min dt over ALL H2  */
+    volatile uint32_t min_dt_20_all;     /* 0x2A0 true min dt over ALL H3  */
+    volatile uint32_t last_h2_cv_lo;     /* 0x2A4 previous H2 hit tick     */
+    volatile uint32_t last_h3_cv_lo;     /* 0x2A8 previous H3 hit tick     */
+    uint8_t  cls_hits_1f[10];            /* 0x2AC People class 0..9 hits   */
+    uint8_t  cls_hits_20[8];             /* 0x2B6 Bird class 0..7 hits     */
+    uint16_t peak_score_1f;              /* 0x2BE max 0x1F box score       */
+    uint16_t peak_score_20;              /* 0x2C0 max 0x20 box score       */
+    uint16_t pad_diag;                   /* 0x2C2 reserved, always 0       */
+    volatile uint32_t diag_flags;        /* 0x2C4 runtime diagnostic bits  */
+} z8p_np2k_dual_t;                       /* 0x2C8 = 712 B = union slot     */
 
-_Static_assert(sizeof(z8p_np2k_dual_t) == 0x280u, "NP2K dual state layout");
+_Static_assert(sizeof(z8p_np2k_dual_t) == 0x2C8u, "NP2K dual state layout");
+_Static_assert(offsetof(z8p_np2k_dual_t, h1_last_ctx) == 0x280u,
+               "NP2K H1 ctx diagnostic offset");
+_Static_assert(offsetof(z8p_np2k_dual_t, h1_last_frame) == 0x288u,
+               "NP2K H1 frame diagnostic offset");
+_Static_assert(offsetof(z8p_np2k_dual_t, h1_last_cfg) == 0x290u,
+               "NP2K H1 cfg diagnostic offset");
+_Static_assert(offsetof(z8p_np2k_dual_t, h1_fail_mask) == 0x298u,
+               "NP2K H1 failure mask offset");
+_Static_assert(offsetof(z8p_np2k_dual_t, min_dt_1f_all) == 0x29Cu,
+               "NP2K H2 all-frame cadence offset");
+_Static_assert(offsetof(z8p_np2k_dual_t, min_dt_20_all) == 0x2A0u,
+               "NP2K H3 all-frame cadence offset");
+_Static_assert(offsetof(z8p_np2k_dual_t, last_h2_cv_lo) == 0x2A4u,
+               "NP2K H2 last hit offset");
+_Static_assert(offsetof(z8p_np2k_dual_t, last_h3_cv_lo) == 0x2A8u,
+               "NP2K H3 last hit offset");
+_Static_assert(offsetof(z8p_np2k_dual_t, cls_hits_1f) == 0x2ACu,
+               "NP2K People class histogram offset");
+_Static_assert(offsetof(z8p_np2k_dual_t, cls_hits_20) == 0x2B6u,
+               "NP2K Bird class histogram offset");
+_Static_assert(offsetof(z8p_np2k_dual_t, peak_score_1f) == 0x2BEu,
+               "NP2K 0x1F peak score offset");
+_Static_assert(offsetof(z8p_np2k_dual_t, peak_score_20) == 0x2C0u,
+               "NP2K 0x20 peak score offset");
+_Static_assert(offsetof(z8p_np2k_dual_t, diag_flags) == 0x2C4u,
+               "NP2K diagnostic flags offset");
 
 typedef struct z8p_control {
     uint32_t magic;
