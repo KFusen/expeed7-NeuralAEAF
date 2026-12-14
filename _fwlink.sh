@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Quick exact release-object compile+link (same flags as r20_clean_build.sh)
-# used only to discover the 04.62.00 probe size before the clean full build.
+# used only to discover the 04.63.00 probe size before the clean full build.
 set -eu
 cd "$(dirname "$0")"
-SRC=stage_rel0462_p1/src
-OUT=build_rel0462_p1
-STAGE=stage_rel0462_p1
+SRC=stage_rel0463_p1/src
+OUT=build_rel0463_p1
+STAGE=stage_rel0463_p1
 mkdir -p "$OUT"
 gcc -I"$SRC" -I../z8_fw_module -I../c_engine "$STAGE/offsets_r20_clean.c" \
   -o "$OUT/offsets_r20_clean"
@@ -70,15 +70,15 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt"
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0462_p1_asm_audit.json" > "$OUT/asm_audit.log"
+  --json "$OUT/stage_rel0463_p1_asm_audit.json" > "$OUT/asm_audit.log"
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0462_p1_link_audit.json" > "$OUT/link_audit.log"
-python3 - "$OUT/z8_probe_link.json" "$OUT/stage_rel0462_p1_asm_audit.json" <<'PY'
+  --json "$OUT/stage_rel0463_p1_link_audit.json" > "$OUT/link_audit.log"
+python3 - "$OUT/z8_probe_link.json" "$OUT/stage_rel0463_p1_asm_audit.json" <<'PY'
 import hashlib, json, sys
 link = json.load(open(sys.argv[1]))
 asm = json.load(open(sys.argv[2]))
-b = open('build_rel0462_p1/z8_probe_linked.bin','rb').read()
+b = open('build_rel0463_p1/z8_probe_linked.bin','rb').read()
 print("PROBE_BYTES=%d" % len(b))
 print("PROBE_SPARE=%d" % (0x20000 - len(b)))
 print("PROBE_SHA=%s" % hashlib.sha256(b).hexdigest())

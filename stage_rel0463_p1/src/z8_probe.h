@@ -248,13 +248,15 @@ static inline uint64_t z8p_skew_ticks(uint64_t f)
  * tripping the 25 ms shutter/burst backoff. */
 #define Z8P_ACTIVE_SLEEP_MS      1u
 #define Z8P_ACTIVE_SLOW_SLEEP_MS 25u
-/* 04.62.00 Fix #2: People cadence.  A real People (mode 0) frame that the
- * land5 task consumed runs the loop at Bird speed (1 ms), beating the Bird
- * path's ~11 ms end-to-end latency; a fresh mode 0 snapshot that yielded no
- * work (gen == land5_last_gen, an O(1) integer compare) polls at 4 ms; the
- * 100 ms idle sleep is used only after > 250 ms with no People frame. */
-#define Z8P_PEOPLE_ACTIVE_SLEEP_MS 1u
-#define Z8P_PEOPLE_WARM_SLEEP_MS   4u
+/* 04.63.00 Native-Eye Yield #3: People cadence.  A People frame for which
+ * SYNTH_P4 land5 ACTUALLY ran gets a fast 2 ms rescue cadence (and backs off
+ * to 25 ms when last_infer_us > 18 ms, exactly like Bird).  When Nikon
+ * already has an active native P4/P3 eye, or b2_g2_publish alone updated the
+ * EYE sample, the loop uses a quiet 12 ms warm poll so EXPEED 7 burst
+ * bandwidth is never starved.  The 100 ms idle sleep is used only after
+ * > 250 ms with no People frame. */
+#define Z8P_PEOPLE_ACTIVE_SLEEP_MS 2u
+#define Z8P_PEOPLE_WARM_SLEEP_MS   12u
 #define Z8P_PEOPLE_WARM_WINDOW_MS  250u
 #define Z8P_ACTIVE_SLOW_INFER_US 18000u
 #define Z8P_IDLE_SLEEP_MS        100u

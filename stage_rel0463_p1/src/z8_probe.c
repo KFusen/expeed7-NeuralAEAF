@@ -1227,7 +1227,7 @@ int z8p_card_write(const char *path, const uint8_t *buf, uint32_t len)
     return write_file(path, buf, len);
 }
 
-/* 04.62.00 Feature #5: dedicated 4 KiB portrait probe writer.
+/* 04.63.00 Feature #5: dedicated 4 KiB portrait probe writer.
  *
  * write_file() above stays compiled out for every legacy card log
  * (Z8P_CARD_LOGS_ENABLED == 0).  This tiny helper is the ONLY FAT32 emission
@@ -1242,7 +1242,7 @@ static void ppl_put32le(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)(v >> 24);
 }
 
-/* 04.62.00 Feature #5: dedicated 4 KiB portrait probe writer.
+/* 04.63.00 Feature #5: dedicated 4 KiB portrait probe writer.
  *
  * write_file() above stays compiled out for every legacy card log
  * (Z8P_CARD_LOGS_ENABLED == 0).  This is the ONLY FAT32 emission in the
@@ -1740,38 +1740,51 @@ static void z8p_slim_task(void *arg)
             /* Shadow People/Animal land5: no active Bird frame, so this is
              * the only owner of the CPU1 scratch on this iteration.
              *
-             * 04.62.00 Fix #2: real People work runs at the same 1 ms Bird
-             * cadence.  A fresh People snapshot that produced no new work
-             * (the land5 task's O(1) gen compare) polls at 4 ms for ~5 ms
-             * end-to-end eye latency; 100 ms sleep is reserved for a People
-             * stream that has been silent for > 250 ms.  BUG #2: real Z8
-             * People arrive mostly as `mode == 1, cls == 1`, so the warm
-             * window must consider people_snap[1] as well as people_snap[0]
-             * (only when that snapshot really is class 1 People). */
-            if (z8p_b2_people_task(c, 0u) != 0) {
-                sleep_ms = Z8P_PEOPLE_ACTIVE_SLEEP_MS;
-                z8p_ppl_count(Z8P_PPLC_FAST);
-            } else {
-                uint64_t sn_cv = c->b2p.people_snap[0].cv;
-                uint64_t now_cv, win, skew2;
-                /* BUG #2: take the newer of mode 0 and mode 1/class 1.  If
-                 * either snapshot is inside the 250 ms window the newer one
-                 * is too, so one age test covers both. */
-                if (c->b2p.people_snap[1].result[0x24] == 1u &&
-                    c->b2p.people_snap[1].cv > sn_cv) {
-                    sn_cv = c->b2p.people_snap[1].cv;
-                }
-                z8p_dmb();
-                now_cv = z8p_read_cv();
-                win = (f / 1000ull) * (uint64_t)Z8P_PEOPLE_WARM_WINDOW_MS;
-                skew2 = z8p_skew_ticks(f);
-                if (sn_cv != 0ull &&
-                    z8p_age_ok(now_cv, sn_cv, win, skew2) != 0) {
-                    sleep_ms = Z8P_PEOPLE_WARM_SLEEP_MS;
-                    z8p_ppl_count(Z8P_PPLC_WARM);
+             * 04.63.00 Native-Eye Yield #3: rc == 1 means land5 ACTUALLY ran
+             * (SYNTH_P4 rescue) -> 2 ms fast cadence, with the same >18 ms ->
+             * 25 ms RAW-burst backoff as Bird.  rc == 2 means only
+             * b2_g2_publish() updated the EYE sample (Nikon already has a
+             * native eye / Gear-2 only) -> quiet 12 ms warm poll.  A fresh
+             * no-work People snapshot also uses the 12 ms warm poll; the
+             * 100 ms idle sleep is reserved for a stream silent > 250 ms. */
+            {
+                int ppl_rc = z8p_b2_people_task(c, 0u);
+
+                if (ppl_rc == 1) {
+                    sleep_ms = (c->af.last_infer_us > Z8P_ACTIVE_SLOW_INFER_US)
+                                   ? Z8P_ACTIVE_SLOW_SLEEP_MS
+                                   : Z8P_PEOPLE_ACTIVE_SLEEP_MS;
+                    z8p_ppl_count(Z8P_PPLC_FAST);
                 } else {
-                    sleep_ms = Z8P_IDLE_SLEEP_MS;
-                    z8p_ppl_count(Z8P_PPLC_IDLE);
+                    int warm = (ppl_rc == 2) ? 1 : 0;
+
+                    if (warm == 0) {
+                        uint64_t sn_cv = c->b2p.people_snap[0].cv;
+                        uint64_t now_cv, win, skew2;
+                        /* BUG #2: take the newer of mode 0 and mode 1/class 1.
+                         * If either snapshot is inside the 250 ms window the
+                         * newer one is too, so one age test covers both. */
+                        if (c->b2p.people_snap[1].result[0x24] == 1u &&
+                            c->b2p.people_snap[1].cv > sn_cv) {
+                            sn_cv = c->b2p.people_snap[1].cv;
+                        }
+                        z8p_dmb();
+                        now_cv = z8p_read_cv();
+                        win = (f / 1000ull) *
+                              (uint64_t)Z8P_PEOPLE_WARM_WINDOW_MS;
+                        skew2 = z8p_skew_ticks(f);
+                        if (sn_cv != 0ull &&
+                            z8p_age_ok(now_cv, sn_cv, win, skew2) != 0) {
+                            warm = 1;
+                        }
+                    }
+                    if (warm != 0) {
+                        sleep_ms = Z8P_PEOPLE_WARM_SLEEP_MS;
+                        z8p_ppl_count(Z8P_PPLC_WARM);
+                    } else {
+                        sleep_ms = Z8P_IDLE_SLEEP_MS;
+                        z8p_ppl_count(Z8P_PPLC_IDLE);
+                    }
                 }
             }
         }
@@ -1788,7 +1801,7 @@ static void z8p_slim_task(void *arg)
          * runs every ~18 ms while a bird is active, so this is the required
          * ~25 ms cadence; it is zero-blocking and never touches the AF hooks. */
         (void)z8p_l2_adapt_poll(c);
-        /* 04.62.00 Feature #5: CPU1-only, burst-safe 4 KiB probe writer. */
+        /* 04.63.00 Feature #5: CPU1-only, burst-safe 4 KiB probe writer. */
         z8p_ppl_poll(c);
         z8p_sleep_ms(sleep_ms);
     }

@@ -82,24 +82,24 @@ HOOK6_SRC = HERE / "r20_clean_partB_hook7.S"
 START_SRC = HERE / "r20_clean_partB_start.S"
 SERVO_SRC = HERE / "src" / "stage_r21_servo.S"
 REV_SRC = HERE / "src" / "stage_r22_rev.S"
-MOCK_BIN = HERE.parent / "build_rel0462_p1" / "mock" / "z8_probe_linked.bin"
-MOCK_LINK = HERE.parent / "build_rel0462_p1" / "mock" / "z8_probe_link.json"
+MOCK_BIN = HERE.parent / "build_rel0463_p1" / "mock" / "z8_probe_linked.bin"
+MOCK_LINK = HERE.parent / "build_rel0463_p1" / "mock" / "z8_probe_link.json"
 L2_PARSER = HERE / "src" / "parse_l2af.py"
 AF_PARSER = HERE / "src" / "parse_z8br_af6b.py"
 B2_PARSER = HERE / "parse_b2p.py"
 CR1_SRC = HERE.parent / "real_z8_capture_04_crop_c4" / "Z8BR_CR1.BIN"
 CROP_X0 = 494
 CROP_Y0 = 288
-FIRMWARE = ROOT / "dist-probe-0462-p1" / "Z_8_0462.bin"
-MANIFEST = ROOT / "dist-probe-0462-p1" / "MANIFEST.json"
+FIRMWARE = ROOT / "dist-probe-0463-p1" / "Z_8_0463.bin"
+MANIFEST = ROOT / "dist-probe-0463-p1" / "MANIFEST.json"
 FW_BYTES = 99_051_117
 FW_SHA = ""   # validated against MANIFEST.json at run time
 PROBE_BYTES = 0
 PROBE_SHA = ""
 # Production (non-mock) release probe pinned by pack_r20_clean.py.
-PROD_PROBE_BYTES = 130_856
-PROD_PROBE_SHA = "3ad4bf8076ecd7e85fedfec3cb66f2f9bb783af8030d3c7cca101fc140efc601"
-PROD_PROBE_INSNS = 15_035
+PROD_PROBE_BYTES = 129_608
+PROD_PROBE_SHA = "2b95e73d2c9c6c47cff18bef3e16aa44acf3f5db2ca66f6be0f6a814508a407a"
+PROD_PROBE_INSNS = 14_716
 
 CONTROL_VA = 0xA101D4000
 STATUS_VA = 0xA1021A800
@@ -213,6 +213,8 @@ S = {
     "r462_e2e_pts": 1109, "r462_e2e_eye_center": 1110,
     "r462_e2e_vis": 1111, "r462_e2e_synth_pub": 1112,
     "r462_e2e_synth_app": 1113, "r462_e2e_trace_grad": 1114,
+    "r463_mode0_cls2": 1115, "r463_p4_recovery": 1116,
+    "r463_drift_clear": 1117, "r463_cadence": 1118,
     "p0_tcb_50": 911, "p0_tcb_live": 912, "p0_tcb_dead": 913,
     "p0_hb_live": 914, "p0_hb_frozen_dead": 915,
     "p0_lv_t9_keep": 918, "p0_lv_adapt_writes": 919,
@@ -837,8 +839,8 @@ def main() -> int:
     fw = FIRMWARE.read_bytes()
     if (len(fw) != FW_BYTES or
             sha(fw) != manifest["package"]["sha256"] or
-            manifest.get("identity") != "04.62.00"):
-        raise SystemExit("04.62.00 firmware identity mismatch")
+            manifest.get("identity") != "04.63.00"):
+        raise SystemExit("04.63.00 firmware identity mismatch")
     link = json.loads(MOCK_LINK.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     probe = MOCK_BIN.read_bytes()
@@ -881,8 +883,8 @@ def main() -> int:
     ]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True)
-    report = {"schema": "z8-probe-0462-p1-partB/v1",
-              "status": "FAIL", "stage": "REL0462_P1_PEOPLE_EYE", "part": "B"}
+    report = {"schema": "z8-probe-0463-p1-partB/v1",
+              "status": "FAIL", "stage": "REL0463_P1_PEOPLE_EYE", "part": "B"}
     guard = {"tripped": None}
     stop_guard = threading.Event()
     qlog = out / "qemu-debug.log"
@@ -1568,7 +1570,7 @@ def main() -> int:
                         "z8_probe_elf.disasm.txt")
         disasm_hits = []
         disasm_present = 0
-        build_dir = HERE.parent / "build_rel0462_p1"
+        build_dir = HERE.parent / "build_rel0463_p1"
         for name in disasm_names:
             p = build_dir / name
             if p.exists() and p.stat().st_size > 4_000:
@@ -1815,14 +1817,15 @@ def main() -> int:
             int(st["r458_eye_human"]) == 1 and
             int(st["r458_eye_bark"]) == 1 and
             int(st["r458_eye_flat"]) == 1)
-        checks["r458_no_p4_synth_p3"] = (
+        checks["r458_native_p3_eye_yields"] = (
             int(st["r458_p3_pub"]) == 1 and
             int(st["r458_p3_flags"]) == 1 and
             int(st["r458_p3_anchor"]) == 1 and
             int(st["r458_p3_eye"]) == 1)
-        checks["r458_synth_p4_12_bytes"] = int(st["r458_p4_bytes"]) == 1
+        checks["r458_native_p4_0byte_writeback"] = (
+            int(st["r458_p4_bytes"]) == 1)
         checks["r458_immediate_vis_refresh"] = int(st["r458_vis_refresh"]) == 1
-        checks["r458_path_a_relaxed_size"] = (
+        checks["r458_native_p4_recovery_and_drift_clear"] = (
             int(st["r458_path_a_grow"]) == 1 and
             int(st["r458_path_a_reject"]) == 1)
         checks["r458_no_p4_synth_p0"] = (
@@ -1832,7 +1835,7 @@ def main() -> int:
         checks["r458_hook7_people_center_x3"] = (
             int(st["r458_h7_people"]) == 1)
         checks["r458_hook7_bird_unchanged"] = int(st["r458_h7_bird"]) == 1
-        checks["r459_delta_refine_translation_invariant"] = (
+        checks["r459_native_p4_delta_no_write"] = (
             int(st["r459_delta_refine"]) == 1)
         checks["r459_delta_synth_translation_invariant"] = (
             int(st["r459_delta_synth"]) == 1)
@@ -1863,10 +1866,11 @@ def main() -> int:
         checks["r460_l5_scale_exact"] = (
             int(st["r460_l5_scale"]) == 1 and
             int(st["r460_l5_reject"]) == 1)
-        checks["r460_refine_p4_real_shape"] = (
+        checks["r460_native_p4_yield_no_write"] = (
             int(st["r460_refine_pub"]) == 1 and
             int(st["r460_refine_app"]) == 1)
-        checks["r460_refine_p4_mode1"] = int(st["r460_refine_mode1"]) == 1
+        checks["r460_native_p4_yield_mode1"] = (
+            int(st["r460_refine_mode1"]) == 1)
         checks["r460_p1_preview_width_215"] = int(st["r460_p1_215"]) == 1
         checks["r460_synth_p4_p1_body"] = (
             int(st["r460_synth_pub"]) == 1 and
@@ -1878,7 +1882,7 @@ def main() -> int:
         checks["r460_p0_over_p3_crop"] = int(st["r460_p0_priority"]) == 1
         checks["r460_early_trace_slot"] = int(st["r460_early_trace"]) == 1
         checks["r460_mode1_ppl_counter"] = int(st["r460_mode1_counter"]) == 1
-        checks["r461_people_type_agnostic_refine"] = (
+        checks["r461_people_type_agnostic_native_p4"] = (
             int(st["r461_refine_types"]) == 1)
         checks["r461_people_type_agnostic_synth"] = (
             int(st["r461_synth_types"]) == 1)
@@ -1899,6 +1903,14 @@ def main() -> int:
             int(st["r462_e2e_synth_app"]) == 1)
         checks["r462_real_l5_vis_trace_grads"] = (
             int(st["r462_e2e_trace_grad"]) == 1)
+        checks["r463_mode0_cls2_land5_zero"] = (
+            int(st["r463_mode0_cls2"]) == 1)
+        checks["r463_p4_recovery_clears_synth_flag"] = (
+            int(st["r463_p4_recovery"]) == 1)
+        checks["r463_drift_drop_clears_synth_flag"] = (
+            int(st["r463_drift_clear"]) == 1)
+        checks["r463_people_cadence_2_12_18_25"] = (
+            int(st["r463_cadence"]) == 1)
         checks["r20_highres_track"] = int(st["r20_track"]) == 1
         checks["r20_highres_prev_synth"] = int(st["r20_synth"]) == 3
         checks["r20_highres_step_ran"] = (int(st["r20_step"]) & 2) == 2

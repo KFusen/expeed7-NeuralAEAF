@@ -2,10 +2,10 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent
 FILES = [
-    ROOT / "stage_rel0462_p1/src/test_z8_probe_host.c",
-    ROOT / "stage_rel0462_p1/src/test_z8_probe_r20.c",
-    ROOT / "stage_rel0462_p1/src/test_z8_probe_af.c",
-    ROOT / "stage_rel0462_p1/r20_clean_partB_el1_stub.c",
+    ROOT / "stage_rel0463_p1/src/test_z8_probe_host.c",
+    ROOT / "stage_rel0463_p1/src/test_z8_probe_r20.c",
+    ROOT / "stage_rel0463_p1/src/test_z8_probe_af.c",
+    ROOT / "stage_rel0463_p1/r20_clean_partB_el1_stub.c",
 ]
 SUBS = [
     ("20 << 12", "1707"), ("18 << 12", "1536"), ("24 << 12", "2048"),

@@ -789,14 +789,15 @@ void z8p_b2_r20_frame(struct z8p_control *c, const uint8_t *result);
 int  z8p_b2_r20_apply(struct z8p_control *c, uint8_t *result);
 int  z8p_b2_land5_apply(struct z8p_control *c, uint8_t *result);
 
-/* Test-only: deterministic land5 eye selection / 45% clamp.  Returns 1 and
- * the full-res target when the gate and geometry pass, 0 otherwise. */
+/* Test-only: deterministic land5 eye selection.  Returns 1 and the full-res
+ * target when the gate and geometry pass, 0 otherwise.  Compiled only into
+ * the host / Part B harnesses (0 bytes in the release cave). */
+#if defined(Z8_PROBE_HOST_TEST) || defined(Z8_PROBE_PARTB_TEST)
 int z8p_b2_test_land5_target(const uint8_t *snap, const int32_t *pts,
                              uint32_t x0, uint32_t y0, uint32_t rw,
                              uint32_t rh, uint32_t *tx, uint32_t *ty,
                              uint32_t *p4w, uint32_t *p4h);
 
-#if defined(Z8_PROBE_HOST_TEST) || defined(Z8_PROBE_PARTB_TEST)
 struct z8p_control;
 /* Test-only exports of the anti-bark visibility gate and the CPU1 publish. */
 uint32_t z8p_b2_test_l5_eye_vis(const uint8_t *rgb, int32_t qx, int32_t qy,

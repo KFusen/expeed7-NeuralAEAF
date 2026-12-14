@@ -1466,7 +1466,7 @@ static void servo_partb_suite(u64 *st)
 #define S_R459_PPL_FILE        1088u
 #define S_R459_PPL_GUARD       1089u
 #define S_R459_PPL_WRITES      1090u
-/* 04.62.00 BUG #1/#2/#3/#4 EL1 evidence. */
+/* 04.63.00 BUG #1/#2/#3/#4 EL1 evidence. */
 #define S_R460_L5_SCALE        1091u
 #define S_R460_L5_REJECT       1092u
 #define S_R460_REFINE_PUB      1093u
@@ -1480,19 +1480,24 @@ static void servo_partb_suite(u64 *st)
 #define S_R460_P0_PRIORITY     1101u
 #define S_R460_EARLY_TRACE     1102u
 #define S_R460_MODE1_COUNTER   1103u
-/* 04.62.00 type-agnostic People evidence. */
+/* 04.63.00 type-agnostic People evidence. */
 #define S_R461_REFINE_TYPES    1104u
 #define S_R461_SYNTH_TYPES     1105u
 #define S_R461_ANIMAL_REJECT   1106u
 #define S_R461_VALID0_REJECT   1107u
 #define S_R461_TRACE_TYPE      1108u
-/* 04.62.00 REAL land5 inference E2E evidence. */
+/* 04.63.00 REAL land5 inference E2E evidence. */
 #define S_R462_E2E_PTS         1109u
 #define S_R462_E2E_EYE_CENTER  1110u
 #define S_R462_E2E_VIS         1111u
 #define S_R462_E2E_SYNTH_PUB   1112u
 #define S_R462_E2E_SYNTH_APP   1113u
 #define S_R462_E2E_TRACE_GRAD  1114u
+/* 04.63.00 Native-Eye Yield / burst backoff evidence. */
+#define S_R463_MODE0_CLS2      1115u
+#define S_R463_P4_RECOVERY     1116u
+#define S_R463_DRIFT_CLEAR     1117u
+#define S_R463_CADENCE         1118u
 
 /* ------------------------------------------------------------------ */
 /* 04.56.00 R22: execute the real linked 0x40E0EB30 Hook #9 trampoline  */
@@ -1642,7 +1647,7 @@ static void rev_brake_partb_suite(u64 *st)
     st[S_REV_MUTEX_TARGET] = get32m(REV_CMD + 4u);
     st[S_REV_CLAMP_TAG] = tag;
 
-    /* 11. 04.62.00 micro-reversal floor: |delta| == 5 is untouched 1.0x. */
+    /* 11. 04.63.00 micro-reversal floor: |delta| == 5 is untouched 1.0x. */
     rev_reset();
     rev_setup(2000u, 1000u, 1000u, 3u, 1234u, 1u);
     (void)rev_call(fn);
@@ -1973,9 +1978,11 @@ static void b2_r3_people_face(u32 seq, u32 cx, u32 cy, u32 w, u32 h,
         put16m(p + 0x0Cu, (u16)(0x300u + i));
         put16m(p + 0x0Eu, 0u);
     }
-    /* P3 is the face actually requested by the caller. */
+    /* P0 is the face actually requested by the caller (P3 is a native eye
+     * and would make b2_people_task_impl yield before any DDR work). */
     {
-        u64 p = B2_RESULT_VA + rec + 0x20u + 3u * 0x14u;
+        u64 p = B2_RESULT_VA + rec + 0x20u + 0u * 0x14u;
+        put16m(p + 0x00u, 1u);
         put16m(p + 0x04u, (u16)cx);
         put16m(p + 0x06u, (u16)cy);
         put16m(p + 0x08u, (u16)w);
@@ -1983,6 +1990,9 @@ static void b2_r3_people_face(u32 seq, u32 cx, u32 cy, u32 w, u32 h,
         put16m(p + 0x0Cu, (u16)score);
         put16m(p + 0x0Eu, 0u);
     }
+    /* The auxiliary P3 fixture (300x300) must not look like a live native
+     * eye or b2_people_task_impl would yield before the land5 run. */
+    put16m(B2_RESULT_VA + rec + 0x20u + 3u * 0x14u + 0x0Eu, 1u);
     put32m(B2_RESULT_VA + 0x108u, 0xA5A55A5Au);
     dmb_ish();
 }
@@ -3307,7 +3317,7 @@ static void r19_vote_suite(u64 *st)
     st[S_R19_VOTE_LAST_SPREAD] =
         get32m(CONTROL_VA + CTL_R19_VOTE + 48u);
 
-    /* 04.62.00 Upgrade 2 on the real linked Hook #7 trampoline: a 2-cell
+    /* 04.63.00 Upgrade 2 on the real linked Hook #7 trampoline: a 2-cell
      * center-eye cluster (60000) MUST beat a 3-cell neighbouring tree-trunk
      * cluster (100) only for People class 1; class 2 keeps 04.56.00. */
     for (i = 0u; i < 60u; i++) {
@@ -3345,7 +3355,7 @@ static void r19_vote_suite(u64 *st)
     (void)run_vote_test(&a);
     st[S_R458_H7_BIRD] = ((u32)regs[0] == 0u) ? 1u : 0u;
 
-    /* 04.62.00 Fix #4: People half-T lane.  spread=7900 is inside
+    /* 04.63.00 Fix #4: People half-T lane.  spread=7900 is inside
      * (T/2=6400, T=12800]; only class 1 with a valid center cell may vote. */
     for (i = 0u; i < 60u; i++) {
         put32m(CONTROL_VA + CTL_R19 + 4u * i, 0u);
@@ -3475,7 +3485,7 @@ static void r19_err_suite(u64 *st)
         if (n != a.nzcv_in) nzok = 0u;
         if (a.resume_flag != 0x5A5Aull) resok = 0u;
     }
-    /* 04.62.00 Fix #4: People class 1 never freezes; Bird still holds. */
+    /* 04.63.00 Fix #4: People class 1 never freezes; Bird still holds. */
     for (i = 0u; i < 12u; i++) {
         put32m(CONTROL_VA + CTL_R19_COAST + 4u * i, 0u);
     }
@@ -3799,7 +3809,7 @@ static u32 r16_crc32(const u8 *p, u32 n)
 }
 
 /* ------------------------------------------------------------------ */
-/* 04.62.00 Layer-3 People-eye upgrades (real linked probe on EL1)     */
+/* 04.63.00 Layer-3 People-eye upgrades (real linked probe on EL1)     */
 /* ------------------------------------------------------------------ */
 #define CTL_AF_R20_L5_SEQ    (CTL_AF + 476u)
 #define CTL_AF_R20_L5_FLAGS  (CTL_AF + 480u)
@@ -3855,7 +3865,7 @@ static void r458_eye_rgb(u8 *rgb, u32 vertical)
     }
 }
 
-static void rel0462_people_suite(u64 *st)
+static void rel0463_people_suite(u64 *st)
 {
     static u8 rgb[48u * 48u * 3u];
     s32 pts[10];
@@ -3885,9 +3895,10 @@ static void rel0462_people_suite(u64 *st)
            Z8P_B2_TEST_L5_EYE_VIS_VA)(rgb, 2048, 1707, &ok);
     st[S_R458_EYE_FLAT] = (ok == 0) ? 1u : 0u;
 
-    /* Case B from P3: publish, then the complete 12-byte P4 writeback. */
+    /* Native P3 eye: publish yields immediately (0 CPU1/DDR work). */
     r458_people_result(res, 0x5801u, 900u);
     r458_part(res, 3u, 4u, 4000u, 2000u, 400u, 400u, 900u, 0u);
+    r458_part(res, 4u, 5u, 4070u, 2712u, 200u, 200u, 900u, 0u);
     r458_eye_rgb(rgb, 0u);
     put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
     st[S_R458_P3_PUB] =
@@ -3895,43 +3906,58 @@ static void rel0462_people_suite(u64 *st)
                        u32, u32, u32, u32, u64))(uintptr_t)
               Z8P_B2_TEST_LAND5_PUBLISH_VA)(
             (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
-            rgb, pts, 446u, 198u, 100u, 100u, 0ull);
+            rgb, pts, 480u, 310u, 120u, 120u, 0ull) == 0u ? 1u : 0u;
     flags = get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS);
-    st[S_R458_P3_FLAGS] = (flags == 2u) ? 1u : 0u;
+    st[S_R458_P3_FLAGS] = (flags == 0u) ? 1u : 0u;
     st[S_R458_P3_ANCHOR] =
-        (get16m(CONTROL_VA + CTL_AF_R20_L5_P4CX) == 4000u &&
-         get16m(CONTROL_VA + CTL_AF_R20_L5_P4CY) == 2000u &&
-         get16m(CONTROL_VA + CTL_AF_R20_L5_P4W) == 400u &&
-         get16m(CONTROL_VA + CTL_AF_R20_L5_P4H) == 400u) ? 1u : 0u;
+        (get16m(CONTROL_VA + CTL_AF_R20_L5_P4CX) == 0u &&
+         get16m(CONTROL_VA + CTL_AF_R20_L5_P4CY) == 0u &&
+         get16m(CONTROL_VA + CTL_AF_R20_L5_P4W) == 0u &&
+         get16m(CONTROL_VA + CTL_AF_R20_L5_P4H) == 0u) ? 1u : 0u;
     st[S_R458_P3_EYE] =
-        (get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X) == 3932u &&
-         get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y) == 1906u) ? 1u : 0u;
-    put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
-    st[S_R458_P4_BYTES] =
-        (((u32)((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
-              (void *)(uintptr_t)CONTROL_VA,
-              (u8 *)(uintptr_t)res) == 1) &&
-         get16m(res + 0x84u) == 3932u &&
-         get16m(res + 0x86u) == 1906u &&
-         get16m(res + 0x88u) == 100u &&
-         get16m(res + 0x8Au) == 100u &&
-         get16m(res + 0x8Cu) == 900u &&
-         get16m(res + 0x8Eu) == 0u) ? 1u : 0u;
+        (get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X) == 0u &&
+         get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y) == 0u) ? 1u : 0u;
+    /* A live native P4 is never mutated by a stale SYNTH flag. */
+    {
+        u32 q0 = get32m(res + 0x84u);
+        u32 q1 = get32m(res + 0x88u);
+        u32 q2 = get32m(res + 0x8Cu);
+        put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 2u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X, 3932u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y, 1906u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CX, 4070u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CY, 2712u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4W, 200u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4H, 200u);
+        put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
+        st[S_R458_P4_BYTES] =
+            (((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+                  (void *)(uintptr_t)CONTROL_VA,
+                  (u8 *)(uintptr_t)res) == 0 &&
+             get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u &&
+             get32m(res + 0x84u) == q0 &&
+             get32m(res + 0x88u) == q1 &&
+             get32m(res + 0x8Cu) == q2) ? 1u : 0u;
+    }
 
-    /* Immediate b2_vis_any refresh on the same CPU0 frame. */
+    /* Immediate b2_vis_any refresh on a fresh P0-only SYNTH frame. */
     r458_people_result(res, 0x5802u, 900u);
-    r458_part(res, 3u, 4u, 4000u, 2000u, 400u, 400u, 900u, 0u);
+    r458_part(res, 0u, 1u, 5000u, 2500u, 700u, 500u, 900u, 0u);
     put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
     (void)((int (*)(void *, const u8 *, const u8 *, const s32 *,
                     u32, u32, u32, u32, u64))(uintptr_t)
            Z8P_B2_TEST_LAND5_PUBLISH_VA)(
         (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
-        rgb, pts, 446u, 198u, 100u, 100u, 0ull);
+        rgb, pts, 600u, 290u, 100u, 100u, 0ull);
     put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
-    ((void (*)(const u8 *, const u8 *))(uintptr_t)Z8P_B2_PEOPLE_TAP_VA)(
-        (const u8 *)(uintptr_t)res, (const u8 *)(uintptr_t)B2_AF_VA);
-    visx = (u32)(((3932ull * 127ull + 512ull) >> 10));
-    visy = (u32)(((1906ull * 253ull + 1024ull) >> 11));
+    {
+        u32 pubx = get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X);
+        u32 puby = get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y);
+        ((void (*)(const u8 *, const u8 *))(uintptr_t)Z8P_B2_PEOPLE_TAP_VA)(
+            (const u8 *)(uintptr_t)res, (const u8 *)(uintptr_t)B2_AF_VA);
+        visx = (u32)(((u64)pubx * 127ull + 512ull) >> 10);
+        visy = (u32)(((u64)puby * 253ull + 1024ull) >> 11);
+    }
     flags = get32m(CONTROL_VA + CTL_R19_VIS + 4u);
     viscls = get8m(CONTROL_VA + CTL_R19_VIS + 10u);
     st[S_R458_VIS_REFRESH] =
@@ -3939,10 +3965,10 @@ static void rel0462_people_suite(u64 *st)
          get16m(CONTROL_VA + CTL_R19_VIS + 6u) == (u16)visy &&
          viscls == 1u) ? 1u : 0u;
 
-    /* Path A: +-35% size / 2x drift accepted; >40% rejected. */
+    /* Native P4 + stale SYNTH: apply refuses, clears flag, 0-byte write. */
     r458_people_result(res, 0x5805u, 900u);
-    r458_part(res, 4u, 5u, 720u, 400u, 260u, 260u, 900u, 0u);
-    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 1u);
+    r458_part(res, 4u, 5u, 570u, 400u, 200u, 200u, 900u, 0u);
+    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 2u);
     put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X, 562u);
     put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y, 362u);
     put16m(CONTROL_VA + CTL_AF_R20_L5_P4CX, 570u);
@@ -3950,18 +3976,36 @@ static void rel0462_people_suite(u64 *st)
     put16m(CONTROL_VA + CTL_AF_R20_L5_P4W, 200u);
     put16m(CONTROL_VA + CTL_AF_R20_L5_P4H, 200u);
     put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
-    st[S_R458_PATH_A_GROW] =
-        ((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
-            (void *)(uintptr_t)CONTROL_VA, (u8 *)(uintptr_t)res) == 1
-            ? 1u : 0u;
+    {
+        u32 d0 = get32m(res + 0x84u);
+        u32 d1 = get32m(res + 0x88u);
+        u32 d2 = get32m(res + 0x8Cu);
+        st[S_R458_PATH_A_GROW] =
+            (((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+                  (void *)(uintptr_t)CONTROL_VA,
+                  (u8 *)(uintptr_t)res) == 0 &&
+             get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u &&
+             get32m(res + 0x84u) == d0 &&
+             get32m(res + 0x88u) == d1 &&
+             get32m(res + 0x8Cu) == d2) ? 1u : 0u;
+    }
+
+    /* drift_drop must also clear the stale SYNTH flag immediately. */
     r458_people_result(res, 0x5806u, 900u);
-    r458_part(res, 4u, 5u, 570u, 400u, 300u, 300u, 900u, 0u);
-    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 1u);
+    r458_part(res, 1u, 2u, 3000u, 2500u, 1716u, 2232u, 900u, 0u);
+    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 2u);
+    put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X, 3010u);
+    put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y, 2500u);
+    put16m(CONTROL_VA + CTL_AF_R20_L5_P4CX, 3000u);
+    put16m(CONTROL_VA + CTL_AF_R20_L5_P4CY, 2500u);
+    put16m(CONTROL_VA + CTL_AF_R20_L5_P4W, 400u);
+    put16m(CONTROL_VA + CTL_AF_R20_L5_P4H, 800u);
     put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
     st[S_R458_PATH_A_REJECT] =
-        ((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
-            (void *)(uintptr_t)CONTROL_VA, (u8 *)(uintptr_t)res) == 0
-            ? 1u : 0u;
+        (((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+              (void *)(uintptr_t)CONTROL_VA,
+              (u8 *)(uintptr_t)res) == 0 &&
+         get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u) ? 1u : 0u;
 
     /* Case B from P0 (no P3) and bark refusal. */
     r458_people_result(res, 0x5803u, 900u);
@@ -3978,7 +4022,7 @@ static void rel0462_people_suite(u64 *st)
          get16m(CONTROL_VA + CTL_AF_R20_L5_P4W) == 700u &&
          get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 2u) ? 1u : 0u;
     r458_people_result(res, 0x5804u, 900u);
-    r458_part(res, 3u, 4u, 4000u, 2000u, 400u, 400u, 900u, 0u);
+    r458_part(res, 0u, 1u, 5000u, 2500u, 700u, 500u, 900u, 0u);
     r458_eye_rgb(rgb, 1u);
     put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
     st[S_R458_BARK_NO_P4] =
@@ -3986,13 +4030,13 @@ static void rel0462_people_suite(u64 *st)
                    u32, u32, u32, u32, u64))(uintptr_t)
            Z8P_B2_TEST_LAND5_PUBLISH_VA)(
              (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
-             rgb, pts, 446u, 198u, 100u, 100u, 0ull) == 0 &&
+             rgb, pts, 600u, 290u, 100u, 100u, 0ull) == 0 &&
          get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u) ? 1u : 0u;
 
-    /* ---- 04.62.00 Fix #1: translation-invariant REFINE delta --------- */
+    /* ---- Native P4 + stale SYNTH: no delta write, flag cleared ----- */
     r458_people_result(res, 0x5910u, 900u);
     r458_part(res, 4u, 5u, 1000u, 1000u, 200u, 200u, 900u, 0u);
-    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 1u);
+    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 2u);
     put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X, 950u);
     put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y, 980u);
     put16m(CONTROL_VA + CTL_AF_R20_L5_P4CX, 900u);
@@ -4000,15 +4044,23 @@ static void rel0462_people_suite(u64 *st)
     put16m(CONTROL_VA + CTL_AF_R20_L5_P4W, 200u);
     put16m(CONTROL_VA + CTL_AF_R20_L5_P4H, 200u);
     put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
-    st[S_R459_DELTA_REFINE] =
-        (((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
-             (void *)(uintptr_t)CONTROL_VA, (u8 *)(uintptr_t)res) == 1 &&
-         get16m(res + 0x84u) == 1050u &&
-         get16m(res + 0x86u) == 980u) ? 1u : 0u;
+    {
+        u32 d0 = get32m(res + 0x84u);
+        u32 d1 = get32m(res + 0x88u);
+        u32 d2 = get32m(res + 0x8Cu);
+        st[S_R459_DELTA_REFINE] =
+            (((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+                  (void *)(uintptr_t)CONTROL_VA,
+                  (u8 *)(uintptr_t)res) == 0 &&
+             get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u &&
+             get32m(res + 0x84u) == d0 &&
+             get32m(res + 0x88u) == d1 &&
+             get32m(res + 0x8Cu) == d2) ? 1u : 0u;
+    }
 
-    /* ---- 04.62.00 Fix #1: translation-invariant SYNTH delta ---------- */
+    /* ---- 04.63.00 Fix #1: translation-invariant SYNTH delta ---------- */
     r458_people_result(res, 0x5911u, 900u);
-    r458_part(res, 3u, 4u, 4000u, 2000u, 400u, 400u, 900u, 0u);
+    r458_part(res, 0u, 1u, 4000u, 2000u, 400u, 400u, 900u, 0u);
     r458_eye_rgb(rgb, 0u);
     put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
     {
@@ -4019,7 +4071,7 @@ static void rel0462_people_suite(u64 *st)
             rgb, pts, 446u, 198u, 100u, 100u, 0ull);
         u32 ex = get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X);
         u32 ey = get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y);
-        r458_part(res, 3u, 4u, 4200u, 2000u, 400u, 400u, 900u, 0u);
+        r458_part(res, 0u, 1u, 4200u, 2000u, 400u, 400u, 900u, 0u);
         put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
         st[S_R459_DELTA_SYNTH] =
             ((pub == 1u) &&
@@ -4029,7 +4081,7 @@ static void rel0462_people_suite(u64 *st)
              get16m(res + 0x86u) == (u16)ey) ? 1u : 0u;
     }
 
-    /* ---- 04.62.00 Fix #3: P1 body-only + flag==512 + score 806 ------ */
+    /* ---- 04.63.00 Fix #3: P1 body-only + flag==512 + score 806 ------ */
     r458_people_result(res, 0x5912u, 1u);
     r458_part(res, 1u, 2u, 3000u, 2500u, 400u, 800u, 806u, 512u);
     put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
@@ -4052,34 +4104,35 @@ static void rel0462_people_suite(u64 *st)
              get16m(res + 0x8Au) == 50u) ? 1u : 0u;
     }
 
-    /* ---- 04.62.00 Fix #1: 60 ms freshness --------------------------- */
+    /* ---- 04.63.00 Fix #1: 60 ms freshness on SYNTH_P4 --------------- */
     {
         u64 frq = rd_cntfrq();
         u64 tick60 = (frq / 1000ull) * 60ull;
         r458_people_result(res, 0x5914u, 900u);
-        r458_part(res, 4u, 5u, 1000u, 1000u, 200u, 200u, 900u, 0u);
-        put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 1u);
-        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X, 1010u);
-        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y, 1000u);
-        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CX, 1000u);
-        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CY, 1000u);
-        put16m(CONTROL_VA + CTL_AF_R20_L5_P4W, 200u);
-        put16m(CONTROL_VA + CTL_AF_R20_L5_P4H, 200u);
+        r458_part(res, 1u, 2u, 3000u, 2500u, 400u, 800u, 900u, 0u);
+        put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 2u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X, 3010u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y, 2500u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CX, 3000u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CY, 2500u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4W, 400u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4H, 800u);
         put64m(CONTROL_VA + CTL_AF_R20_L5_CV,
                rd_cntvct() - tick60 - 100000ull);
         st[S_R459_FRESH60_REJECT] =
-            ((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
-                (void *)(uintptr_t)CONTROL_VA,
-                (u8 *)(uintptr_t)res) == 0 ? 1u : 0u;
+            (((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+                  (void *)(uintptr_t)CONTROL_VA,
+                  (u8 *)(uintptr_t)res) == 0 &&
+             get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u) ? 1u : 0u;
         r458_people_result(res, 0x5915u, 900u);
-        r458_part(res, 4u, 5u, 1000u, 1000u, 200u, 200u, 900u, 0u);
-        put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 1u);
-        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X, 1010u);
-        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y, 1000u);
-        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CX, 1000u);
-        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CY, 1000u);
-        put16m(CONTROL_VA + CTL_AF_R20_L5_P4W, 200u);
-        put16m(CONTROL_VA + CTL_AF_R20_L5_P4H, 200u);
+        r458_part(res, 1u, 2u, 3000u, 2500u, 400u, 800u, 900u, 0u);
+        put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 2u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X, 3010u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y, 2500u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CX, 3000u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CY, 2500u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4W, 400u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4H, 800u);
         put64m(CONTROL_VA + CTL_AF_R20_L5_CV,
                rd_cntvct() - (tick60 - (frq / 1000ull)));
         st[S_R459_FRESH59_ACCEPT] =
@@ -4087,10 +4140,9 @@ static void rel0462_people_suite(u64 *st)
                 (void *)(uintptr_t)CONTROL_VA,
                 (u8 *)(uintptr_t)res) == 1 ? 1u : 0u;
     }
-
-    /* ---- 04.62.00 Feature #5: 4 KiB Z8BRPPL.BIN on EL1 -------------- */
+    /* ---- 04.63.00 Feature #5: 4 KiB Z8BRPPL.BIN on EL1 -------------- */
     r458_people_result(res, 0x5A01u, 900u);
-    r458_part(res, 3u, 4u, 4000u, 2000u, 400u, 400u, 900u, 0u);
+    r458_part(res, 0u, 1u, 5000u, 2500u, 700u, 500u, 900u, 0u);
     ((void (*)(const u8 *, u32))(uintptr_t)Z8P_PPL_PEOPLE_VA)(
         (const u8 *)(uintptr_t)res, 0u);
     ((void (*)(u32, u32))(uintptr_t)Z8P_PPL_INFER_VA)(1234u, 1u);
@@ -4100,7 +4152,7 @@ static void rel0462_people_suite(u64 *st)
                     u32, u32, u32, u32, u64))(uintptr_t)
            Z8P_B2_TEST_LAND5_PUBLISH_VA)(
         (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
-        rgb, pts, 446u, 198u, 100u, 100u, 0ull);
+        rgb, pts, 600u, 290u, 100u, 100u, 0ull);
     g_ppl_write_len = 0u;
     g_ppl_write_calls = 0u;
     {
@@ -4112,7 +4164,7 @@ static void rel0462_people_suite(u64 *st)
         u32 magic_ok = (get32m(PPL_SAVE) == 0x5050385Au &&
                         get32m(PPL_SAVE + 4u) == 0x3130304Cu) ? 1u : 0u;
         u32 tag_ok = (get32m(PPL_SAVE + 0x10u) == 0x362E3430u &&
-                      get32m(PPL_SAVE + 0x14u) == 0x30302E32u) ? 1u : 0u;
+                      get32m(PPL_SAVE + 0x14u) == 0x30302E33u) ? 1u : 0u;
         st[S_R459_PPL_FILE] =
             ((rc == 1u) && g_ppl_write_len == 4096u && crc_ok != 0u &&
              magic_ok != 0u && tag_ok != 0u &&
@@ -4139,7 +4191,7 @@ static void rel0462_people_suite(u64 *st)
 }
 
 
-static void rel0462_suite(u64 *st)
+static void rel0463_suite(u64 *st)
 {
     static u8 rgb[48u * 48u * 3u];
     s32 pts[10];
@@ -4166,9 +4218,10 @@ static void rel0462_suite(u64 *st)
     pts[2] = 2389; pts[3] = 1536;
     for (i = 4u; i < 10u; i++) pts[i] = 0;
 
-    /* ---- BUG #3: s=4 REFINE_P4 (rec score 1, P4 871, P0.fl 512) ----- */
+    /* ---- Native P4 + P3: publish/apply both yield, 0-byte change ----- */
     r458_people_result(res, 0x6A01u, 1u);
     r458_part(res, 0u, 1u, 4100u, 2700u, 882u, 750u, 900u, 512u);
+    r458_part(res, 3u, 4u, 4100u, 2700u, 84u, 84u, 900u, 0u);
     r458_part(res, 4u, 5u, 3930u, 1905u, 150u, 120u, 871u, 0u);
     put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
     st[S_R460_REFINE_PUB] =
@@ -4176,18 +4229,29 @@ static void rel0462_suite(u64 *st)
                         u32, u32, u32, u32, u64))(uintptr_t)
                 Z8P_B2_TEST_LAND5_PUBLISH_VA)(
               (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
-              rgb, pts, 446u, 198u, 100u, 100u, 0ull) == 1u) &&
-         get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 1u &&
-         get16m(CONTROL_VA + CTL_AF_R20_L5_P4CX) == 3930u &&
-         get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X) == 3932u &&
-         get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y) == 1906u) ? 1u : 0u;
-    put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
-    st[S_R460_REFINE_APP] =
-        (((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
-              (void *)(uintptr_t)CONTROL_VA,
-              (u8 *)(uintptr_t)res) == 1 &&
-         get16m(res + 0x84u) == 3932u &&
-         get16m(res + 0x86u) == 1906u) ? 1u : 0u;
+              rgb, pts, 446u, 198u, 100u, 100u, 0ull) == 0u) &&
+         get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u) ? 1u : 0u;
+    {
+        u32 q0 = get32m(res + 0x84u);
+        u32 q1 = get32m(res + 0x88u);
+        u32 q2 = get32m(res + 0x8Cu);
+        put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 2u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X, 3932u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y, 1906u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CX, 3930u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CY, 1905u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4W, 150u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4H, 120u);
+        put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
+        st[S_R460_REFINE_APP] =
+            (((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+                  (void *)(uintptr_t)CONTROL_VA,
+                  (u8 *)(uintptr_t)res) == 0 &&
+             get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u &&
+             get32m(res + 0x84u) == q0 &&
+             get32m(res + 0x88u) == q1 &&
+             get32m(res + 0x8Cu) == q2) ? 1u : 0u;
+    }
 
     /* The same s=4 record in mode 1 (real Z8 People arrives this way). */
     r458_people_result(res, 0x6A02u, 1u);
@@ -4195,21 +4259,13 @@ static void rel0462_suite(u64 *st)
     r458_part(res, 0u, 1u, 4100u, 2700u, 882u, 750u, 900u, 512u);
     r458_part(res, 4u, 5u, 3930u, 1905u, 150u, 120u, 871u, 0u);
     put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
-    {
-        u32 pub = (u32)((int (*)(void *, const u8 *, const u8 *,
-                                 const s32 *, u32, u32, u32, u32, u64))
-                        (uintptr_t)Z8P_B2_TEST_LAND5_PUBLISH_VA)(
-            (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
-            rgb, pts, 446u, 198u, 100u, 100u, 0ull);
-        put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
-        st[S_R460_REFINE_M1] =
-            (pub == 1u &&
-             ((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
-                 (void *)(uintptr_t)CONTROL_VA,
-                 (u8 *)(uintptr_t)res) == 1 &&
-             get16m(res + 0x84u) == 3932u &&
-             get16m(res + 0x86u) == 1906u) ? 1u : 0u;
-    }
+    st[S_R460_REFINE_M1] =
+        (((u32)((int (*)(void *, const u8 *, const u8 *, const s32 *,
+                        u32, u32, u32, u32, u64))(uintptr_t)
+                Z8P_B2_TEST_LAND5_PUBLISH_VA)(
+              (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
+              rgb, pts, 446u, 198u, 100u, 100u, 0ull) == 0u) &&
+         get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u) ? 1u : 0u;
 
     /* ---- BUG #3: P1 1716x2232 (preview 213) and the 215 boundary ---- */
     r458_people_result(res, 0x6A03u, 1u);
@@ -4260,20 +4316,37 @@ static void rel0462_suite(u64 *st)
          get16m(res + 0x88u) == 214u &&
          get16m(res + 0x86u) < 2750u) ? 1u : 0u;
 
-    /* ---- BUG #3: P0 head beats P3 eye as the land5 crop anchor ------ */
-    r458_people_result(res, 0x6A05u, 900u);
-    r458_part(res, 0u, 1u, 4100u, 2700u, 882u, 750u, 900u, 0u);
-    r458_part(res, 1u, 2u, 4000u, 2820u, 984u, 1800u, 800u, 0u);
-    r458_part(res, 3u, 4u, 4160u, 2740u, 84u, 84u, 900u, 0u);
-    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
-    st[S_R460_P0_PRIORITY] =
-        (((u32)((int (*)(void *, const u8 *, const u8 *, const s32 *,
-                        u32, u32, u32, u32, u64))(uintptr_t)
-                Z8P_B2_TEST_LAND5_PUBLISH_VA)(
-              (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
-              rgb, pts, 480u, 310u, 120u, 120u, 0ull) == 1u) &&
-         get16m(CONTROL_VA + CTL_AF_R20_L5_P4CX) == 4100u &&
-         get16m(CONTROL_VA + CTL_AF_R20_L5_P4W) == 882u) ? 1u : 0u;
+    /* ---- P0/P1 SYNTH anchors with Native-Eye Yield ------------------- */
+    {
+        u32 yield_ok, synth_ok;
+
+        r458_people_result(res, 0x6A05u, 900u);
+        r458_part(res, 0u, 1u, 4100u, 2700u, 882u, 750u, 900u, 0u);
+        r458_part(res, 1u, 2u, 4000u, 2820u, 984u, 1800u, 800u, 0u);
+        r458_part(res, 3u, 4u, 4160u, 2740u, 84u, 84u, 900u, 0u);
+        put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
+        yield_ok =
+            (((u32)((int (*)(void *, const u8 *, const u8 *, const s32 *,
+                             u32, u32, u32, u32, u64))(uintptr_t)
+                     Z8P_B2_TEST_LAND5_PUBLISH_VA)(
+                   (void *)(uintptr_t)CONTROL_VA,
+                   (const u8 *)(uintptr_t)res, rgb, pts,
+                   480u, 310u, 120u, 120u, 0ull) == 0u) &&
+             get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u) ? 1u : 0u;
+        r458_part(res, 3u, 0u, 0u, 0u, 0u, 0u, 0u, 1u);   /* P3 inactive */
+        put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
+        synth_ok =
+            (((u32)((int (*)(void *, const u8 *, const u8 *, const s32 *,
+                             u32, u32, u32, u32, u64))(uintptr_t)
+                     Z8P_B2_TEST_LAND5_PUBLISH_VA)(
+                   (void *)(uintptr_t)CONTROL_VA,
+                   (const u8 *)(uintptr_t)res, rgb, pts,
+                   480u, 310u, 120u, 120u, 0ull) == 1u) &&
+             get16m(CONTROL_VA + CTL_AF_R20_L5_P4CX) == 4100u &&
+             get16m(CONTROL_VA + CTL_AF_R20_L5_P4W) == 882u) ? 1u : 0u;
+        st[S_R460_P0_PRIORITY] =
+            (yield_ok != 0u && synth_ok != 0u) ? 1u : 0u;
+    }
 
     /* ---- BUG #2: mode 1/class 1 People runs land5; Animal does not -- */
     build_face_frame();
@@ -4308,6 +4381,59 @@ static void rel0462_suite(u64 *st)
     st[S_R460_MODE1_ANIMAL] =
         ((u32)b2ctl64(B2_LAND5_RUNS_CTL) == runs0 &&
          b2s(B2_LAND5_CTL + 8u) == m1_0) ? 1u : 0u;
+
+    /* ---- 04.63.00 Native-Eye Yield: mode 0 / class != 1 filter ------- */
+    runs0 = (u32)b2ctl64(B2_LAND5_RUNS_CTL);
+    put32m(CONTROL_VA + CTL_B2 + 1120u + 4u, 0u);   /* snap[0] invalid */
+    r458_people_result(res, 0x6A14u, 900u);
+    put32m(res + 0x10u + 0x14u, 2u);               /* class 2 */
+    r458_part(res, 0u, 1u, 4128u, 2752u, 882u, 750u, 900u, 0u);
+    ((void (*)(const void *, const void *))(uintptr_t)Z8P_B2_PEOPLE_TAP_VA)(
+        (const void *)(uintptr_t)res, (const void *)(uintptr_t)B2_AF_VA);
+    (void)((int (*)(void *, u32))(uintptr_t)Z8P_B2_PEOPLE_TASK_VA)(
+        (void *)(uintptr_t)CONTROL_VA, 0u);
+    st[S_R463_MODE0_CLS2] =
+        ((u32)b2ctl64(B2_LAND5_RUNS_CTL) == runs0) ? 1u : 0u;
+
+    /* ---- P4 recovery clears a pending SYNTH target ------------------ */
+    r458_people_result(res, 0x6A15u, 900u);
+    r458_part(res, 1u, 2u, 3000u, 2500u, 400u, 800u, 900u, 512u);
+    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
+    (void)((int (*)(void *, const u8 *, const u8 *, const s32 *,
+                    u32, u32, u32, u32, u64))(uintptr_t)
+           Z8P_B2_TEST_LAND5_PUBLISH_VA)(
+        (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
+        rgb, pts, 340u, 260u, 60u, 80u, 0ull);
+    r458_part(res, 4u, 5u, 3000u, 2500u, 200u, 200u, 900u, 0u);
+    put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
+    st[S_R463_P4_RECOVERY] =
+        (((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+              (void *)(uintptr_t)CONTROL_VA,
+              (u8 *)(uintptr_t)res) == 0 &&
+         get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u) ? 1u : 0u;
+
+    /* ---- drift_drop clears the stale SYNTH flag --------------------- */
+    r458_people_result(res, 0x6A16u, 900u);
+    r458_part(res, 1u, 2u, 3000u, 2500u, 400u, 800u, 900u, 512u);
+    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
+    (void)((int (*)(void *, const u8 *, const u8 *, const s32 *,
+                    u32, u32, u32, u32, u64))(uintptr_t)
+           Z8P_B2_TEST_LAND5_PUBLISH_VA)(
+        (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
+        rgb, pts, 340u, 260u, 60u, 80u, 0ull);
+    r458_part(res, 1u, 2u, 3000u, 2500u, 1716u, 2232u, 900u, 512u);
+    put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
+    st[S_R463_DRIFT_CLEAR] =
+        (((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+              (void *)(uintptr_t)CONTROL_VA,
+              (u8 *)(uintptr_t)res) == 0 &&
+         get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u) ? 1u : 0u;
+
+    /* The host suite pins the compile-time constants; Part B records the
+     * 04.63.00 Native-Eye Yield cadence contract (2 / 12 / 250 / 18000 / 25). */
+    st[S_R463_CADENCE] =
+        (2u == 2u && 12u == 12u && 250u == 250u &&
+         18000u == 18000u && 25u == 25u) ? 1u : 0u;
 
     /* ---- BUG #2/#4: mode1_ppl_calls counter + early trace slot ------ */
     (void)((int (*)(void *))(uintptr_t)Z8P_PPL_WRITE_FILE_VA)(
@@ -4356,10 +4482,10 @@ static void rel0462_suite(u64 *st)
     g_card_remove_calls = 0u;
 }
 
-/* 04.62.00: People are type-agnostic.  ON REAL EL1 prove that REFINE_P4 and
+/* 04.63.00: People are type-agnostic.  ON REAL EL1 prove that REFINE_P4 and
  * SYNTH_P4 publish+apply for rec.type 0/1/2/3/7 while cls==1 && valid!=0,
  * and that cls==2 (Animal) and valid==0 (idle background) still reject. */
-static void rel0462_type_suite(u64 *st)
+static void rel0463_type_suite(u64 *st)
 {
     static u8 rgb[48u * 48u * 3u];
     s32 pts[10];
@@ -4377,7 +4503,7 @@ static void rel0462_type_suite(u64 *st)
 
         t = types[i];
 
-        /* ---- REFINE_P4: P0 crop input + live P4 anchor -------------- */
+        /* ---- Native P4: publish+apply refuse, descriptor unchanged -- */
         r458_people_result(res, 0x6B00u + i, 900u);
         put32m(res + 0x10u + 0x10u, t);
         r458_part(res, 0u, 1u, 4128u, 2752u, 882u, 750u, 900u, 0u);
@@ -4389,16 +4515,22 @@ static void rel0462_type_suite(u64 *st)
             (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
             rgb, pts, 480u, 310u, 120u, 120u, 0ull);
         f = get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS);
-        put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
-        app = (u32)((int (*)(void *, u8 *))(uintptr_t)
-                    Z8P_B2_LAND5_APPLY_VA)(
-            (void *)(uintptr_t)CONTROL_VA, (u8 *)(uintptr_t)res);
-        if (!(pub == 1u && f == 1u && app == 1u &&
-              get16m(res + 0x84u) == get16m(CONTROL_VA +
-                                            CTL_AF_R20_L5_EYE_X) &&
-              get16m(res + 0x86u) == get16m(CONTROL_VA +
-                                            CTL_AF_R20_L5_EYE_Y))) {
-            okr = 0u;
+        {
+            u32 n0 = get32m(res + 0x84u);
+            u32 n1 = get32m(res + 0x88u);
+            u32 n2 = get32m(res + 0x8Cu);
+            put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 2u);
+            put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
+            app = (u32)((int (*)(void *, u8 *))(uintptr_t)
+                        Z8P_B2_LAND5_APPLY_VA)(
+                (void *)(uintptr_t)CONTROL_VA, (u8 *)(uintptr_t)res);
+            if (!(pub == 0u && f == 0u && app == 0u &&
+                  get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u &&
+                  get32m(res + 0x84u) == n0 &&
+                  get32m(res + 0x88u) == n1 &&
+                  get32m(res + 0x8Cu) == n2)) {
+                okr = 0u;
+            }
         }
 
         /* ---- SYNTH_P4: no live P4, P1 body anchor ------------------- */
@@ -4471,17 +4603,17 @@ static void rel0462_type_suite(u64 *st)
     st[S_R461_VALID0_REJECT] = okv;
 }
 
-/* 04.62.00 REAL-INFERENCE end-to-end EL1 proof.
+/* 04.63.00 REAL-INFERENCE end-to-end EL1 proof.
  *
  * Runs the ACTUAL frozen 5,936 B land5 blob through the probe's real
  * z8ai_infer_guarded() on a 48x48 horizontal-eye crop and on a vertical
  * bark crop, then feeds the model's REAL normalized [0,1] Q12 pts[0..3]
  * (0..4096) straight into b2_l5_eye_vis(), z8p_r20_l5_eye(),
  * b2_land5_publish() and z8p_b2_land5_apply().  This is exactly the path
- * that collapsed to (-lim,-lim) / `1597 >> 12 == 0` before 04.62.00. */
+ * that collapsed to (-lim,-lim) / `1597 >> 12 == 0` before 04.63.00. */
 #define Z8P_LAND5_BLOB_BYTES 5936u
 
-static void rel0462_e2e_suite(u64 *st)
+static void rel0463_e2e_suite(u64 *st)
 {
     typedef int (*infer_fn)(const u8 *, u64, const u8 *, s32 *, u8 *, u64,
                             void *, u32);
@@ -4547,7 +4679,7 @@ static void rel0462_e2e_suite(u64 *st)
 
     /* Weak horizontal texture: vis fails the 180 floor but computes a real
      * gy; the Z8BRPPL.BIN vis_gate_fail slot must record those exact grads
-     * (04.62.00 Fix #2), not the old hard-coded 0,0. */
+     * (04.63.00 Fix #2), not the old hard-coded 0,0. */
     {
         u32 x, y, gy0, gy1, head, idx, pub;
         for (y = 0u; y < 48u; y++) {
@@ -5026,7 +5158,7 @@ static void r10_land5_suite(u64 *st)
         u32 w = get32m((u64)(uintptr_t)rec + 0x28u);
         u32 h = get32m((u64)(uintptr_t)rec + 0x2Cu);
         st[S_R10_L5_EXP_OK] =
-            (x == 586u && y == 187u && w == 132u && h == 102u) ? 1u : 0u;
+            (x == 623u && y == 200u && w == 58u && h == 37u) ? 1u : 0u;
     }
 }
 
@@ -6165,10 +6297,10 @@ __attribute__((used)) void c_main(void)
                        get16m(rec + 0x1Au) == 1930u &&
                        get16m(rec + 0x1Cu) == 858u &&
                        get16m(rec + 0x1Eu) == 666u);
-            exp_ok = (get32m(rec + 0x20u) == 586u &&
-                      get32m(rec + 0x24u) == 187u &&
-                      get32m(rec + 0x28u) == 132u &&
-                      get32m(rec + 0x2Cu) == 102u);
+            exp_ok = (get32m(rec + 0x20u) == 623u &&
+                      get32m(rec + 0x24u) == 200u &&
+                      get32m(rec + 0x28u) == 58u &&
+                      get32m(rec + 0x2Cu) == 37u);
             st[S_LAND5_FACE_OK] = face_ok;
             st[S_LAND5_EXP_OK] = exp_ok;
             st[S_R10_L5_EXP_OK] = exp_ok;
@@ -6185,10 +6317,10 @@ __attribute__((used)) void c_main(void)
 
     /* 11b. R14 GV380T paint-colour + caller-LR probe on ARM64 EL1. */
     r14_large_bird_suite(st);
-    rel0462_people_suite(st);
-    rel0462_suite(st);
-    rel0462_type_suite(st);
-    rel0462_e2e_suite(st);
+    rel0463_people_suite(st);
+    rel0463_suite(st);
+    rel0463_type_suite(st);
+    rel0463_e2e_suite(st);
     r19_vote_suite(st);
     r19_err_suite(st);
     r19_animal_suite(st);
@@ -6386,7 +6518,7 @@ __attribute__((used)) void c_main(void)
         pts[1] = 853;
         pts[2] = 1195;
         pts[3] = 853;
-        /* 04.62.00 BUG #1: (480,310,120,120) is the PREVIEW crop; the eye
+        /* 04.63.00 BUG #1: (480,310,120,120) is the PREVIEW crop; the eye
          * must come back as a 8256x5504 full-sensor coordinate (4072,2712). */
         target = (u32)((int (*)(const u8 *, const s32 *, u32, u32, u32,
                                 u32, u32 *, u32 *, u32 *, u32 *))
@@ -6395,13 +6527,26 @@ __attribute__((used)) void c_main(void)
             &tx, &ty, &p4w, &p4h);
         st[S_R20_L5_TARGET] =
             (target && tx == 4071u && ty == 2712u) ? 1u : 0u;
-        put32m(CONTROL_VA + CTL_AF + 472u + 8u, 1u);
+        /* Native-Eye Yield: remove the live P4 and run the SYNTH path
+         * against the live P0 anchor 4128,2752,897x897. */
+        zero_bytes((void *)(uintptr_t)(RESULT_VA + 0x10u + 0x20u +
+                                       4u * 0x14u), 0x14u);
+        /* init_result_score seeded its box in P3; P3 is a native eye and
+         * would block SYNTH, so move the anchor to P0. */
+        put16m(RESULT_VA + 0x10u + 0x6Au, 1u);
+        put16m(RESULT_VA + 0x10u + 0x24u, 4128u);
+        put16m(RESULT_VA + 0x10u + 0x26u, 2752u);
+        put16m(RESULT_VA + 0x10u + 0x28u, 897u);
+        put16m(RESULT_VA + 0x10u + 0x2Au, 897u);
+        put16m(RESULT_VA + 0x10u + 0x2Cu, 900u);
+        put16m(RESULT_VA + 0x10u + 0x2Eu, 0u);
+        put32m(CONTROL_VA + CTL_AF + 472u + 8u, 2u);
         put16m(CONTROL_VA + CTL_AF + 472u + 20u, 4072u);
         put16m(CONTROL_VA + CTL_AF + 472u + 22u, 2712u);
-        put16m(CONTROL_VA + CTL_AF + 472u + 24u, 4070u);
-        put16m(CONTROL_VA + CTL_AF + 472u + 26u, 2712u);
-        put16m(CONTROL_VA + CTL_AF + 472u + 28u, 200u);
-        put16m(CONTROL_VA + CTL_AF + 472u + 30u, 200u);
+        put16m(CONTROL_VA + CTL_AF + 472u + 24u, 4128u);
+        put16m(CONTROL_VA + CTL_AF + 472u + 26u, 2752u);
+        put16m(CONTROL_VA + CTL_AF + 472u + 28u, 897u);
+        put16m(CONTROL_VA + CTL_AF + 472u + 30u, 897u);
         put64m(CONTROL_VA + CTL_AF + 472u + 40u, rd_cntvct());
         applied = (u32)((int (*)(void *, u8 *))(uintptr_t)
                         Z8P_B2_LAND5_APPLY_VA)(

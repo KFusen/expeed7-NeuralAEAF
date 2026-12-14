@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -u
 cd "$(dirname "$0")" || exit 1
-SRC=stage_rel0462_p1/src
-OUT=/tmp/rel0462_quick
+SRC=stage_rel0463_p1/src
+OUT=/tmp/rel0463_quick
 mkdir -p "$OUT"
 HOST_CF=(
   -O1 -g -std=c11 -D_POSIX_C_SOURCE=199309L -Wall -Wextra

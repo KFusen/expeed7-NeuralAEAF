@@ -297,7 +297,7 @@ static void test_gear2_class_cap(void)
 /* ------------------------------------------------------------------ */
 /* 3. land5 closer eye / 25% clamp / People P4 handoff            */
 /* ------------------------------------------------------------------ */
-/* Independent double-precision reference for the 04.62.00 BUG #1
+/* Independent double-precision reference for the 04.63.00 BUG #1
  * preview->full-sensor projection (test-only; the firmware stays integer). */
 static uint32_t l5_ref_x(uint32_t x0, uint32_t rw, int32_t qx)
 {
@@ -355,7 +355,7 @@ static void test_land5_target_and_apply(void)
     int32_t pts[10];
     uint32_t tx = 0u, ty = 0u, pw = 0u, ph = 0u;
     uint8_t before[Z8P_RESULT_BYTES];
-    uint32_t i, outside;
+    uint32_t i, outside, i0, i1;
     uint8_t *rec;
     const uint32_t px0 = 480u, py0 = 310u, prw = 120u, prh = 120u;
     static const uint32_t types[5] = {0u, 1u, 2u, 3u, 7u};
@@ -429,7 +429,7 @@ static void test_land5_target_and_apply(void)
           l5_ref_y(py0, prh, pts[1]));
 
     /* Every non-People gate must stay strict; mode 1 / class 1 People is
-     * now a first-class citizen (04.62.00 BUG #2). */
+     * now a first-class citizen (04.63.00 BUG #2). */
     mk_people_snap(1u, 1u, 1u, 900u, 1u);
     CHECK(z8p_b2_test_land5_target(g_snap, pts, px0, py0, prw, prh,
                                    &tx, &ty, &pw, &ph) == 1,
@@ -445,7 +445,7 @@ static void test_land5_target_and_apply(void)
     mk_people_snap(0u, 1u, 0u, 900u, 1u);
     CHECK(z8p_b2_test_land5_target(g_snap, pts, px0, py0, prw, prh,
                                    0, 0, 0, 0) == 0, "valid0 not rejected");
-    /* 04.62.00: People are type-agnostic (live Z8 frames carry 0/1/2/3/7);
+    /* 04.63.00: People are type-agnostic (live Z8 frames carry 0/1/2/3/7);
      * cls == 1 && valid != 0 is the ONLY admission rule. */
     for (i = 0u; i < 5u; i++) {
         mk_people_snap(0u, 1u, 1u, 900u, 1u);
@@ -457,7 +457,7 @@ static void test_land5_target_and_apply(void)
         mk_result(0u, 1u, 1u, types[i], 900u);
         set_part(g_res + 0x10u, 0u, 4128u, 2752u, 897u, 897u, 900u, 0u);
         set_part(g_res + 0x10u, 4u, 4070u, 2712u, 200u, 200u, 900u, 0u);
-        ctl->af.r20.land5_flags = Z8P_R20_L5_FLAG_PENDING;
+        ctl->af.r20.land5_flags = Z8P_R20_L5_FLAG_SYNTH;
         ctl->af.r20.land5_eye_x = 4072u;
         ctl->af.r20.land5_eye_y = 2712u;
         ctl->af.r20.land5_p4cx = 4070u;
@@ -465,8 +465,16 @@ static void test_land5_target_and_apply(void)
         ctl->af.r20.land5_p4w = 200u;
         ctl->af.r20.land5_p4h = 200u;
         ctl->af.r20.land5_cv = z8p_test_cv;
-        CHECK(z8p_b2_land5_apply(ctl, g_res) == 1,
-              "type %u People apply rejected", types[i]);
+        rec = g_res + 0x10u;
+        i0 = (uint32_t)(rec[0x74] | (rec[0x75] << 8));
+        i1 = (uint32_t)(rec[0x76] | (rec[0x77] << 8));
+        CHECK(z8p_b2_land5_apply(ctl, g_res) == 0,
+              "type %u People native P4 applied", types[i]);
+        CHECK((ctl->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
+              "type %u People native P4 left flags", types[i]);
+        CHECK((uint32_t)(rec[0x74] | (rec[0x75] << 8)) == i0 &&
+              (uint32_t)(rec[0x76] | (rec[0x77] << 8)) == i1,
+              "type %u People native P4 mutated", types[i]);
     }
     /* cls != 1 and valid == 0 still reject every type. */
     for (i = 0u; i < 2u; i++) {
@@ -495,13 +503,13 @@ static void test_land5_target_and_apply(void)
                                    0, 0, 0, 0) == 0,
           "preview crop outside 1024x680 accepted");
 
-    /* CPU0 apply: only the paired P4.cx/cy word may change. */
+    /* CPU0 apply: a live native P4 is NEVER mutated (Native-Eye Yield). */
     reset_ctl();
     mk_result(0u, 1u, 1u, 2u, 900u);
     set_part(g_res + 0x10u, 0u, 4128u, 2752u, 897u, 897u, 900u, 0u);
     set_part(g_res + 0x10u, 4u, 4070u, 2712u, 200u, 200u, 900u, 0u);
     memcpy(before, g_res, sizeof(before));
-    ctl->af.r20.land5_flags = 1u;
+    ctl->af.r20.land5_flags = Z8P_R20_L5_FLAG_SYNTH;
     ctl->af.r20.land5_eye_x = 4072u;
     ctl->af.r20.land5_eye_y = 2712u;
     ctl->af.r20.land5_p4cx = 4070u;
@@ -509,46 +517,51 @@ static void test_land5_target_and_apply(void)
     ctl->af.r20.land5_p4w = 200u;
     ctl->af.r20.land5_p4h = 200u;
     ctl->af.r20.land5_cv = z8p_test_cv;
-    CHECK(z8p_b2_land5_apply(ctl, g_res) == 1, "land5 apply rejected");
-    CHECK(ctl->af.r20.land5_applied == 1u &&
+    CHECK(z8p_b2_land5_apply(ctl, g_res) == 0,
+          "native P4 apply was not refused");
+    CHECK(ctl->af.r20.land5_applied == 0u &&
           ctl->af.r20.land5_flags == 0u,
-          "land5 applied/flags=%u/%u", ctl->af.r20.land5_applied,
+          "native P4 applied/flags=%u/%u", ctl->af.r20.land5_applied,
           ctl->af.r20.land5_flags);
-    rec = g_res + 0x10u;
-    CHECK((uint32_t)rec[0x74] == (4072u & 0xFFu) &&
-          (uint32_t)rec[0x75] == (4072u >> 8) &&
-          (uint32_t)rec[0x76] == (2712u & 0xFFu) &&
-          (uint32_t)rec[0x77] == (2712u >> 8),
-          "land5 P4 word=%02x%02x%02x%02x", rec[0x77], rec[0x76],
-          rec[0x75], rec[0x74]);
     outside = 0u;
     for (i = 0u; i < Z8P_RESULT_BYTES; i++) {
-        if (i >= 0x84u && i <= 0x87u) continue;   /* rec+0x74 P4.cx/cy */
         if (g_res[i] != before[i]) outside++;
     }
-    CHECK(outside == 0u, "land5 changed %u bytes outside P4.cx/cy", outside);
+    CHECK(outside == 0u, "native P4 apply changed %u bytes", outside);
 
-    /* mode 1 / class 1 People must apply exactly like mode 0. */
+    /* mode 1 / class 1 People: SYNTH_P4 writes when no P4/P3 is live. */
     reset_ctl();
     mk_result(1u, 1u, 1u, 2u, 900u);
     set_part(g_res + 0x10u, 0u, 4128u, 2752u, 897u, 897u, 900u, 0u);
-    set_part(g_res + 0x10u, 4u, 4070u, 2712u, 200u, 200u, 900u, 0u);
-    ctl->af.r20.land5_flags = Z8P_R20_L5_FLAG_PENDING;
+    memcpy(before, g_res, sizeof(before));
+    ctl->af.r20.land5_flags = Z8P_R20_L5_FLAG_SYNTH;
     ctl->af.r20.land5_eye_x = 4072u;
     ctl->af.r20.land5_eye_y = 2712u;
-    ctl->af.r20.land5_p4cx = 4070u;
-    ctl->af.r20.land5_p4cy = 2712u;
-    ctl->af.r20.land5_p4w = 200u;
-    ctl->af.r20.land5_p4h = 200u;
+    ctl->af.r20.land5_p4cx = 4128u;
+    ctl->af.r20.land5_p4cy = 2752u;
+    ctl->af.r20.land5_p4w = 897u;
+    ctl->af.r20.land5_p4h = 897u;
     ctl->af.r20.land5_cv = z8p_test_cv;
     CHECK(z8p_b2_land5_apply(ctl, g_res) == 1,
-          "mode1 class1 People apply rejected");
+          "mode1 class1 People SYNTH apply rejected");
+    rec = g_res + 0x10u;
+    CHECK((rec[0x74] | (rec[0x75] << 8)) == 4072u &&
+          (rec[0x76] | (rec[0x77] << 8)) == 2712u,
+          "mode1 SYNTH P4=%u,%u", rec[0x74] | (rec[0x75] << 8),
+          rec[0x76] | (rec[0x77] << 8));
+    outside = 0u;
+    for (i = 0u; i < Z8P_RESULT_BYTES; i++) {
+        if (i >= 0x84u && i <= 0x8Fu) continue;   /* 12-byte P4 descriptor */
+        if (g_res[i] != before[i]) outside++;
+    }
+    CHECK(outside == 0u, "SYNTH wrote %u bytes outside P4", outside);
+
     /* mode 1 / class 2 Animal is ALWAYS rejected before any state read. */
     reset_ctl();
     mk_result(1u, 2u, 1u, 2u, 900u);
     set_part(g_res + 0x10u, 0u, 4128u, 2752u, 897u, 897u, 900u, 0u);
     set_part(g_res + 0x10u, 4u, 4070u, 2712u, 200u, 200u, 900u, 0u);
-    ctl->af.r20.land5_flags = Z8P_R20_L5_FLAG_PENDING;
+    ctl->af.r20.land5_flags = Z8P_R20_L5_FLAG_SYNTH;
     ctl->af.r20.land5_applied = 0u;
     CHECK(z8p_b2_land5_apply(ctl, g_res) == 0,
           "mode1 class2 Animal applied a land5 writeback");
@@ -556,16 +569,18 @@ static void test_land5_target_and_apply(void)
           "mode1 class2 Animal changed land5_applied");
 
     printf("R20 land5 handoff PASS exact preview->sensor map, closer eye, "
-           "25%% clamp, 4-byte P4 store, mode1 People on / Animal off\n");
+           "25%% clamp, native-P4 0-byte writeback, SYNTH apply, "
+           "mode1 People on / Animal off\n");
 }
 
 /* ------------------------------------------------------------------ */
-/* 3b. 04.62.00 BUG #2/#3 real-Z8-shaped fixtures (3a6ec1c4.bin s=4/6) */
+/* 3b. 04.63.00 BUG #2/#3 real-Z8-shaped fixtures (3a6ec1c4.bin s=4/6) */
 /* ------------------------------------------------------------------ */
-static void test_rel0462_real_fixtures(void)
+static void test_rel0463_real_fixtures(void)
 {
     int32_t pts[10];
     uint8_t rgb[48u * 48u * 3u];
+    uint8_t before[Z8P_RESULT_BYTES];
     uint32_t i, ex, ey, tx, ty;
     uint8_t *rec;
 
@@ -574,7 +589,7 @@ static void test_rel0462_real_fixtures(void)
     pts[2] = 2389; pts[3] = 1536;      /* right eye (28/48, 18/48)        */
     for (i = 4u; i < 10u; i++) pts[i] = 0;
 
-    /* ---- s=4: REFINE_P4, rec score 1, P4.score 871, P0.fl 512 ---- */
+    /* ---- s=4 native P4 + P3: publish/apply both yield --------------- */
     reset_ctl();
     mk_people_snap(0u, 1u, 1u, 1u, 0u);
     rec = g_snap + 0x10u;
@@ -584,38 +599,26 @@ static void test_rel0462_real_fixtures(void)
     set_part(rec, 4u, 4270u, 2870u, 150u, 120u, 871u, 0u);
     CHECK(z8p_b2_test_land5_publish(ctl, g_snap, rgb, pts,
                                     480u, 310u, 120u, 120u,
-                                    z8p_test_cv) == 1,
-          "s=4 REFINE_P4 publish rejected (rec score 1 vs P4 871)");
-    CHECK((ctl->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) ==
-          Z8P_R20_L5_FLAG_PENDING,
-          "s=4 REFINE flags=%u", ctl->af.r20.land5_flags);
-    CHECK(ctl->af.r20.land5_p4cx == 4270u &&
-          ctl->af.r20.land5_p4cy == 2870u &&
-          ctl->af.r20.land5_p4w == 150u &&
-          ctl->af.r20.land5_p4h == 120u,
-          "s=4 REFINE anchor=%u,%u,%u,%u", ctl->af.r20.land5_p4cx,
-          ctl->af.r20.land5_p4cy, ctl->af.r20.land5_p4w,
-          ctl->af.r20.land5_p4h);
-    CHECK(ctl->af.r20.land5_eye_x == l5_ref_x(480u, 120u, pts[0]) &&
-          ctl->af.r20.land5_eye_y == l5_ref_y(310u, 120u, pts[1]),
-          "s=4 REFINE eye=%u,%u ref=%u,%u (want full-sensor)",
-          ctl->af.r20.land5_eye_x, ctl->af.r20.land5_eye_y,
-          l5_ref_x(480u, 120u, pts[0]), l5_ref_y(310u, 120u, pts[1]));
+                                    z8p_test_cv) == 0,
+          "s=4 native P4/P3 published a REFINE target");
+    CHECK((ctl->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
+          "s=4 native yield flags=%u", ctl->af.r20.land5_flags);
 
     /* The same s=4 record in mode 1 (85-90% of the real stream). */
     w32(g_snap, 0u, 1u);
     CHECK(z8p_b2_test_land5_publish(ctl, g_snap, rgb, pts,
                                     480u, 310u, 120u, 120u,
-                                    z8p_test_cv) == 1,
-          "s=4 mode1 REFINE_P4 publish rejected");
+                                    z8p_test_cv) == 0,
+          "s=4 mode1 native P4/P3 published");
 
-    /* CPU0 apply of the s=4 REFINE target. */
+    /* CPU0 apply of a synthetic target while P4 is live: 0-byte change. */
     reset_ctl();
     mk_result(0u, 1u, 1u, 2u, 1u);
     set_part(g_res + 0x10u, 0u, 4100u, 2700u, 882u, 750u, 900u, 512u);
     set_part(g_res + 0x10u, 1u, 4000u, 2820u, 984u, 1800u, 800u, 512u);
     set_part(g_res + 0x10u, 4u, 4270u, 2870u, 150u, 120u, 871u, 0u);
-    ctl->af.r20.land5_flags = Z8P_R20_L5_FLAG_PENDING;
+    memcpy(before, g_res, sizeof(before));
+    ctl->af.r20.land5_flags = Z8P_R20_L5_FLAG_SYNTH;
     ctl->af.r20.land5_eye_x = 4273u;
     ctl->af.r20.land5_eye_y = 2872u;
     ctl->af.r20.land5_p4cx = 4270u;
@@ -623,15 +626,14 @@ static void test_rel0462_real_fixtures(void)
     ctl->af.r20.land5_p4w = 150u;
     ctl->af.r20.land5_p4h = 120u;
     ctl->af.r20.land5_cv = z8p_test_cv;
-    CHECK(z8p_b2_land5_apply(ctl, g_res) == 1,
-          "s=4 REFINE_P4 apply rejected");
-    rec = g_res + 0x10u;
-    CHECK((rec[0x74] | (rec[0x75] << 8)) == 4273u &&
-          (rec[0x76] | (rec[0x77] << 8)) == 2872u,
-          "s=4 REFINE P4=%u,%u", rec[0x74] | (rec[0x75] << 8),
-          rec[0x76] | (rec[0x77] << 8));
+    CHECK(z8p_b2_land5_apply(ctl, g_res) == 0,
+          "s=4 native P4 apply accepted");
+    CHECK(memcmp(before, g_res, sizeof(before)) == 0,
+          "s=4 native P4 apply changed bytes");
+    CHECK(ctl->af.r20.land5_applied == 0u,
+          "s=4 native P4 apply moved land5_applied");
 
-    /* ---- s=4 variant: P1 body-only REFINE, preview width 213 > 160 --- */
+    /* ---- P1 body-only + P4: target gate accepts, publisher yields --- */
     reset_ctl();
     mk_people_snap(0u, 1u, 1u, 1u, 0u);
     rec = g_snap + 0x10u;
@@ -646,11 +648,11 @@ static void test_rel0462_real_fixtures(void)
     }
     CHECK(z8p_b2_test_land5_target(g_snap, pts, 440u, 200u, 140u, 110u,
                                    0, 0, 0, 0) == 1,
-          "P1 1716x2232 REFINE target rejected by the 160 band");
+          "P1 1716x2232 target rejected by the 160 band");
     CHECK(z8p_b2_test_land5_publish(ctl, g_snap, rgb, pts,
                                     440u, 200u, 140u, 110u,
-                                    z8p_test_cv) == 1,
-          "P1 1716x2232 REFINE publish rejected");
+                                    z8p_test_cv) == 0,
+          "P1 body+P4 native eye was refined");
 
     /* Exact fpw == 215 boundary (old 6..160 cap rejected it). */
     set_part(g_snap + 0x10u, 1u, 4000u, 2750u, 1733u, 2232u, 806u, 512u);
@@ -684,7 +686,6 @@ static void test_rel0462_real_fixtures(void)
           ey == l5_ref_y(180u, 120u, pts[1]),
           "s=6 SYNTH eye=%u,%u ref=%u,%u", ex, ey,
           l5_ref_x(440u, 140u, pts[0]), l5_ref_y(180u, 120u, pts[1]));
-    /* The synthesized eye must sit in the P1 upper-torso region. */
     CHECK(ex >= 4000u - 1716u / 2u && ex <= 4000u + 1716u / 2u &&
           ey >= 2750u - 2232u / 2u && ey <= 2750u,
           "s=6 SYNTH eye=%u,%u outside P1 upper torso", ex, ey);
@@ -714,7 +715,7 @@ static void test_rel0462_real_fixtures(void)
           "s=6 P4 size=%u want aw/8=214",
           rec[0x78] | (rec[0x79] << 8));
 
-    /* ---- P0 head must beat P3 eye as the land5 crop anchor ---------- */
+    /* ---- P0/P1/P3 anchor priority with Native-Eye Yield -------------- */
     reset_ctl();
     mk_people_snap(0u, 1u, 1u, 900u, 0u);
     rec = g_snap + 0x10u;
@@ -723,18 +724,28 @@ static void test_rel0462_real_fixtures(void)
     set_part(rec, 3u, 4160u, 2740u, 84u, 84u, 900u, 0u);
     CHECK(z8p_b2_test_land5_publish(ctl, g_snap, rgb, pts,
                                     480u, 310u, 120u, 120u,
+                                    z8p_test_cv) == 0,
+          "P3 native eye still published a target");
+    CHECK((ctl->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) == 0u,
+          "P3 native eye left flags=%u", ctl->af.r20.land5_flags);
+    /* P3 inactive: P0 head wins the SYNTH anchor. */
+    set_part(rec, 3u, 0u, 0u, 0u, 0u, 0u, 1u);
+    CHECK(z8p_b2_test_land5_publish(ctl, g_snap, rgb, pts,
+                                    480u, 310u, 120u, 120u,
                                     z8p_test_cv) == 1,
-          "P0/P3 anchor publish rejected");
-    CHECK(ctl->af.r20.land5_p4cx == 4100u &&
+          "P0-only SYNTH publish rejected");
+    CHECK((ctl->af.r20.land5_flags & Z8P_R20_L5_FLAG_MASK) ==
+          Z8P_R20_L5_FLAG_SYNTH &&
+          ctl->af.r20.land5_p4cx == 4100u &&
           ctl->af.r20.land5_p4w == 882u,
           "P0 priority anchor=%u,%u want 4100,882",
           ctl->af.r20.land5_p4cx, ctl->af.r20.land5_p4w);
-    /* With P0 absent, P1 body beats P3 eye. */
+    /* P0 absent, P1 body is the only SYNTH anchor. */
     set_part(rec, 0u, 0u, 0u, 0u, 0u, 0u, 1u);
     CHECK(z8p_b2_test_land5_publish(ctl, g_snap, rgb, pts,
                                     480u, 310u, 120u, 120u,
                                     z8p_test_cv) == 1,
-          "P1/P3 anchor publish rejected");
+          "P1-only SYNTH publish rejected");
     CHECK(ctl->af.r20.land5_p4cx == 4000u &&
           ctl->af.r20.land5_p4w == 984u,
           "P1 priority anchor=%u,%u want 4000,984",
@@ -764,9 +775,9 @@ static void test_rel0462_real_fixtures(void)
     CHECK(z8p_b2_land5_apply(ctl, g_res) == 0,
           "mode1 class2 Animal applied a land5 writeback");
 
-    printf("R0462 real fixtures PASS s=4 REFINE (rec 1/P4 871/P0 512), "
+    printf("R0463 real fixtures PASS s=4 native P4/P3 yield, "
            "P1 1716x2232 (fpw 213/215), s=6 SYNTH upper-torso P4, "
-           "P0>P1>P3 anchor, Animal untouched\n");
+           "P0/P1-only SYNTH anchors, Animal untouched\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -1287,7 +1298,7 @@ int main(void)
     test_vis_any_all_subjects();
     test_gear2_class_cap();
     test_land5_target_and_apply();
-    test_rel0462_real_fixtures();
+    test_rel0463_real_fixtures();
     test_highres_track_and_synth();
     test_cpu1_cpu2_buffer_isolation();
     test_p0_standby();

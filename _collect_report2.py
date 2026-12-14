@@ -2,9 +2,9 @@ import json
 import pathlib
 
 root = pathlib.Path("/mnt/c/Users/chyfa/.gemini/antigravity/scratch/z8-311-expeed7-models")
-stage = root / "selftrain/rel_0462_p1/stage_rel0462_p1"
-build = root / "selftrain/rel_0462_p1/build_rel0462_p1"
-dist = root / "dist-probe-0462-p1"
+stage = root / "selftrain/rel_0463_p1/stage_rel0463_p1"
+build = root / "selftrain/rel_0463_p1/build_rel0463_p1"
+dist = root / "dist-probe-0463-p1"
 
 man = json.loads((dist / "MANIFEST.json").read_text())
 print("man keys:", sorted(man.keys()))

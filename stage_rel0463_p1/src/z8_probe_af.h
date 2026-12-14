@@ -186,7 +186,7 @@ typedef struct z8p_af_pending {
  *     land5_flags and increments land5_applied/rescues.
  *   - `reserved_zero` aliases pending.valid and MUST stay 0: the R15 suite
  *     proves the retired tuple is still never parked. */
-/* 04.62.00: land5_flags bit0 = a P4 target is pending (refine OR synth),
+/* 04.63.00: land5_flags bit0 = a P4 target is pending (refine OR synth),
  * bit1 = this pending target is a synthetic No-P4 P4 (SYNTH_P4), and bits
  * 8..9 hold the 3-zone (center/left/right) upper-P0 peek-scan counter.  The
  * counter lives inside this exact 48-byte slot so every control-page offset
