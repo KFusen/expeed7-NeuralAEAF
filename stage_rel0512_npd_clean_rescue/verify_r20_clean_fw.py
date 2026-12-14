@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Independent 05.11.00 (`C 4.85`) NPD-Shadow dual-skeleton firmware audit.
+"""Independent 05.12.00 (`C 4.85`) NPD-Shadow dual-skeleton firmware audit.
 
 Re-derives every release, contract, 14-hook, cave, sanitizer, embedded qdata
 and NPD-shadow-only card/writer invariant directly from
-`dist-probe-0511-npd-leadlag/Z_8_0511.bin`, official `Z_8_0311.bin`, and
+`dist-probe-0512-npd-clean-rescue/Z_8_0512.bin`, official `Z_8_0311.bin`, and
 proven real-Z8 base `Z_8_0464.bin`.
 """
 from __future__ import annotations
@@ -30,10 +30,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0511-npd-leadlag" / "Z_8_0511.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0511-npd-leadlag" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0511-npd-leadlag" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0511-npd-leadlag" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0512-npd-clean-rescue" / "Z_8_0512.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0512-npd-clean-rescue" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0512-npd-clean-rescue" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0512-npd-clean-rescue" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -41,11 +41,11 @@ OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
 
-BUILD_DIR = HERE.parent / "build_rel0511_npd_leadlag"
+BUILD_DIR = HERE.parent / "build_rel0512_npd_clean_rescue"
 PROBE_BIN = BUILD_DIR / "z8_probe_linked.bin"
 PROBE_LINK = BUILD_DIR / "z8_probe_link.json"
-PROBE_ASM = BUILD_DIR / "stage_rel0511_npd_leadlag_asm_audit.json"
-PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0511_npd_leadlag_link_audit.json"
+PROBE_ASM = BUILD_DIR / "stage_rel0512_npd_clean_rescue_asm_audit.json"
+PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0512_npd_clean_rescue_link_audit.json"
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_link.json"
 
@@ -64,9 +64,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "05.11.00"
-PUBLIC = "05.11"
-EG_NAME = "eg2070_051100.bi"
+IDENTITY = "05.12.00"
+PUBLIC = "05.12"
+EG_NAME = "eg2070_051200.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -265,7 +265,7 @@ def audit_qdata_slot(slot_bytes: bytes, expected_convs: int, stock_path: pathlib
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0511_npd_leadlag_verify.json")
+                    default=HERE / "stage_rel0512_npd_clean_rescue_verify.json")
     ap.add_argument("--firmware", type=pathlib.Path, default=FINAL)
     args = ap.parse_args()
 
@@ -283,7 +283,7 @@ def main() -> int:
     pkg = open_lax(raw)
     eg = pkg.eg
     check("eg_bytes_81807711", len(eg) == EG_LEN, len(eg))
-    check("eg_name_eg2070_051100_bi", pkg.modules[2]["name"] == EG_NAME,
+    check("eg_name_eg2070_051200_bi", pkg.modules[2]["name"] == EG_NAME,
           pkg.modules[2]["name"])
     check("identity_runtime_05_00_00",
           eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
@@ -407,7 +407,7 @@ def main() -> int:
             i += 1
     check("diff_vs_0464_only_allowed_spans", not stray, stray[:8])
 
-    # 05.11 NPD-shadow-only card contract: ZERO Z8BR* / Z8NPD00 path strings;
+    # 05.12 NPD-shadow-only card contract: ZERO Z8BR* / Z8NPD00 path strings;
     # Z8NPDSHD path templates present; z8p_card_emit retained for shadow.
     _np2k_a = b"A:\\Z8BRNP2K.BIN"
     _np2k_b = b"B:\\Z8BRNP2K.BIN"
@@ -516,7 +516,7 @@ def main() -> int:
         ("p0_test_log", "p0_test.log", "failures=0 PASS"),
         ("r20_test_log", "r20_test.log", "failures=0 PASS"),
         ("rev_test_log", "rev_test.log", "failures=0 PASS"),
-        ("npd_test_log", "npd_test.log", "R0511 NPD leadlag PASS checks="),
+        ("npd_test_log", "npd_test.log", "R0512 NPD clean rescue PASS checks="),
         ("npd_parity_host_log", "npd_test.log",
          "Z8-NPDNet-v1 workspace parity"),
         ("npd_parse_log", "npd_parse.log", "CRC32 OK"),
@@ -553,7 +553,7 @@ def main() -> int:
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0511.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0512.bin"]["sha256"] == sha(raw))
     check("manifest_npd_shadow",
           man.get("npd_shadow", {}).get("enabled") is True
           and man.get("npd_shadow", {}).get("npd_shadow_enabled") == 1
@@ -620,7 +620,7 @@ def main() -> int:
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0511-npd-leadlag-verify/v1",
+        "schema": "z8-probe-0512-npd-clean-rescue-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw), "identity": IDENTITY,
                     "eg_name": EG_NAME, "public_version": PUBLIC},
@@ -636,7 +636,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0511_NPD_LEADLAG verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0512_NPD_CLEAN_RESCUE verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("FAILED:", failed)

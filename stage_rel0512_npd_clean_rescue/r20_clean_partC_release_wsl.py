@@ -68,13 +68,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0511-npd-leadlag" / "MANIFEST.json"
-LINK_JSON = HERE.parent / "build_rel0511_npd_leadlag" / "z8_probe_link.json"
+MANIFEST = ROOT / "dist-probe-0512-npd-clean-rescue" / "MANIFEST.json"
+LINK_JSON = HERE.parent / "build_rel0512_npd_clean_rescue" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "05.11.00"
+IDENTITY = "05.12.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -1668,17 +1668,17 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0511-npd-leadlag" / "Z_8_0511.bin")
+                    default=ROOT / "dist-probe-0512-npd-clean-rescue" / "Z_8_0512.bin")
     ap.add_argument("--card", type=pathlib.Path, default=None)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
     ap.add_argument("--out", type=pathlib.Path, default=None)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0511_npd_leadlag_partC.json")
+                    default=HERE / "stage_rel0512_npd_clean_rescue_partC.json")
     args = ap.parse_args()
 
     if args.out is None:
-        out = pathlib.Path(f"/tmp/z8_partC_0511_out_{os.getpid()}")
+        out = pathlib.Path(f"/tmp/z8_partC_0512_out_{os.getpid()}")
     else:
         out = args.out
     out = out.resolve()
@@ -1686,7 +1686,7 @@ def main() -> int:
         raise SystemExit(f"output exists: {out}")
     fresh_card = args.fresh_card
     if args.card is None:
-        card = pathlib.Path(f"/tmp/z8_partC_0511_card_{os.getpid()}.raw")
+        card = pathlib.Path(f"/tmp/z8_partC_0512_card_{os.getpid()}.raw")
         fresh_card = True
     else:
         card = args.card
@@ -1698,11 +1698,11 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0511.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0512.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0511.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0512.bin"]["sha256"]))
 
     stock_seed = None
     if fresh_card:
@@ -1785,7 +1785,7 @@ def main() -> int:
             g, int(symbols["z8p_result_hook"]["va"], 16),
             int(symbols["z8p_read_cv"]["va"], 16),
             injection["result_va_int"])
-        # 05.11 NPD Shadow: inject_b2 and inject_np2k_dual both borrow
+        # 05.12 NPD Shadow: inject_b2 and inject_np2k_dual both borrow
         # 0xA101CC000.. (up to 0xA101D3FFF) as test scratch, overlapping the
         # upper half of the Z8NPDSHD.BIN staging image and
         # z8p_npd_shadow_state_t: save before both, restore after both.
@@ -2041,7 +2041,7 @@ def main() -> int:
                  if pathlib.PurePosixPath(p).name.upper() == ppl_name]
     np2k_files = [p for p in z8br
                   if pathlib.PurePosixPath(p).name.upper() == np2k_name]
-    # 05.11 NPD Shadow: ONLY Z8NPDSHD.BIN (+ stock Nikon entries) may exist;
+    # 05.12 NPD Shadow: ONLY Z8NPDSHD.BIN (+ stock Nikon entries) may exist;
     # ZERO Z8BR* files or bytes may appear on card.
     npd_files = sorted(p for p in entries
                        if pathlib.PurePosixPath(p).name.upper().startswith("Z8NPD"))
@@ -2237,9 +2237,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0511-npd-leadlag-partC/v1",
+        "schema": "z8-probe-0512-npd-clean-rescue-partC/v1",
         "status": status,
-        "stage": "REL0511_NPD_LEADLAG",
+        "stage": "REL0512_NPD_CLEAN_RESCUE",
         "part": "C",
         "npd_el1": npd_el1_obs,
         "npd_card_parsed": npd_parsed,
