@@ -1060,9 +1060,16 @@ void z8p_result_hook(void *result, void *state)
         int af_applied = z8p_af_try_apply(c, (uint8_t *)r);
         if (mode == 2u) {
             if (af_applied != 0) {
-                z8p_np2k_live_t *live = z8p_np2k_live();
-                if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
-                    live->fuse.bird_yield_slim++;
+                /* 04.70: a genuine rapid H20 pan with a fresh corroborated
+                 * 0x20 Tier-1 eye may override Slim; otherwise yield. */
+                if (z8p_np2k_bird_fast_ready(c) != 0 &&
+                    z8p_np2k_bird_fuse(c, (uint8_t *)r) == 1) {
+                    z8p_b2_vis_any(r);
+                } else {
+                    z8p_np2k_live_t *live = z8p_np2k_live();
+                    if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
+                        live->fuse.bird_yield_slim++;
+                    }
                 }
             } else if (z8p_np2k_bird_fuse(c, (uint8_t *)r) == 1) {
                 /* Hook #7 must lock onto the refined Bird eye on THIS frame. */
