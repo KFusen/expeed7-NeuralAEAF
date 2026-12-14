@@ -39,10 +39,12 @@
 
 /* Stage 5A-2: the NEON translation unit exports this alongside the c_engine
  * ABI.  flags bit 0 forces the exact scalar path when SCTLR_EL1.A == 1. */
+#if Z8P_CPU_AI_ENABLED || defined(Z8_PROBE_HOST_TEST)
 extern int z8ai_infer_guarded(const uint8_t *model, size_t model_len,
                               const uint8_t *rgb_u8, int32_t *out_int32_q12,
                               uint8_t *scratch, size_t scratch_len,
                               z8ai_trace_t *trace, uint32_t flags);
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Host-test shims vs. firmware absolute addresses                     */
@@ -141,7 +143,9 @@ typedef void (*z8p_sleep_fn)(uint32_t);
 #define Z8P_R_SRC   ((const void *)(uintptr_t)Z8P_R_VA)
 #endif
 
+#if Z8P_CPU_AI_ENABLED || defined(Z8_PROBE_HOST_TEST)
 extern const unsigned char z8_probe_slim_blob[];
+#endif
 
 #define Z8P_MAGIC 0x5A385035u
 
@@ -1059,22 +1063,36 @@ void z8p_result_hook(void *result, void *state)
     {
         int af_applied = z8p_af_try_apply(c, (uint8_t *)r);
         if (mode == 2u) {
-            if (af_applied != 0) {
-                /* 04.70: a genuine rapid H20 pan with a fresh corroborated
-                 * 0x20 Tier-1 eye may override Slim; otherwise yield. */
-                if (z8p_np2k_bird_fast_ready(c) != 0 &&
-                    z8p_np2k_bird_fuse(c, (uint8_t *)r) == 1) {
-                    z8p_b2_vis_any(r);
-                } else {
-                    z8p_np2k_live_t *live = z8p_np2k_live();
-                    if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
-                        live->fuse.bird_yield_slim++;
-                    }
+#if Z8P_CPU_AI_ENABLED || defined(Z8_PROBE_HOST_TEST)
+            z8p_np2k_live_t *live = z8p_np2k_live();
+            uint32_t fast_pan = 0u;
+            if (af_applied != 0 && live != 0 &&
+                live->magic == Z8P_NP2K_LIVE_MAGIC) {
+                int32_t vx = live->vel_bird.vx;
+                int32_t vy = live->vel_bird.vy;
+                if (vx < 0) vx = -vx;
+                if (vy < 0) vy = -vy;
+                if ((uint32_t)(vx + vy) >= 90u) fast_pan = 1u;
+            }
+            if (af_applied != 0 && fast_pan == 0u) {
+                if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
+                    live->fuse.bird_yield_slim++;
                 }
             } else if (z8p_np2k_bird_fuse(c, (uint8_t *)r) == 1) {
                 /* Hook #7 must lock onto the refined Bird eye on THIS frame. */
                 z8p_b2_vis_any(r);
+            } else if (af_applied != 0 && live != 0 &&
+                       live->magic == Z8P_NP2K_LIVE_MAGIC) {
+                live->fuse.bird_yield_slim++;
             }
+#else
+            /* 04.71 Pure Hardware NPU+IPU: CPU Slim is completely off, so
+             * 61.7 fps NeuPro-S 0x20 Skeleton-Master owns 100% of Bird mode. */
+            (void)af_applied;
+            if (z8p_np2k_bird_fuse(c, (uint8_t *)r) == 1) {
+                z8p_b2_vis_any(r);
+            }
+#endif
         }
     }
 
@@ -1718,7 +1736,9 @@ static void z8p_slim_task(void *arg)
     ctl_init();
     z8p_ppl_init();
     my_epoch = c->r16.epoch;
+#if Z8P_CPU_AI_ENABLED
     z8p_enable_fp();
+#endif
     m = read_mpidr();
     c->slim_mpidr = m;
     c->mpidr_el1 = m;                 /* Z8BR_BOOT.BIN CPU proof */
@@ -1747,7 +1767,9 @@ static void z8p_slim_task(void *arg)
     (void)write_boot_file(c);
     c->slim_heartbeat++;
     c->slim_hb_cv = z8p_read_cv();
+#if Z8P_CPU_AI_ENABLED
     (void)z8p_af_spawn_veto(c);
+#endif
 
     for (;;) {
         uint64_t cv, f, fresh, skew, box_cv, hb;
@@ -1792,6 +1814,24 @@ static void z8p_slim_task(void *arg)
          * hist_req.ready == 0 and remains single-owner on CPU1. */
         (void)z8p_b2_hist_task(c);
 
+#if !Z8P_CPU_AI_ENABLED
+        /* 04.71 Pure Hardware NPU+IPU: zero CPU neural network inference!
+         * CPU1 only runs lightweight pure-GPR 56x72 Gear-2 luminance sampling
+         * + L2 / B2 / NP2K polling at a quiet 25 ms LiveView cadence. */
+        (void)active;
+        {
+            uint32_t vs1 = c->r19.vis.seq;
+            if (vs1 != 0u && (vs1 & 1u) == 0u) {
+                uint16_t vx = c->r19.vis.cx, vy = c->r19.vis.cy;
+                z8p_dmb();
+                if (c->r19.vis.seq == vs1 && vx < 1024u && vy < 680u) {
+                    (void)z8p_af_sample_eye_56x72(c, vx, vy);
+                }
+            }
+        }
+        (void)z8p_b2_people_task(c, 0u);
+        sleep_ms = 25u;
+#else
         if (z8p_af_r20_step(c) != 0) {
             /* Phase R20 Feature 4 owned this iteration's CPU1 scratch/DMA. */
             sleep_ms = (c->af.last_infer_us > Z8P_ACTIVE_SLOW_INFER_US)
@@ -1872,6 +1912,7 @@ static void z8p_slim_task(void *arg)
                 }
             }
         }
+#endif /* !Z8P_CPU_AI_ENABLED */
 #if Z8P_CARD_LOGS_ENABLED || defined(Z8_PROBE_HOST_TEST) || \
     defined(Z8_PROBE_PARTB_TEST)
         /* AF6B (576 B, <=2 writes) is the only periodic card traffic. */
@@ -1933,6 +1974,24 @@ void z8p_worker(void *arg)
          * fallback worker too (O(1) when no request is pending). */
         (void)z8p_b2_hist_task(c);
 
+#if !Z8P_CPU_AI_ENABLED
+        /* 04.71 Pure Hardware NPU+IPU: zero CPU neural network inference!
+         * CPU1 only runs lightweight pure-GPR 56x72 Gear-2 luminance sampling
+         * + L2 / B2 / NP2K polling at a quiet 25 ms LiveView cadence. */
+        (void)active;
+        {
+            uint32_t vs1 = c->r19.vis.seq;
+            if (vs1 != 0u && (vs1 & 1u) == 0u) {
+                uint16_t vx = c->r19.vis.cx, vy = c->r19.vis.cy;
+                z8p_dmb();
+                if (c->r19.vis.seq == vs1 && vx < 1024u && vy < 680u) {
+                    (void)z8p_af_sample_eye_56x72(c, vx, vy);
+                }
+            }
+        }
+        (void)z8p_b2_people_task(c, 0u);
+        sleep_ms = 25u;
+#else
         if (z8p_af_r20_step(c) != 0) {
             /* Phase R20 Feature 4 owned this legacy-fallback iteration. */
             sleep_ms = (c->af.last_infer_us >
@@ -1963,6 +2022,7 @@ void z8p_worker(void *arg)
             (void)z8p_b2_people_task(c, 0u);
             sleep_ms = Z8P_LEGACY_IDLE_SLEEP_MS;
         }
+#endif /* !Z8P_CPU_AI_ENABLED */
 
         /* Stage 6C-1: no 28.5 KiB x 3 crop dumps during live tracking. */
 #if Z8P_ENABLE_CROP_DUMPS

@@ -50,8 +50,8 @@ import qdata_codec as qc  # noqa: E402
 # ---------------------------------------------------------------------------
 BASE_PACKAGE = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 BASE_EG_NAME = "eg2070_046400.bi"
-DEFAULT_OUT = ROOT / "dist-probe-0468-np2k-fuse"
-OUT_NAME = "Z_8_0468.bin"
+DEFAULT_OUT = ROOT / "dist-probe-0471-60hz"
+OUT_NAME = "Z_8_0471.bin"
 
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
@@ -79,12 +79,12 @@ PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
 TRAILER_ID_OFF = EG_LEN - 11
 
-IDENTITY = "04.68.00"
+IDENTITY = "04.71.00"
 BASE_IDENTITY = "04.64.00"
-PUBLIC = "04.68"
+PUBLIC = "04.71"
 BASE_PUBLIC = "04.64"
-EG_NAME = "eg2070_046800.bi"
-TEMP_EG_NAME = "eg2070_0468r0.bi"
+EG_NAME = "eg2070_047100.bi"
+TEMP_EG_NAME = "eg2070_0471r0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
 
 PEOPLE_OFF = 0x1CAF7E0
@@ -146,7 +146,7 @@ ANI_CVIDX_NEW = bytes((
     0x00, 0x03, 0x00, 0x04, 0x01, 0x05, 0x01, 0x06,
     0x00, 0x07, 0x00, 0x08, 0x01, 0x09, 0x12, 0x09,
 ))
-VEH_EFF_NEW = struct.pack("<8H", *([340] * 8))
+VEH_EFF_NEW = struct.pack("<8H", 340, 340, 340, 340, 340, 340, 480, 340)
 VEH_REF_NEW = struct.pack("<8H", *([240] * 8))
 VEH_THR_NEW = struct.pack("<3f", 0.26, 0.34, 0.70)
 
@@ -479,7 +479,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--bird-qdata", default=DEFAULT_BIRD)
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT))
     ap.add_argument("--build-dir",
-                    default=str(HERE.parent / "build_rel0468_np2k_fuse"))
+                    default=str(HERE.parent / "build_rel0471_60hz"))
     ns = ap.parse_args(argv[1:])
 
     people_path = resolve_input(ns.people_qdata)
@@ -531,8 +531,8 @@ def main(argv: list[str]) -> int:
     # ---- probe + audits --------------------------------------------------
     probe = (build / "z8_probe_linked.bin").read_bytes()
     link = json.loads((build / "z8_probe_link.json").read_text())
-    asm = json.loads((build / "stage_rel0468_np2k_fuse_asm_audit.json").read_text())
-    lnk = json.loads((build / "stage_rel0468_np2k_fuse_link_audit.json").read_text())
+    asm = json.loads((build / "stage_rel0471_60hz_asm_audit.json").read_text())
+    lnk = json.loads((build / "stage_rel0471_60hz_link_audit.json").read_text())
     require(len(probe) <= PROBE_LIMIT,
             f"probe {len(probe)} B exceeds {PROBE_LIMIT} B")
     require(link["size"] == len(probe), "link size != probe bytes")
@@ -696,9 +696,9 @@ def main(argv: list[str]) -> int:
     rel_people = people_path
     rel_bird = bird_path
     manifest = {
-        "schema": "z8-0468-np2k-fuse-pack/v1",
+        "schema": "z8-0471-60hz-pack/v1",
         "generated_utc": stamp,
-        "stage": "REL0468_FUSE",
+        "stage": "REL0471_60HZ",
         "identity": IDENTITY,
         "base_identity": BASE_IDENTITY,
         "public_display_version": PUBLIC,
@@ -787,7 +787,7 @@ def main(argv: list[str]) -> int:
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (out_dir / "packer_audit.json").write_text(
         json.dumps({
-            "schema": "z8-0468-np2k-fuse-audit/v1",
+            "schema": "z8-0471-60hz-audit/v1",
             "package": OUT_NAME,
             "package_sha256": sha(new_raw),
             "probe_sha256": sha(probe),

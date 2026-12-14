@@ -960,11 +960,13 @@ np2k_people_fused:
     if (mode == 1u) {
         int r19_applied =
             z8p_r19_animal_cpu0(c, (uint8_t *)(uintptr_t)result);
-        if (r19_applied == 0 &&
-            (b2_load32(result + 0x10u + 0x14u) == 2u ||
-             (c->np2k_dual.mode_2c94 == 5u &&
-              (b2_is_idle_bg(result) ||
-               b2_load32(result + 0x10u + 0x18u) == 0u))) &&
+        uint32_t rcls = b2_load32(result + 0x10u + 0x14u);
+        uint32_t bird_ok = (rcls == 2u ||
+                            (c->np2k_dual.mode_2c94 == 5u &&
+                             (b2_is_idle_bg(result) != 0 ||
+                              b2_load32(result + 0x10u + 0x18u) == 0u)))
+                           ? 1u : 0u;
+        if (r19_applied == 0 && bird_ok != 0u &&
             z8p_np2k_bird_fuse(c, (uint8_t *)(uintptr_t)result) == 1) {
             z8p_b2_vis_any(result);
         }

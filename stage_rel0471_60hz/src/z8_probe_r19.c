@@ -17,8 +17,8 @@
  *   - every pointer read is guarded by the two live DDR apertures.
  */
 #include "z8_probe.h"
-#include "z8_probe_np2k.h"
 #include "z8_probe_r19.h"
+#include "z8_probe_np2k.h"
 
 #define R19_GRID_POINTS 493u
 #define R19_GRID_COLS   29u
@@ -270,116 +270,65 @@ static void r19_grid_prepare(const z8p_control_t *c, uint64_t ctx,
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* 04.70 Hook #7 foreground depth memory (zero integer division)       */
-/* ------------------------------------------------------------------ */
-#define R19_DM_CONF_MAX 8u
-#define R19_DM_MISS_MAX 6u
-
-static z8p_np2k_live_t *r19_dm_live(uint32_t *cls)
+static int r19_depth_fresh(const z8p_control_t *c, uint64_t cv, uint32_t ms)
 {
-    z8p_np2k_live_t *live = z8p_np2k_live();
-    uint32_t c;
-    if (live == 0 || live->magic != Z8P_NP2K_LIVE_MAGIC) return 0;
-    c = z8p_r20_vis_class(z8p_get_control());
-    if (c != 1u && c != 2u) return 0;
-    *cls = c;
-    return live;
+    uint64_t f, now, fresh;
+    if (cv == 0ull) return 0;
+    now = z8p_read_cv();
+    if (now < cv) return 0;
+    f = (c != 0 && c->cntfrq != 0ull) ? c->cntfrq : 62500000ull;
+    fresh = (((f * 4294967ull) + 2147483648ull) >> 32) * (uint64_t)ms;
+    return ((now - cv) <= fresh) ? 1 : 0;
 }
 
-static uint64_t r19_dm_fresh_ticks(const z8p_control_t *c)
+static int64_t r19_abs64(int64_t v)
 {
-    uint64_t f = (c != 0 && c->cntfrq != 0ull) ? c->cntfrq : 62500000ull;
-    return (((f * 4294967ull) + 2147483648ull) >> 32) * 600ull;
+    return (v < 0) ? -v : v;
 }
 
-static void r19_dm_sync(z8p_np2k_live_t *live)
+__attribute__((noinline))
+static void r19_depth_note_clean(const z8p_control_t *c, z8p_np2k_live_t *live,
+                                 uint32_t vcls, int32_t out, int32_t t)
 {
-    if (live == 0) return;
-    live->skm.h7_depth_pos = live->depth_pos;
-    live->skm.h7_depth_conf = live->depth_conf;
-}
-
-static int32_t r19_dm_ema(int32_t prev, int32_t out)
-{
-    int64_t v = 3ll * (int64_t)prev + (int64_t)out + 2ll;
-    return (int32_t)(v >> 2);
-}
-
-/* Non-split pass-through: build / refresh the foreground depth memory. */
-static void r19_dm_pass(z8p_control_t *c, z8p_np2k_live_t *live, uint32_t cls,
-                        int32_t out, int32_t t, uint64_t now)
-{
-    int64_t d;
-    int fresh;
-
-    if (live == 0) return;
-    d = (int64_t)out - (int64_t)live->depth_pos;
-    if (d < 0) d = -d;
-    fresh = (live->depth_cv != 0ull && now >= live->depth_cv &&
-             now - live->depth_cv <= r19_dm_fresh_ticks(c)) ? 1 : 0;
-    if (live->depth_conf != 0u && live->depth_cls == cls && fresh != 0 &&
-        d <= 2ll * (int64_t)t) {
-        live->depth_pos = r19_dm_ema(live->depth_pos, out);
-        if (live->depth_conf < R19_DM_CONF_MAX) live->depth_conf++;
-        live->depth_miss = 0u;
-    } else {
+    uint64_t now;
+    if (live == 0 || live->magic != Z8P_NP2K_LIVE_MAGIC) return;
+    if (vcls != 1u && vcls != 2u) return;
+    if (t <= 0 || t == 0x7FFFFFFF) return;
+    now = z8p_read_cv();
+    if (live->depth_conf == 0u || live->depth_cls != vcls ||
+        r19_depth_fresh(c, live->depth_cv, 600u) == 0 ||
+        r19_abs64((int64_t)out - (int64_t)live->depth_pos) > 2ll * (int64_t)t) {
         live->depth_pos = out;
         live->depth_conf = 1u;
         live->depth_miss = 0u;
-    }
-    live->depth_cls = cls;
-    live->depth_cv = now;
-    r19_dm_sync(live);
-}
-
-/* Split-frame post-vote: hold the foreground depth only while the winning
- * band still contains it; after six consecutive misses the lens is deemed to
- * have racked onto a new subject and the memory resets. */
-static void r19_dm_split_result(z8p_control_t *c, z8p_np2k_live_t *live,
-                                uint32_t cls, int32_t out, int32_t t,
-                                uint64_t now)
-{
-    int64_t d;
-
-    if (live == 0) return;
-    d = (int64_t)out - (int64_t)live->depth_pos;
-    if (d < 0) d = -d;
-    if (d <= (int64_t)t) {
-        live->depth_pos = r19_dm_ema(live->depth_pos, out);
-        live->depth_miss = 0u;
-        live->skm.h7_depth_hold++;
+        live->depth_cls = vcls;
     } else {
-        if (live->depth_miss < 0xFFFFFFFFu) live->depth_miss++;
-        if (live->depth_miss >= R19_DM_MISS_MAX) {
-            live->depth_pos = out;
-            live->depth_conf = 1u;
-            live->depth_miss = 0u;
-            live->skm.h7_depth_rack++;
-        }
+        live->depth_pos = (int32_t)((3ll * (int64_t)live->depth_pos +
+                                     (int64_t)out + 2ll) >> 2);
+        if (live->depth_conf < 8u) live->depth_conf++;
+        live->depth_miss = 0u;
     }
-    (void)c;
-    live->depth_cls = cls;
     live->depth_cv = now;
-    r19_dm_sync(live);
+    live->skm.h7_depth_pos = live->depth_pos;
+    live->skm.h7_depth_conf = live->depth_conf;
 }
 
 /* Real 3x3 spatial depth-consensus scoring.  Each ascending key cluster
  * [start..end] owns the band [key[start]-t, key[end]+t]; support is the
  * number of live 3x3 grid depth values inside that band.  Temporal
  * continuity (prev_pos inside the band) adds 4 and wins distance ties.
- * An exact score+dist tie, or a winner with neither grid support nor
- * temporal continuity, falls back to Nikon's exact lower median m (the
- * anti-twig safety rule).  Returns the chosen index 0..n-1 or m. */
+ * 04.71 Foreground Depth Memory adds +12 when dm_active != 0 (sticky
+ * locked-subject plane with >= 3 consistent frames; 100% bit-identical to
+ * 04.68 whenever dm_active == 0). */
 static int32_t r19_vote_core(uint32_t n, const uint8_t *buf, int32_t m,
                              int32_t t, const r19_grid_t *g,
                              int32_t prev_pos, uint32_t prev_valid,
                              uint32_t people_center_mode,
-                             uint32_t dm_active, int32_t dm_pos)
+                             int32_t dm_pos, uint32_t dm_active)
 {
     uint32_t i, start, end;
     uint32_t win_s = 0u, win_e = 0u, win_len = 0u, win_sup = 0u;
-    uint32_t win_prev = 0u, ambiguous = 0u, win_dm = 0u;
+    uint32_t win_prev = 0u, win_dm = 0u, ambiguous = 0u;
     int32_t best_score = -1, best_dist = 0x7FFFFFFF;
 
     start = 0u;
@@ -389,10 +338,6 @@ static int32_t r19_vote_core(uint32_t n, const uint8_t *buf, int32_t m,
         int32_t score, dist;
         int64_t band_lo, band_hi, dlo, dhi;
 
-        /* Nikon 0x40E0DBE8 sorts ASCENDING (`cmp w17,w18; b.le` at
-         * 0x40E0DC5C), so a cluster is [key_i .. key_j] with
-         * key_j - key_i <= T.  absdiff keeps an unexpectedly unsorted
-         * record from ever forming a bogus negative-width cluster. */
         end = start;
         while (end + 1u < n) {
             int32_t d = r19_key(buf, end + 1u) - r19_key(buf, start);
@@ -409,10 +354,6 @@ static int32_t r19_vote_core(uint32_t n, const uint8_t *buf, int32_t m,
             if (v >= band_lo && v <= band_hi) sup++;
         }
         if (people_center_mode != 0u) {
-            /* 04.64.00 Upgrade 2: the exact center eye cell carries x3
-             * weight (its 8 points plus +2 support = +24); any other
-             * cluster in the same People frame is a neighbouring
-             * tree-trunk / off-eye cluster and pays -8. */
             if ((int64_t)g->center_val >= band_lo &&
                 (int64_t)g->center_val <= band_hi) {
                 sup += 2u;
@@ -457,13 +398,11 @@ static int32_t r19_vote_core(uint32_t n, const uint8_t *buf, int32_t m,
             win_dm = dm_in_band;
             ambiguous = 0u;
         } else if (score == best_score && dist == best_dist) {
-            /* Anti-twig: an unresolved tie never prefers the foreground. */
             ambiguous = 1u;
         }
         start = end + 1u;
     }
 
-    /* Clean fallback to Nikon's exact lower median. */
     if (ambiguous != 0u ||
         (win_sup == 0u && win_prev == 0u && win_dm == 0u)) return m;
 
@@ -497,26 +436,6 @@ static int32_t r19_vote_pass(z8p_r19_vote_t *v, const uint8_t *buf, uint32_t m)
     return (int32_t)m;
 }
 
-static int32_t r19_pass_dm(z8p_r19_vote_t *v, const uint8_t *buf, uint32_t m,
-                           z8p_control_t *c, z8p_np2k_live_t *live,
-                           uint32_t dm_cls, int32_t t, uint64_t now)
-{
-    int32_t k = r19_vote_pass(v, buf, m);
-    if (live != 0 && t > 0) {
-        r19_dm_pass(c, live, dm_cls, r19_key(buf, (uint32_t)k), t, now);
-    }
-    return k;
-}
-
-static int r19_dm_ready(z8p_control_t *c, z8p_np2k_live_t *live,
-                        uint32_t dm_cls, uint64_t now)
-{
-    if (live == 0 || live->depth_conf < 3u) return 0;
-    if (live->depth_cls != dm_cls) return 0;
-    if (live->depth_cv == 0ull || now < live->depth_cv) return 0;
-    return (now - live->depth_cv <= r19_dm_fresh_ticks(c)) ? 1 : 0;
-}
-
 int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
                           uint64_t ctx, uint64_t outer_sp)
 {
@@ -526,10 +445,6 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
     int64_t spread64;
     uint32_t spread, m_u, have_g = 0u, pcm = 0u, ppl_now = 0u;
     uint32_t ppl_lane = 0u;
-    z8p_np2k_live_t *dm_live = 0;
-    uint32_t dm_cls = 0u, dm_active = 0u;
-    int32_t dm_pos = 0;
-    uint64_t dm_now = 0ull;
     r19_grid_t g;
 
     if (c == 0 || c->magic != Z8P_B2P_CTL_MAGIC) return m;
@@ -568,8 +483,6 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
         }
     }
     v->last_t = t;
-    dm_live = r19_dm_live(&dm_cls);
-    dm_now = z8p_read_cv();
 
     /* Nikon's live grid sort is ASCENDING (proven at stock 0x40E0DC5C:
      * `cmp w17,w18; b.le`), so key[0] is the minimum and key[N-1] the
@@ -637,7 +550,7 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
             pcm = ((z8p_r20_vis_class(c) == 1u) &&
                    (g.has_center != 0u)) ? 1u : 0u;
             sk = r19_vote_core(n, buf, m, t_split, &g,
-                               v->prev_pos, v->prev_valid, pcm, 0u, 0);
+                               v->prev_pos, v->prev_valid, pcm, 0, 0u);
             v->shadow_splits++;
             v->shadow_last_out = r19_key(buf, (uint32_t)sk);
             if (sk != m) v->shadow_overrides++;
@@ -657,52 +570,77 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
     }
     t_ppl = t >> 1;
     if (t_ppl < 0x400) t_ppl = 0x400;
-    ppl_now = (z8p_r20_vis_class(c) == 1u) ? 1u : 0u;
-    if (spread64 <= (int64_t)t) {
-        /* Only the People half-T lane can vote here. */
-        if (ppl_now == 0u || spread64 <= (int64_t)t_ppl) {
-            return r19_pass_dm(v, buf, m_u, c, dm_live, dm_cls,
-                               (ppl_now != 0u) ? t_ppl : t, dm_now);
-        }
-        t_use = t_ppl;
-        ppl_lane = 1u;
-    } else {
-        t_use = t;
-        v->splits++;
-    }
-    if (have_g == 0u) {
-        r19_grid_prepare(c, ctx, &g);
-        v->vote_grid_cells_last =
-            (g.count & 0xFFu) | ((g.row0 & 0xFFu) << 8) |
-            ((g.col0 & 0xFFu) << 16);
-        if (g.count > 0u) v->vote_grid_ok++;
-    }
-    pcm = (ppl_now != 0u && g.has_center != 0u) ? 1u : 0u;
-    if (ppl_lane != 0u && pcm == 0u) {
-        return r19_pass_dm(v, buf, m_u, c, dm_live, dm_cls,
-                           t_ppl, dm_now);
-    }
-    if (r19_dm_ready(c, dm_live, dm_cls, dm_now) != 0) {
-        dm_active = 1u;
-        dm_pos = dm_live->depth_pos;
-    }
     {
-        int32_t k = r19_vote_core(n, buf, m, t_use, &g,
-                                  v->prev_pos, v->prev_valid, pcm,
-                                  dm_active, dm_pos);
-        int32_t out = r19_key(buf, (uint32_t)k);
-        if (ppl_lane != 0u) z8p_ppl_count(Z8P_PPLC_H7SPLIT);
-        if (k != m) {
-            v->overrides++;
-            if (ppl_lane != 0u) z8p_ppl_count(Z8P_PPLC_H7OVER);
+        uint32_t vcls = z8p_r20_vis_class(c);
+        z8p_np2k_live_t *live = z8p_np2k_live();
+        ppl_now = (vcls == 1u) ? 1u : 0u;
+        if (spread64 <= (int64_t)t) {
+            if (ppl_now == 0u || spread64 <= (int64_t)t_ppl) {
+                r19_depth_note_clean(c, live, vcls, r19_key(buf, m_u), t);
+                return r19_vote_pass(v, buf, m_u);
+            }
+            t_use = t_ppl;
+            ppl_lane = 1u;
+        } else {
+            t_use = t;
+            v->splits++;
         }
-        if (dm_active != 0u) {
-            r19_dm_split_result(c, dm_live, dm_cls, out, t_use, dm_now);
+        if (have_g == 0u) {
+            r19_grid_prepare(c, ctx, &g);
+            v->vote_grid_cells_last =
+                (g.count & 0xFFu) | ((g.row0 & 0xFFu) << 8) |
+                ((g.col0 & 0xFFu) << 16);
+            if (g.count > 0u) v->vote_grid_ok++;
         }
-        v->prev_pos = out;
-        v->prev_valid = 1u;
-        v->last_out = out;
-        return k;
+        pcm = (ppl_now != 0u && g.has_center != 0u) ? 1u : 0u;
+        if (ppl_lane != 0u && pcm == 0u) {
+            r19_depth_note_clean(c, live, vcls, r19_key(buf, m_u), t);
+            return r19_vote_pass(v, buf, m_u);
+        }
+        {
+            uint32_t dm_act = (live != 0 &&
+                               live->magic == Z8P_NP2K_LIVE_MAGIC &&
+                               (vcls == 1u || vcls == 2u) &&
+                               live->depth_cls == vcls &&
+                               live->depth_conf >= 3u &&
+                               r19_depth_fresh(c, live->depth_cv, 600u) != 0)
+                              ? 1u : 0u;
+            int32_t dm_pos = (dm_act != 0u) ? live->depth_pos : 0;
+            int32_t k = r19_vote_core(n, buf, m, t_use, &g,
+                                      v->prev_pos, v->prev_valid, pcm,
+                                      dm_pos, dm_act);
+            int32_t out = r19_key(buf, (uint32_t)k);
+            if (ppl_lane != 0u) z8p_ppl_count(Z8P_PPLC_H7SPLIT);
+            if (k != m) {
+                v->overrides++;
+                if (ppl_lane != 0u) z8p_ppl_count(Z8P_PPLC_H7OVER);
+            }
+            if (dm_act != 0u) {
+                if (r19_abs64((int64_t)out - (int64_t)live->depth_pos) <=
+                    (int64_t)t_use) {
+                    live->depth_pos = (int32_t)((3ll * (int64_t)live->depth_pos +
+                                                 (int64_t)out + 2ll) >> 2);
+                    live->depth_miss = 0u;
+                    live->depth_cv = z8p_read_cv();
+                    live->skm.h7_depth_hold++;
+                } else {
+                    live->depth_miss++;
+                    if (live->depth_miss >= 6u) {
+                        live->depth_pos = out;
+                        live->depth_conf = 1u;
+                        live->depth_miss = 0u;
+                        live->depth_cv = z8p_read_cv();
+                        live->skm.h7_depth_rack++;
+                    }
+                }
+                live->skm.h7_depth_pos = live->depth_pos;
+                live->skm.h7_depth_conf = live->depth_conf;
+            }
+            v->prev_pos = out;
+            v->prev_valid = 1u;
+            v->last_out = out;
+            return k;
+        }
     }
 }
 

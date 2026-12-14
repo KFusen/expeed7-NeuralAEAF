@@ -49,6 +49,15 @@
 #endif
 #endif
 
+/* 04.71 Pure Hardware NPU+IPU switch: when 0 in firmware builds, ALL CPU
+ * neural networks (Slim 41 KB, VetoNet-64 23 KB, land5 5.9 KB) and the NEON
+ * inference engine (7.2 KB) are compiled out completely, CPU2 Z8BRveto is
+ * never spawned, and 100% of People/Bird recognition runs on hardware IPU +
+ * hardware NeuPro-S (0x1F / 0x20) Skeleton-Master.  Host suites keep 1. */
+#ifndef Z8P_CPU_AI_ENABLED
+#define Z8P_CPU_AI_ENABLED 1
+#endif
+
 /* ------------------------------------------------------------------ */
 /* Stage 6G-b6 cross-core timestamp ordering                           */
 /* ------------------------------------------------------------------ */

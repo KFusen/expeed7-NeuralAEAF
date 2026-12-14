@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "repos" / "z8-452v3-toolkit" / "toolkit"))
 
 import z8prores.package as _pkg  # noqa: E402
 
-REL0468_EG_NAME = "eg2070_046800.bi"
+REL0471_EG_NAME = "eg2070_047100.bi"
 _ORIG_REQUIRE = _pkg.require
 
 
@@ -37,6 +37,6 @@ def open_package(source) -> "_pkg.Package":
     finally:
         _pkg.require = _ORIG_REQUIRE
     name = package.modules[2]["name"]
-    if name != REL0468_EG_NAME:
+    if name != REL0471_EG_NAME:
         raise ValueError(f"unexpected release EG module name: {name!r}")
     return package

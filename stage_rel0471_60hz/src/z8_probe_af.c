@@ -19,12 +19,14 @@
 
 #include <stddef.h>
 
+#if Z8P_CPU_AI_ENABLED || defined(Z8_PROBE_HOST_TEST) || defined(Z8_PROBE_PARTB_TEST)
 extern int z8ai_infer_guarded(const uint8_t *model, size_t model_len,
                               const uint8_t *rgb_u8, int32_t *out_int32_q12,
                               uint8_t *scratch, size_t scratch_len,
                               z8ai_trace_t *trace, uint32_t flags);
 extern const unsigned char z8_probe_slim_blob[];
 extern const unsigned char z8_probe_veto_blob[];
+#endif
 
 #ifdef Z8_PROBE_HOST_TEST
 extern uint8_t z8p_test_result_mem[Z8P_D_BYTES];
@@ -103,11 +105,13 @@ static uint64_t af_now(void)
     return z8p_read_cv();
 }
 
+#if Z8P_CPU_AI_ENABLED || defined(Z8_PROBE_HOST_TEST) || defined(Z8_PROBE_PARTB_TEST)
 static uint32_t af_us(uint64_t ticks, uint64_t freq)
 {
     if (freq == 0ull) freq = 62500000ull;
     return (uint32_t)((ticks * 1000000ull + freq / 2u) / freq);
 }
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Stage 6G-b5 lock-free box snapshot (CPU0 writer -> CPU1/CPU2)       */
@@ -292,6 +296,7 @@ static void af_veto_streak_clear(z8p_control_t *c)
     c->af.veto_streak_cy = 0u;
 }
 
+#if Z8P_CPU_AI_ENABLED || defined(Z8_PROBE_HOST_TEST) || defined(Z8_PROBE_PARTB_TEST)
 /* Drop both the K-streak and the published veto record.  On the legacy /
  * inline path this runs on CPU1; in true SMP it is CPU2-only. */
 static void af_veto_drop(z8p_control_t *c)
@@ -320,6 +325,7 @@ static void af_veto_commit(z8p_control_t *c, uint64_t cv, uint16_t cx,
     c->af.veto.seq++;
     af_dmb();
 }
+#endif
 
 /* Worker-idle veto invalidation.  z8p_af_worker_step() is only called while a
  * fresh box exists, so the per-iteration worker side (z8p_af_file_try, called
@@ -508,6 +514,7 @@ int z8p_af_file_try(z8p_control_t *c)
 /* ------------------------------------------------------------------ */
 /* Phase R2-Adapt: CPU1 feed-forward eye-crop quality                  */
 /* ------------------------------------------------------------------ */
+#if Z8P_CPU_AI_ENABLED || defined(Z8_PROBE_HOST_TEST) || defined(Z8_PROBE_PARTB_TEST)
 /* Pure-integer square root (no FP, no libm). */
 static uint32_t af_isqrt(uint32_t v)
 {
@@ -579,6 +586,7 @@ static void af_publish_eye_quality(z8p_control_t *c, const uint8_t *rgb,
     z8p_l2_ff_publish(c, mean, grad, cv,
                       (uint32_t)((cv_now * 1000ull) / f));
 }
+#endif /* Z8P_CPU_AI_ENABLED */
 
 static uint32_t af_now_ms(z8p_control_t *c)
 {
@@ -727,6 +735,7 @@ int z8p_af_sample_eye_56x72(z8p_control_t *c, uint32_t px, uint32_t py)
     return 1;
 }
 
+#if Z8P_CPU_AI_ENABLED || defined(Z8_PROBE_HOST_TEST) || defined(Z8_PROBE_PARTB_TEST)
 /* ------------------------------------------------------------------ */
 /* Phase R19 shared crop + Slim inference helpers                       */
 /* ------------------------------------------------------------------ */
@@ -1491,6 +1500,41 @@ int z8p_af_veto_step(z8p_control_t *c)
     af_veto_drop(c);
     return 2;
 }
+#else
+/* 04.71 Pure Hardware NPU+IPU firmware: all CPU neural networks (Slim,
+ * VetoNet-64, R20 CPU rescue) are compiled out; 100% hardware IPU + NeuPro-S. */
+void z8p_af_r20_geom(uint32_t px, uint32_t py, uint32_t *x0, uint32_t *y0)
+{
+    (void)px; (void)py;
+    if (x0) *x0 = 0u;
+    if (y0) *y0 = 0u;
+}
+int z8p_af_r20_gate(uint32_t kind, int32_t bird, int32_t vis, int32_t vmargin)
+{
+    (void)kind; (void)bird; (void)vis; (void)vmargin;
+    return 0;
+}
+__attribute__((noinline)) int z8p_af_r20_step(z8p_control_t *c)
+{
+    (void)c;
+    return 0;
+}
+__attribute__((noinline)) int z8p_af_worker_step(z8p_control_t *c)
+{
+    (void)c;
+    return 0;
+}
+__attribute__((noinline)) int z8p_af_slim_step(z8p_control_t *c)
+{
+    (void)c;
+    return 0;
+}
+__attribute__((noinline)) int z8p_af_veto_step(z8p_control_t *c)
+{
+    (void)c;
+    return 0;
+}
+#endif /* Z8P_CPU_AI_ENABLED */
 
 uint32_t z8p_af_smp_diag(const z8p_control_t *c)
 {
@@ -1515,7 +1559,7 @@ uint32_t z8p_af_smp_diag(const z8p_control_t *c)
 /* ------------------------------------------------------------------ */
 /* Stage 6G-b5 CPU2 spawn (runs in Z8BRslim task context on CPU1)      */
 /* ------------------------------------------------------------------ */
-#ifdef Z8_PROBE_HOST_TEST
+#if defined(Z8_PROBE_HOST_TEST) || (!Z8P_CPU_AI_ENABLED && !defined(Z8_PROBE_PARTB_TEST))
 int z8p_af_spawn_veto(z8p_control_t *c)
 {
     (void)c;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 04.70.00 Calibrated Dual-Skeleton Concurrent NeuPro-S test firmware build.
+# 04.68.00 Calibrated Dual-Skeleton Concurrent NeuPro-S test firmware build.
 #
 # Clean clone of the real-Z8-verified 04.64.00 pipeline with:
 #   * the legacy Z8BRPPL.BIN card serializer disabled in firmware (host tests
@@ -12,14 +12,14 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0470_skelmaster/src
-OUT=build_rel0470_skelmaster
-STAGE=stage_rel0470_skelmaster
-DIST=../../dist-probe-0470-skelmaster
+SRC=stage_rel0471_60hz/src
+OUT=build_rel0471_60hz
+STAGE=stage_rel0471_60hz
+DIST=../../dist-probe-0471-60hz
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
-  -Oz -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
+  -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
   -fno-asynchronous-unwind-tables -fno-unwind-tables
   -fno-tree-loop-distribute-patterns -fno-pie -fno-pic
   -fomit-frame-pointer
@@ -28,9 +28,10 @@ CF=(
   "$CARD_DEF" "$REL_DEF"
   -I../z8_fw_module -I../c_engine -I"$SRC"
 )
-# Firmware-only: the retired Z8BRPPL.BIN serializer and the legacy land5 blob
-# are compiled out (NP2K 0x1F replaces land5 in 04.66).  Host suites keep both.
-FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0)
+# Firmware-only: 04.71 Pure Hardware NPU+IPU — ALL CPU neural networks (Slim,
+# VetoNet-64, land5), the NEON inference engine, and the retired Z8BRPPL.BIN
+# serializer are compiled out.  Host suites keep all of them enabled.
+FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0 -DZ8P_CPU_AI_ENABLED=0)
 NCF=(
   -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
   -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -137,19 +138,17 @@ grep -E '^(r16_|sizeof|b2p_file_bytes|b2p_reid_bytes|r19_|r20hr_|af_r20|dual_)' 
 
 echo "== release firmware objects (-Os -mgeneral-regs-only, function sections) =="
 for f in z8_probe.c z8_probe_crop.c z8_probe_af.c z8_probe_l2af.c \
-         z8_probe_b2p.c z8_probe_blobs.c z8_probe_r19.c \
+         z8_probe_b2p.c z8_probe_r19.c \
          z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c \
          z8_probe_rev.c z8_probe_np2k.c; do
   case "$f" in
     z8_probe_b2p.c) fc=("${CF[@]}" "${FW_DEF[@]}" -fno-tree-forwprop -fno-ipa-modref) ;;
-    z8_probe_np2k.c) fc=("${CF[@]}" "${FW_DEF[@]}" -Oz -fno-ipa-cp -fno-ipa-sra) ;;
     *)              fc=("${CF[@]}" "${FW_DEF[@]}") ;;
   esac
   aarch64-linux-gnu-gcc "${fc[@]}" -c "$SRC/$f" \
     -o "$OUT/${f%.c}.o" || exit 1
 done
-aarch64-linux-gnu-gcc "${NCF[@]}" -c "$SRC/z8ai_infer_neon.c" \
-  -o "$OUT/z8ai_infer_neon.o" || exit 1
+rm -f "$OUT/z8ai_infer_neon.o" "$OUT/z8_probe_blobs.o"
 aarch64-linux-gnu-gcc -I"$OUT" -I"$SRC" -c "$SRC/z8_probe_hooks.S" \
   -o "$OUT/z8_probe_hooks.o" || exit 1
 aarch64-linux-gnu-ld -r --gc-sections -u z8_probe_entry \
@@ -165,8 +164,7 @@ aarch64-linux-gnu-ld -r --gc-sections -u z8_probe_entry \
   "$OUT/z8_probe_l2af.o" "$OUT/z8_probe_b2p.o" "$OUT/z8_probe_r19.o" \
   "$OUT/z8_probe_r19_animal.o" "$OUT/z8_probe_r20.o" \
   "$OUT/z8_probe_static_af.o" "$OUT/z8_probe_rev.o" \
-  "$OUT/z8_probe_np2k.o" "$OUT/z8ai_infer_neon.o" \
-  "$OUT/z8_probe_blobs.o" "$OUT/z8_probe_hooks.o" || exit 1
+  "$OUT/z8_probe_np2k.o" "$OUT/z8_probe_hooks.o" || exit 1
 
 echo "== checked link at 0x40BA0000 (limit 0x40BC0000 = 128 KiB) =="
 python3 "$SRC/stage4b_link.py" "$OUT/z8_probe_combined.o" \
@@ -187,14 +185,14 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0470_skelmaster_asm_audit.json" \
+  --json "$OUT/stage_rel0471_60hz_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
 
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0470_skelmaster_link_audit.json" \
+  --json "$OUT/stage_rel0471_60hz_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
 
@@ -299,8 +297,9 @@ if [ "$(cat "$OUT/host_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/neon_host_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/neon_a64_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/rel_host_test.exit")" != "0" ] || \
-   [ "$(cat "$OUT/rel_af_test.exit")" != "0" ]; then
-  echo "FAILED: host=$rc af=$rc2 p0=$rcp0 r20=$rcr20 rev=$rcrev neon_host=$rc3 neon_a64=$rc4 rel_host=$rc5 rel_af=$rc6"
+   [ "$(cat "$OUT/rel_af_test.exit")" != "0" ] || \
+   [ "$(cat "$OUT/dual_host_test.exit")" != "0" ]; then
+  echo "FAILED: host=$rc af=$rc2 p0=$rcp0 r20=$rcr20 rev=$rcrev neon_host=$rc3 neon_a64=$rc4 rel_host=$rc5 rel_af=$rc6 dual=$rc7"
   exit 1
 fi
 
@@ -311,15 +310,15 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 04.70.00 calibrated firmware (dist-probe-0470-skelmaster) =="
+echo "== pack 04.71.00 Skeleton-Master 60Hz firmware (dist-probe-0471-60hz) =="
 mkdir -p "$DIST"
-python3 "$STAGE/pack_0470_skelmaster.py" --out-dir "$DIST" \
+python3 "$STAGE/pack_0471_60hz.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
 tail -30 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0470_skelmaster_verify.json" \
+  --json "$STAGE/stage_rel0471_60hz_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0

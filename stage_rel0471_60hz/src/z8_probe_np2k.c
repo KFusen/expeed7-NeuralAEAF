@@ -1,0 +1,1777 @@
+/* 04.66.00 H1/H2/H3 dual-skeleton concurrent NeuPro-S probe.
+ *
+ * Byte-verified against official Nikon Z8 C 3.11 (main-stock.bin):
+ *   - H1 @ 0x40FEBA20 (`ldr w8, [x19, #40]`): runs inside 0x40FEB8B8 right
+ *     after 0x40FED500 registers the 384x256 YUV420 stream and right before
+ *     the native IPU + NeuPro-S launchers (0x40FEBC24..0x40FEBCD4).  H1 does
+ *     ZERO Nikon function calls 窶・it only ORs bit 4 (0x10 = NeuPro-S 0x1F
+ *     People skeleton) in People mode (mode==2) or bit 2 (0x04 = NeuPro-S
+ *     0x20 Bird skeleton) in Bird mode (mode==5) into *(u32*)(ctx + 0x28)
+ *     when no conflicting IPU/NP2K slot is active.  Nikon's own 0x40FEBC24
+ *     and 0x40FE9F8C then handle DSP session boot, 0x1D weight load, w2=1
+ *     ELF3 parallel launch, completion wait, and standby teardown natively!
+ *   - H2 @ 0x40FE76A8 (`sub sp, sp, #0xa0`): checks *(u32*)(0xA03BD1DE8+0x3F0).
+ *     When 0 (IPU 740 Animal / 744 Bird), returns untouched.  When 1 (ELF3
+ *     NeuPro-S 0x1F People 10-pt skeleton), reads desc=*(u64*)(+0x410),
+ *     count=*(u16*)(desc+0), boxes=*(u64*)(desc+8) (12B stride: u16 x,y,w,h,
+ *     score; i16 cls), latches non-empty frames into c->np2k_dual, and zeroes
+ *     *(u16*)(desc+0) = 0 so stock Animal UI draws zero dog/cat boxes.
+ *   - H3 @ 0x40FE7E68 (`sub sp, sp, #0xb0`): checks *(u32*)(0xA03BD1DE8+0x5B8).
+ *     When 0 (IPU 750/754/770 Vehicle/Plane), returns untouched.  When 1
+ *     (ELF3 NeuPro-S 0x20 Bird 7-pt skeleton), reads desc=*(u64*)(+0x5D8),
+ *     latches non-empty 12B boxes, and zeroes *(u16*)(desc+0) = 0 so stock
+ *     Vehicle UI draws zero car/plane boxes.
+ *
+ * Safety contract:
+ *   - every dereference is alignment- and DDR-aperture-checked (never MMIO);
+ *   - no Nikon function calls from H1/H2/H3;
+ *   - IPU 740/744/750/754/770 thresholds (+0x598/+0x760) are READ-ONLY;
+ *   - no `at s1e1r` / `par_el1`, no NEON/FP, no division, `dmb ish` only.
+ */
+#include "z8_probe.h"
+#include "z8_probe_np2k.h"
+
+#if Z8P_NP2K_ENABLED
+
+#ifdef Z8_PROBE_HOST_TEST
+__attribute__((weak)) const uint8_t *z8p_test_np2k_map(uint64_t va)
+{
+    (void)va;
+    return 0;
+}
+#endif
+
+static inline void np2k_dmb(void)
+{
+#if defined(__aarch64__)
+    __asm__ volatile("dmb ish" ::: "memory");
+#endif
+}
+
+/* 04.68.00: three real-Z8-validated RAM apertures.  The C 4.66 hardware
+ * dump proved that valid Expeed 7 DDR lives OUTSIDE the old primary window:
+ * np2k_ptr0 was 0xE19421800 (high cached alias) and the H1 ctx/frame/cfg
+ * chain can sit in low cached RAM (0x40000000..0x80000000, already proven by
+ * z8_probe_r19.c).  Accept all three, reject everything else (especially
+ * MMIO 0x10000000 and 0xB80000000), and never let a range wrap the end. */
+#define NP2K_RAM_LOW_LO    0x40000000ull
+#define NP2K_RAM_LOW_HI    0x80000000ull
+#define NP2K_RAM_PRI_LO    0x840000000ull
+#define NP2K_RAM_PRI_HI    0xB00000000ull
+#define NP2K_RAM_CACHE_LO  0xC40000000ull
+#define NP2K_RAM_CACHE_HI  0xF00000000ull
+
+__attribute__((noinline))
+static void np2k_memzero(void *dst, uint32_t n)
+{
+    uint8_t *p = (uint8_t *)dst;
+    while (n-- != 0u) *p++ = 0u;
+}
+
+__attribute__((noinline))
+static void np2k_memcpy(void *dst, const void *src, uint32_t n)
+{
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    while (n-- != 0u) *d++ = *s++;
+}
+
+__attribute__((noinline))
+static int np2k_ram_ok_m(uint64_t p, uint32_t n, uint64_t mask)
+{
+    uint64_t hi;
+
+    if ((p & mask) != 0ull) return 0;
+    if (p >= NP2K_RAM_LOW_LO && p < NP2K_RAM_LOW_HI) {
+        hi = NP2K_RAM_LOW_HI;
+    } else if (p >= NP2K_RAM_PRI_LO && p < NP2K_RAM_PRI_HI) {
+        hi = NP2K_RAM_PRI_HI;
+    } else if (p >= NP2K_RAM_CACHE_LO && p < NP2K_RAM_CACHE_HI) {
+        hi = NP2K_RAM_CACHE_HI;
+    } else {
+        return 0;
+    }
+    return (uint64_t)n <= (hi - p);
+}
+
+static int np2k_ram_ok(uint64_t p, uint32_t n)
+{
+    return np2k_ram_ok_m(p, n, 3ull);
+}
+
+static int np2k_ram_ok2(uint64_t p, uint32_t n)
+{
+    return np2k_ram_ok_m(p, n, 1ull);
+}
+
+static int np2k_ptr0_ok(uint64_t p)
+{
+    return np2k_ram_ok_m(p, 4u, 3ull);
+}
+
+__attribute__((noinline))
+static int np2k_cp2(uint8_t *d, uint64_t va, uint32_t n)
+{
+    const uint8_t *s;
+
+    if (np2k_ram_ok2(va, n) == 0) return 0;
+#ifdef Z8_PROBE_HOST_TEST
+    if (n == 0u) return 1;
+    s = z8p_test_np2k_map(va);
+    if (s == 0) return 0;
+#else
+    s = (const uint8_t *)(uintptr_t)va;
+#endif
+    np2k_memcpy(d, s, n);
+    return 1;
+}
+
+__attribute__((noinline))
+static int np2k_cp(uint8_t *d, uint64_t va, uint32_t n)
+{
+    if (np2k_ram_ok(va, n) == 0) return 0;
+    return np2k_cp2(d, va, n);
+}
+
+__attribute__((noinline))
+static int np2k_ld16(uint64_t va, uint16_t *out)
+{
+    uint8_t b[2];
+    if (np2k_cp2(b, va, 2u) == 0) return 0;
+    *out = (uint16_t)((uint16_t)b[0] | ((uint16_t)b[1] << 8));
+    return 1;
+}
+
+static int np2k_ld32(uint64_t va, uint32_t *out)
+{
+    return np2k_cp((uint8_t *)(void *)out, va, 4u);
+}
+
+static int np2k_ld64(uint64_t va, uint64_t *out)
+{
+    return np2k_cp((uint8_t *)(void *)out, va, 8u);
+}
+
+static int np2k_ld8(uint64_t va, uint8_t *out)
+{
+    return np2k_cp(out, va, 1u);
+}
+
+__attribute__((noinline))
+static int np2k_st32(uint64_t va, uint32_t v)
+{
+    if (np2k_ram_ok(va, 4u) == 0) return 0;
+    np2k_dmb();
+#ifdef Z8_PROBE_HOST_TEST
+    {
+        const uint8_t *m = z8p_test_np2k_map(va);
+        uint8_t *p = (uint8_t *)(uintptr_t)m;
+        if (p == 0) return 0;
+        p[0] = (uint8_t)v;
+        p[1] = (uint8_t)(v >> 8);
+        p[2] = (uint8_t)(v >> 16);
+        p[3] = (uint8_t)(v >> 24);
+    }
+#else
+    *(volatile uint32_t *)(uintptr_t)va = v;
+#endif
+    np2k_dmb();
+    return 1;
+}
+
+static int np2k_st16(uint64_t va, uint16_t v)
+{
+    if (np2k_ram_ok2(va, 2u) == 0) return 0;
+    np2k_dmb();
+#ifdef Z8_PROBE_HOST_TEST
+    {
+        const uint8_t *m = z8p_test_np2k_map(va);
+        uint8_t *p = (uint8_t *)(uintptr_t)m;
+        if (p == 0) return 0;
+        p[0] = (uint8_t)v;
+        p[1] = (uint8_t)(v >> 8);
+    }
+#else
+    *(volatile uint16_t *)(uintptr_t)va = v;
+#endif
+    np2k_dmb();
+    return 1;
+}
+
+uint64_t z8p_np2k_ticks(void)
+{
+#ifdef Z8_PROBE_HOST_TEST
+    return z8p_read_cv();
+#else
+    uint64_t v;
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(v));
+    return v;
+#endif
+}
+
+/* 04.68 live fusion state lives in the DMA tail.  CPU0 is the only writer
+ * and reader, while the H2/H3 seqlocks make the hand-off robust if Nikon
+ * ever schedules those taps on another core. */
+z8p_np2k_live_t *z8p_np2k_live(void)
+{
+    uint8_t *dma = z8p_get_dma();
+    if (dma == 0) return 0;
+    return (z8p_np2k_live_t *)(void *)(dma + Z8P_NP2K_LIVE_OFF);
+}
+
+/* Exact 384x256 -> 8256x5504 sensor mapping: 8256/384 = 5504/256 = 43/2. */
+uint32_t z8p_np2k_map_x(uint32_t x)
+{
+    uint32_t v = (x * 43u + 1u) >> 1;
+    return (v > 8255u) ? 8255u : v;
+}
+
+uint32_t z8p_np2k_map_y(uint32_t y)
+{
+    uint32_t v = (y * 43u + 1u) >> 1;
+    return (v > 5503u) ? 5503u : v;
+}
+
+/* Warm-boot reset: every field below belongs to the previous power-on.  The
+ * persistent Z8BRNP2K.BIN state magic is cleared so the next poll restarts
+ * `writes` at zero without a battery pull. */
+void z8p_np2k_reset(z8p_control_t *c)
+{
+    uint8_t *dma;
+
+    if (c == 0) return;
+    np2k_memzero(&c->np2k_dual, (uint32_t)sizeof(c->np2k_dual));
+    dma = z8p_get_dma();
+    if (dma == 0) return;
+    np2k_memzero(dma + Z8P_NP2K_LIVE_OFF, Z8P_NP2K_LIVE_BYTES);
+    ((z8p_np2k_state_t *)(void *)(dma + Z8P_NP2K_STATE_OFF))->magic = 0u;
+    np2k_dmb();
+}
+
+/* Store one canonical 16 B box as the live fusion's compact {x,y,w,h,score,
+ * cls} tuple.  The highest byte of the ELF3 class is always zero on real Z8
+ * data, so the score keeps its full 16-bit range. */
+static void np2k_live_box(uint16_t dst[6], const uint8_t b16[16])
+{
+    dst[0] = (uint16_t)((uint16_t)b16[0] | ((uint16_t)b16[1] << 8));
+    dst[1] = (uint16_t)((uint16_t)b16[2] | ((uint16_t)b16[3] << 8));
+    dst[2] = (uint16_t)((uint16_t)b16[4] | ((uint16_t)b16[5] << 8));
+    dst[3] = (uint16_t)((uint16_t)b16[6] | ((uint16_t)b16[7] << 8));
+    dst[4] = (uint16_t)((uint16_t)b16[12] | ((uint16_t)b16[13] << 8));
+    dst[5] = (uint16_t)((uint16_t)b16[8] | ((uint16_t)b16[9] << 8));
+}
+
+/* Publish one fresh frame under its even/odd seqlock.  `n == 0` is a real
+ * empty frame and MUST clear the count so fusion never consumes stale eyes. */
+static void np2k_live_publish(uint32_t which, uint64_t cv, uint32_t n,
+                              const uint16_t boxes[Z8P_NP2K_MAX_BOXES][6])
+{
+    z8p_np2k_live_t *live = z8p_np2k_live();
+    volatile uint32_t *seqp;
+    uint64_t *cvp;
+    uint32_t *np;
+    void *bp;
+
+    if (live == 0) return;
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    if (which == 1u) {
+        seqp = &live->seq_1f; cvp = &live->cv_1f;
+        np = &live->n_1f; bp = live->boxes_1f;
+    } else {
+        seqp = &live->seq_20; cvp = &live->cv_20;
+        np = &live->n_20; bp = live->boxes_20;
+    }
+    (*seqp)++;
+    np2k_dmb();
+    *cvp = cv;
+    *np = n;
+    np2k_memcpy(bp, boxes, (uint32_t)(Z8P_NP2K_MAX_BOXES * 6u * 2u));
+    np2k_dmb();
+    (*seqp)++;
+    np2k_dmb();
+}
+
+/* Unpack one 12-byte ELF3 output box {u16 x, y, w, h, score; i16 cls}
+ * (verified at 0x40FE771C..0x40FE781C & 0x40FE7EE0..0x40FE7FF0) into our
+ * canonical 16-byte slot {u16 x, y, w, h; u32 cls; u32 score}. */
+static uint32_t np2k_unpack_box12(uint8_t dst[16], const uint8_t raw[12])
+{
+    uint32_t i, nz = 0u;
+    uint32_t sc = (uint32_t)raw[8] | ((uint32_t)raw[9] << 8);
+    uint32_t cl = (uint32_t)raw[10] | ((uint32_t)raw[11] << 8);
+
+    for (i = 0u; i < 8u; i++) {
+        dst[i] = raw[i];
+        if (raw[i] != 0u) nz = 1u;
+    }
+    dst[8]  = (uint8_t)cl;
+    dst[9]  = (uint8_t)(cl >> 8);
+    dst[10] = 0u;
+    dst[11] = 0u;
+    dst[12] = (uint8_t)sc;
+    dst[13] = (uint8_t)(sc >> 8);
+    dst[14] = 0u;
+    dst[15] = 0u;
+    if (sc != 0u || cl != 0u) nz = 1u;
+    return nz;
+}
+
+/* First active 0xA03BD4340 stream slot: W at +0x34[31:16], H at +0x38[15:0]. */
+static void np2k_stream_wh(uint32_t *w_out, uint32_t *h_out)
+{
+    uint64_t s = Z8P_NP2K_STREAM_VA + Z8P_NP2K_STREAM_OFF;
+    uint32_t i;
+
+    *w_out = 0u;
+    *h_out = 0u;
+    for (i = 0u; i < 6u; i++, s += Z8P_NP2K_STREAM_STRIDE) {
+        uint32_t w4 = 0u, h4 = 0u;
+        uint32_t w, h;
+        (void)np2k_ld32(s + 0x34u, &w4);
+        (void)np2k_ld32(s + 0x38u, &h4);
+        w = w4 >> 16;
+        h = h4 & 0xFFFFu;
+        if (w != 0u && h != 0u) {
+            *w_out = w;
+            *h_out = h;
+            return;
+        }
+    }
+}
+
+/* 04.68 per-box calibration statistics.  `b16` is the canonical 16-byte
+ * unpacked slot (class at +8, score at +12).  Histograms saturate at 255. */
+static void np2k_stat(z8p_np2k_dual_t *d, const uint8_t b16[16], uint32_t which)
+{
+    uint32_t cls = (uint32_t)b16[8] | ((uint32_t)b16[9] << 8);
+    uint32_t sc = (uint32_t)b16[12] | ((uint32_t)b16[13] << 8);
+    uint8_t *hist = (which == 1u) ? d->cls_hits_1f : d->cls_hits_20;
+    uint16_t *pk = (which == 1u) ? &d->peak_score_1f : &d->peak_score_20;
+    uint32_t lim = (which == 1u) ? 10u : 8u;
+
+    if (cls < lim && hist[cls] < 255u) hist[cls]++;
+    if (sc > (uint32_t)*pk) *pk = (uint16_t)sc;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared H2 (0x1F People) / H3 (0x20 Bird) capture + UI suppression  */
+/* ------------------------------------------------------------------ */
+__attribute__((noinline))
+static void np2k_capture_common(uint32_t which)
+{
+    z8p_control_t *c = z8p_get_control();
+    z8p_np2k_dual_t *d;
+    uint64_t np2k = Z8P_NP2K_CTX_VA;
+    uint64_t desc = 0ull, boxes = 0ull;
+    uint32_t is_np2k = 0u, n = 0u, i, nz = 0u, now, latch, lpub = 0u;
+    uint16_t raw_n = 0u;
+    uint16_t lb[Z8P_NP2K_MAX_BOXES][6];
+    uint8_t b12[12], b16[16];
+    uint32_t is_off = (which == 1u) ? Z8P_NP2K_IS_NP2K_1F_OFF
+                                    : Z8P_NP2K_IS_NP2K_20_OFF;
+    uint32_t out_off = (which == 1u) ? Z8P_NP2K_OUT_1F_OFF
+                                     : Z8P_NP2K_OUT_20_OFF;
+    volatile uint32_t *last_h_cv, *min_all, *max_seen, *last_cnt, *last_cv, *min_dt;
+    volatile uint32_t *hits_p, *nz_p;
+    uint64_t *desc_p;
+    uint8_t (*dst_boxes)[16];
+
+    if (c == 0) return;
+    if (np2k_ld32(np2k + is_off, &is_np2k) == 0 || is_np2k != 1u) return;
+    d = &c->np2k_dual;
+    if (which == 1u) {
+        hits_p = &d->h2_hits; nz_p = &d->h2_nonzero_hits;
+        last_h_cv = &d->last_h2_cv_lo; min_all = &d->min_dt_1f_all;
+        desc_p = &d->desc_1f; max_seen = &d->max_1f_seen;
+        last_cnt = &d->last_1f_count; last_cv = &d->last_1f_cv_lo;
+        min_dt = &d->min_dt_1f; dst_boxes = d->last_1f_boxes;
+    } else {
+        hits_p = &d->h3_hits; nz_p = &d->h3_nonzero_hits;
+        last_h_cv = &d->last_h3_cv_lo; min_all = &d->min_dt_20_all;
+        desc_p = &d->desc_20; max_seen = &d->max_20_seen;
+        last_cnt = &d->last_20_count; last_cv = &d->last_20_cv_lo;
+        min_dt = &d->min_dt_20; dst_boxes = d->last_20_boxes;
+    }
+    now = (uint32_t)z8p_np2k_ticks();
+    (*hits_p)++;
+    if (*last_h_cv != 0u) {
+        uint32_t dt = now - *last_h_cv;
+        if (dt != 0u) {
+            if (*min_all == 0u || dt < *min_all) *min_all = dt;
+            d->diag_flags |= (which == 1u) ? Z8P_NP2K_DIAG_H2_CADENCE
+                                           : Z8P_NP2K_DIAG_H3_CADENCE;
+        }
+    }
+    *last_h_cv = now;
+    if (np2k_ld64(np2k + out_off, &desc) == 0 ||
+        np2k_ram_ok(desc, 0x10u) == 0) return;
+    *desc_p = desc;
+    np2k_dmb();
+    if (np2k_ld16(desc, &raw_n) == 0 ||
+        np2k_ld64(desc + 8u, &boxes) == 0) return;
+    n = (uint32_t)raw_n;
+    if (n > Z8P_NP2K_MAX_BOXES) n = Z8P_NP2K_MAX_BOXES;
+    if (n > *max_seen) *max_seen = n;
+
+    np2k_memzero(lb, (uint32_t)sizeof(lb));
+    if (n != 0u && np2k_ram_ok2(boxes, 12u * n) != 0) {
+        lpub = n;
+        latch = (n >= *last_cnt) ? 1u : 0u;
+        for (i = 0u; i < n; i++) {
+            if (np2k_cp2(b12, boxes + 12ull * i, 12u) == 0) {
+                lb[i][0] = 0u;
+                continue;
+            }
+            nz |= np2k_unpack_box12(b16, b12);
+            np2k_stat(d, b16, which);
+            np2k_live_box(lb[i], b16);
+            if (latch != 0u) np2k_memcpy(dst_boxes[i], b16, 16u);
+        }
+        if (latch != 0u) {
+            if (n < Z8P_NP2K_MAX_BOXES) {
+                np2k_memzero(dst_boxes[n], 16u * (Z8P_NP2K_MAX_BOXES - n));
+            }
+            *last_cnt = n;
+        }
+        if (nz != 0u) {
+            (*nz_p)++;
+            d->diag_flags |= (which == 1u) ? Z8P_NP2K_DIAG_1F_SEEN
+                                           : Z8P_NP2K_DIAG_20_SEEN;
+            if (*last_cv != 0u) {
+                uint32_t dt = now - *last_cv;
+                if (dt != 0u && (*min_dt == 0u || dt < *min_dt)) *min_dt = dt;
+            }
+            *last_cv = now;
+        }
+    }
+    np2k_live_publish(which, z8p_read_cv(), lpub, lb);
+    (void)np2k_st16(desc, 0u);
+}
+
+void z8p_h2_people_capture(void) { np2k_capture_common(1u); }
+void z8p_h3_bird_capture(void)   { np2k_capture_common(2u); }
+
+/* ------------------------------------------------------------------ */
+/* H1 @ 0x40FEBA20: native bitmask injector (zero Nikon calls!)        */
+/* ------------------------------------------------------------------ */
+static z8p_np2k_live_t *np2k_live_ready(void);
+static int np2k_fresh(const z8p_control_t *c, uint64_t cv, uint32_t ms);
+
+void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
+{
+    z8p_control_t *c = z8p_get_control();
+    z8p_np2k_dual_t *d;
+    z8p_np2k_live_t *live;
+    uint64_t frame = 0ull, cfg = 0ull, np2k = Z8P_NP2K_CTX_VA, ptr0 = 0ull;
+    uint32_t mode = 0u, mask = 0u, w = 0u, h = 0u;
+    uint8_t pend = 0u, booted = 0u;
+
+    if (c == 0) return;
+    d = &c->np2k_dual;
+    d->h1_hits++;
+    live = np2k_live_ready();
+
+    /* 04.68 REAL-Z8 FIX H1: record the entry context immediately and take
+     * the side-band snapshots BEFORE any early return on ctx/frame/cfg.
+     * The C 4.66 camera dump showed H1 hits=533 but mode=0/ptr0=0/launch=0
+     * simply because the old aperture check bailed out silently. */
+    d->h1_last_ctx = ctx;
+    d->diag_flags |= Z8P_NP2K_DIAG_CTX_SEEN;
+
+    (void)np2k_ld64(np2k, &ptr0);
+    d->np2k_ptr0 = ptr0;
+    if (np2k_ram_ok(x21, 0x1D54u) != 0) {
+        /* Verified 0x40FEB810 & 0x40FEBC24: both live off x21. */
+        if (np2k_ld8(x21 + Z8P_NP2K_PEND_1D_OFF, &pend) != 0) {
+            d->init_flag_1d50 = pend;
+        }
+        if (np2k_ld8(x21 + Z8P_NP2K_BOOT_FLAG_OFF, &booted) != 0) {
+            d->np2k_0x1d_loaded = booted;
+        }
+        if (booted != 0u && d->h1_cmd1d_calls == 0u) d->h1_cmd1d_calls = 1u;
+    }
+    np2k_stream_wh(&w, &h);
+    d->stream_w = w;
+    d->stream_h = h;
+
+    /* Guard bit0..6: unified fail exit saves ~120 B. */
+    {
+        uint32_t fail = 0u, launch = 0u, next_mask = mask;
+
+        if (np2k_ram_ok(ctx, 0x60u) == 0) { fail = Z8P_NP2K_H1_FAIL_CTX; goto h1_fail; }
+        if (np2k_ram_ok(x21, 0x1D54u) == 0) { fail = Z8P_NP2K_H1_FAIL_X21; goto h1_fail; }
+        if (np2k_ld64(ctx + 0x58u, &frame) == 0 ||
+            np2k_ram_ok(frame, 0x9E8u) == 0) {
+            d->h1_last_frame = frame;
+            fail = Z8P_NP2K_H1_FAIL_FRAME;
+            goto h1_fail;
+        }
+        d->h1_last_frame = frame;
+        d->diag_flags |= Z8P_NP2K_DIAG_FRAME_SEEN;
+        if (np2k_ld64(frame + 0x9E0ull, &cfg) == 0 ||
+            np2k_ram_ok(cfg, 0x2C98u) == 0) {
+            d->h1_last_cfg = cfg;
+            fail = Z8P_NP2K_H1_FAIL_CFG;
+            goto h1_fail;
+        }
+        d->h1_last_cfg = cfg;
+        d->diag_flags |= Z8P_NP2K_DIAG_CFG_SEEN;
+        if (np2k_ld32(cfg + 0x2C94u, &mode) == 0 ||
+            np2k_ld32(ctx + 0x28u, &mask) == 0) {
+            fail = Z8P_NP2K_H1_FAIL_MODE;
+            goto h1_fail;
+        }
+        d->mode_2c94 = mode;
+        d->mode_seen_mask |= (1u << (mode & 15u));
+        d->ctx_mask = mask;
+        if (c->r16.lv_on == 0u) { fail = Z8P_NP2K_H1_FAIL_LV_OFF; goto h1_fail; }
+        if (np2k_ram_ok(ptr0, 4u) == 0) { fail = Z8P_NP2K_H1_FAIL_PTR0_BAD; goto h1_fail; }
+
+        /* 04.71 read-only H20/LiveView shooting mode ID + scheduler cadence
+         * telemetry: *(u32*)(*(u64*)(ctx+16)+4) and x21+0x218..0x224. */
+        if (live != 0) {
+            uint64_t mptr = 0ull;
+            uint32_t smode = 0u, sa = 0u, sb = 0u, sc = 0u, pack;
+            uint8_t ss = 0u;
+            if (np2k_ld64(ctx + 0x10u, &mptr) != 0 &&
+                np2k_ram_ok(mptr, 8u) != 0 &&
+                np2k_ld32(mptr + 4u, &smode) != 0) {
+                live->hz60.shoot_mode_last = smode;
+                if (smode >= 0x200u && smode < 0x220u) {
+                    live->hz60.shoot_mode_mask |= (1u << (smode - 0x200u));
+                }
+            }
+            (void)np2k_ld32(x21 + 0x218u, &sa);
+            (void)np2k_ld32(x21 + 0x21Cu, &sb);
+            (void)np2k_ld32(x21 + 0x220u, &sc);
+            (void)np2k_ld8(x21 + 0x224u, &ss);
+            pack = (sa & 0xFFu) | ((sb & 0xFFu) << 8) |
+                   ((sc & 0xFFu) << 16) | ((uint32_t)ss << 24);
+            if (smode != 0x200u ||
+                (live->hz60.sched_cfg_last != 0u &&
+                 pack != live->hz60.sched_cfg_last)) {
+                live->hz60.sched_cfg_alt = pack;
+            }
+            live->hz60.sched_cfg_last = pack;
+        }
+
+        next_mask = mask;
+        if (mode == 5u) {
+            if ((mask & 0x1Cu) == 0u) { next_mask = mask | 0x04u; launch = 2u; }
+        } else if (mode == 2u) {
+            if ((mask & 0x34u) == 0u) {
+                next_mask = mask | 0x10u;
+                launch = 1u;
+                if (booted != 0u && d->h2_nonzero_hits != 0u &&
+                    live != 0 && live->saved_ppl_has_tmpl != 0u &&
+                    live->n_1f != 0u && np2k_fresh(c, live->cv_1f, 120u) != 0) {
+                    live->hz60.h1_ppl_60hz_elig++;
+                    if ((d->h1_launch_1f & 1u) != 0u && (mask & 0x02u) != 0u) {
+                        next_mask &= ~0x02u;
+                        live->hz60.h1_ppl_60hz_skips++;
+                    }
+                } else if (live != 0) {
+                    live->hz60.h1_ppl_60hz_bail++;
+                }
+            }
+        } else if (mode == 1u && (mask & 0x14u) == 0u) {
+            if ((d->h1_hits & 1u) == 0u && (mask & 0x34u) == 0u) {
+                next_mask = mask | 0x10u; launch = 1u;
+            } else if ((mask & 0x1Cu) == 0u) {
+                next_mask = mask | 0x04u; launch = 2u;
+            }
+        }
+        if (launch != 0u) {
+            (void)np2k_st32(ctx + 0x28u, next_mask);
+            d->ctx_mask = next_mask;
+            if (launch == 1u) d->h1_launch_1f++;
+            else d->h1_launch_20++;
+        }
+        return;
+
+    h1_fail:
+        d->h1_fail_mask |= fail;
+        d->diag_flags |= Z8P_NP2K_DIAG_H1_FAILED;
+        return;
+    }
+}
+
+/* ================================================================== */
+/* 04.68 direct CPU0 dual-skeleton AF fusion                           */
+/* Pure GPR, zero integer division, zero NEON/FP.                      */
+/* ================================================================== */
+typedef struct np2k_fbox {
+    uint32_t x, y, w, h, score, cls;
+} np2k_fbox_t;
+
+__attribute__((noinline))
+static uint32_t np2k_get16(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+}
+
+__attribute__((noinline))
+static uint32_t np2k_get32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+__attribute__((noinline))
+static void np2k_set16(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
+__attribute__((noinline))
+static void np2k_set32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t np2k_absdiff(uint32_t a, uint32_t b)
+{
+    return (a >= b) ? (a - b) : (b - a);
+}
+
+static uint32_t np2k_max32(uint32_t a, uint32_t b)
+{
+    return (a >= b) ? a : b;
+}
+
+static uint32_t np2k_clamp32(uint32_t v, uint32_t lo, uint32_t hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+__attribute__((noinline))
+static z8p_np2k_live_t *np2k_live_ready(void)
+{
+    z8p_np2k_live_t *live = z8p_np2k_live();
+
+    if (live == 0) return 0;
+    if (live->magic != Z8P_NP2K_LIVE_MAGIC) {
+        np2k_memzero(live, (uint32_t)sizeof(*live));
+        live->magic = Z8P_NP2K_LIVE_MAGIC;
+    }
+    return live;
+}
+
+static uint64_t np2k_ms_ticks(const z8p_control_t *c, uint32_t ms)
+{
+    uint64_t f = (c != 0 && c->cntfrq != 0ull) ? c->cntfrq : 62500000ull;
+    return (((f * 4294967ull) + 2147483648ull) >> 32) * (uint64_t)ms;
+}
+
+static int np2k_fresh(const z8p_control_t *c, uint64_t cv, uint32_t ms)
+{
+    uint64_t f, fresh, skew;
+    if (cv == 0ull) return 0;
+    f = (c != 0 && c->cntfrq != 0ull) ? c->cntfrq : 62500000ull;
+    fresh = np2k_ms_ticks(c, ms);
+    skew = z8p_skew_ticks(f);
+    return z8p_age_ok(z8p_read_cv(), cv, fresh, skew);
+}
+
+static int32_t np2k_clamp_s32(int32_t v, int32_t lo, int32_t hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+__attribute__((noinline))
+static uint32_t np2k_dist(uint32_t x1, uint32_t y1, uint32_t x2, uint32_t y2)
+{
+    return np2k_absdiff(x1, x2) + np2k_absdiff(y1, y2);
+}
+
+__attribute__((noinline))
+static void np2k_set_xy(uint8_t *p, uint32_t x, uint32_t y)
+{
+    np2k_set16(p, x);
+    np2k_set16(p + 2u, y);
+}
+
+static int32_t np2k_vel_1d(int32_t v, int32_t d, int32_t lim)
+{
+    int32_t ad = (d < 0) ? -d : d;
+    if (ad < 16) v = 0;
+    else if ((d > 0 && v < 0) || (d < 0 && v > 0)) v = d >> 2;
+    else v = (v + d) >> 1;
+    return np2k_clamp_s32(v, -lim, lim);
+}
+
+/* Pure-integer, zero-division kinematic velocity EMA + latency lead. */
+__attribute__((noinline))
+static void np2k_vel_step(z8p_np2k_vel_t *vel, const z8p_control_t *c,
+                          uint32_t raw_x, uint32_t raw_y,
+                          uint32_t *out_x, uint32_t *out_y,
+                          uint32_t *lead_cnt, uint32_t *vxy_out,
+                          int observe_only)
+{
+    uint64_t now = z8p_read_cv();
+    uint64_t lo = np2k_ms_ticks(c, 8u);
+    uint64_t hi = np2k_ms_ticks(c, 120u);
+    int32_t vx = (int32_t)vel->vx, vy = (int32_t)vel->vy;
+    int32_t lx, ly;
+
+    *out_x = raw_x;
+    *out_y = raw_y;
+    if (vel->valid == 0u || now < vel->last_cv ||
+        (now - vel->last_cv) > hi) {
+        vel->vx = 0; vel->vy = 0;
+        vel->last_x = (uint16_t)raw_x;
+        vel->last_y = (uint16_t)raw_y;
+        vel->last_cv = now;
+        vel->valid = 1u;
+        goto done_v;
+    }
+    if ((now - vel->last_cv) >= lo) {
+        int32_t dx = (int32_t)raw_x - (int32_t)vel->last_x;
+        int32_t dy = (int32_t)raw_y - (int32_t)vel->last_y;
+        int32_t adx = (dx < 0) ? -dx : dx;
+        int32_t ady = (dy < 0) ? -dy : dy;
+        vel->last_x = (uint16_t)raw_x;
+        vel->last_y = (uint16_t)raw_y;
+        vel->last_cv = now;
+        vel->valid = 1u;
+        if (adx > 1600 || ady > 1100) {
+            vel->vx = 0; vel->vy = 0;
+            goto done_v;
+        }
+        vx = np2k_vel_1d(vx, dx, 360);
+        vy = np2k_vel_1d(vy, dy, 240);
+        vel->vx = (int16_t)vx;
+        vel->vy = (int16_t)vy;
+    }
+    if (observe_only == 0) {
+        lx = np2k_clamp_s32(vx >> 1, -180, 180);
+        ly = np2k_clamp_s32(vy >> 1, -120, 120);
+        if (lx != 0 || ly != 0) {
+            *out_x = (uint32_t)np2k_clamp_s32((int32_t)raw_x + lx, 0, 8255);
+            *out_y = (uint32_t)np2k_clamp_s32((int32_t)raw_y + ly, 0, 5503);
+            if (lead_cnt != 0) (*lead_cnt)++;
+        }
+    }
+done_v:
+    *vxy_out = (uint32_t)(uint16_t)vel->vx | ((uint32_t)(uint16_t)vel->vy << 16);
+}
+
+__attribute__((noinline))
+static int np2k_snap_boxes(const z8p_control_t *c, uint32_t which,
+                           np2k_fbox_t out[Z8P_NP2K_MAX_BOXES],
+                           uint32_t *n_out)
+{
+    z8p_np2k_live_t *live = z8p_np2k_live();
+    const uint16_t (*src)[6];
+    uint32_t s1, s2, n, i;
+    uint64_t cv;
+
+    *n_out = 0u;
+    if (live == 0 || live->magic != Z8P_NP2K_LIVE_MAGIC) return 0;
+    s1 = (which == 1u) ? live->seq_1f : live->seq_20;
+    if ((s1 & 1u) != 0u) return 0;
+    np2k_dmb();
+    cv = (which == 1u) ? live->cv_1f : live->cv_20;
+    n = (which == 1u) ? live->n_1f : live->n_20;
+    src = (which == 1u) ? live->boxes_1f : live->boxes_20;
+    if (n > Z8P_NP2K_MAX_BOXES) n = Z8P_NP2K_MAX_BOXES;
+    for (i = 0u; i < n; i++) {
+        out[i].x = src[i][0];
+        out[i].y = src[i][1];
+        out[i].w = src[i][2];
+        out[i].h = src[i][3];
+        out[i].score = src[i][4];
+        out[i].cls = src[i][5];
+    }
+    np2k_dmb();
+    s2 = (which == 1u) ? live->seq_1f : live->seq_20;
+    if (s1 != s2 || (s2 & 1u) != 0u) return 0;
+    if (n != 0u && np2k_fresh(c, cv, 90u) == 0) return 0;
+    *n_out = n;
+    return 1;
+}
+
+static int np2k_ppl_part(const uint8_t *rec, uint32_t slot,
+                         uint32_t *cx, uint32_t *cy, uint32_t *w,
+                         uint32_t *h, uint32_t *score, uint32_t *flag)
+{
+    const uint8_t *d;
+    uint32_t fl;
+    if (slot > 5u) return 0;
+    d = rec + 0x24u + 0x14u * slot;
+    *cx = np2k_get16(d + 0x00u);
+    *cy = np2k_get16(d + 0x02u);
+    *w = np2k_get16(d + 0x04u);
+    *h = np2k_get16(d + 0x06u);
+    if (score != 0) *score = np2k_get16(d + 0x08u);
+    fl = np2k_get16(d + 0x0Au);
+    if (flag != 0) *flag = fl;
+    return ((fl == 0u || fl == 512u) && *w != 0u && *h != 0u) ? 1 : 0;
+}
+
+/* Nikon writes flag==1 on empty P0..P4 slots. */
+static int np2k_is_idle_bg(const uint8_t *result)
+{
+    const uint8_t *rec = result + 0x10u;
+    return (np2k_get32(rec + 0x14u) == 6u &&
+            np2k_get32(rec + 0x18u) == 0u &&
+            np2k_get32(rec + 0x10u) == 7u) ? 1 : 0;
+}
+
+static int np2k_ppl_anchor(const uint8_t *rec, uint32_t *cx, uint32_t *cy,
+                           uint32_t *w, uint32_t *h, uint32_t *score,
+                           uint32_t *slot_out)
+{
+    static const uint8_t order[3] = {0u, 1u, 3u};
+    uint32_t i;
+    for (i = 0u; i < 3u; i++) {
+        uint32_t sc = 0u;
+        if (np2k_ppl_part(rec, order[i], cx, cy, w, h, &sc, 0) != 0) {
+            if (score != 0) *score = sc;
+            if (slot_out != 0) *slot_out = order[i];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int np2k_ppl_native_eye(const uint8_t *rec, uint32_t off,
+                               uint32_t *cx, uint32_t *cy, uint32_t *w,
+                               uint32_t *h, uint32_t *score)
+{
+    uint32_t fl;
+    *cx = np2k_get16(rec + off + 0x00u);
+    *cy = np2k_get16(rec + off + 0x02u);
+    *w = np2k_get16(rec + off + 0x04u);
+    *h = np2k_get16(rec + off + 0x06u);
+    *score = np2k_get16(rec + off + 0x08u);
+    fl = np2k_get16(rec + off + 0x0Au);
+    return ((fl == 0u || fl == 512u) && *w >= 24u && *h >= 24u) ? 1 : 0;
+}
+
+typedef struct np2k_pose {
+    uint32_t tier;     /* 1=eye, 2=head/geom, 3=shoulders/body */
+    uint32_t ex, ey;   /* mapped 8256x5504 target */
+    uint32_t score;
+    uint32_t corr;
+    uint32_t hx, hy, hw, hh, has_head;
+} np2k_pose_t;
+
+static uint32_t np2k_ppl_eye_width(uint32_t aw, uint32_t aslot)
+{
+    uint32_t ew = (aslot == 0u) ? ((aw * 43u) >> 8) : (aw >> 3);
+    return np2k_clamp32(ew, 48u, 256u);
+}
+
+__attribute__((noinline))
+static void np2k_write_part(uint8_t *rec, uint32_t slot, uint32_t cx,
+                            uint32_t cy, uint32_t w, uint32_t h,
+                            uint32_t score, uint32_t flag)
+{
+    uint8_t *d = rec + 0x24u + 0x14u * slot;
+    np2k_set16(d + 0x00u, cx);
+    np2k_set16(d + 0x02u, cy);
+    np2k_set16(d + 0x04u, w);
+    np2k_set16(d + 0x06u, h);
+    np2k_set16(d + 0x08u, score);
+    np2k_set16(d + 0x0Au, flag);
+    np2k_dmb();
+}
+
+static void np2k_write_p4(uint8_t *rec, uint32_t ex, uint32_t ey,
+                          uint32_t ew, uint32_t score)
+{
+    np2k_write_part(rec, 4u, ex, ey, ew, ew, np2k_clamp32(score, 420u, 999u), 0u);
+}
+
+__attribute__((noinline))
+static void np2k_reconstruct_rec(uint8_t *result, const uint8_t saved[0x100],
+                                 uint32_t cls)
+{
+    uint8_t *rec = result + 0x10u;
+    uint32_t seq = np2k_get32(result + 0x04u);
+    np2k_memcpy(rec, saved, 0x100u);
+    np2k_set32(rec + 0x00u, seq);
+    np2k_set32(rec + 0x14u, cls);
+    np2k_set32(rec + 0x18u, 1u);
+    np2k_set32(result + 0x08u, 0x00010101u);
+}
+
+typedef struct np2k_roi {
+    uint32_t has, x, y, rx, ry, ylo, yhi, yband;
+    uint32_t rx2, ry2, lone_yhi;
+} np2k_roi_t;
+
+__attribute__((noinline))
+static void np2k_roi_init(np2k_roi_t *r, uint32_t has, uint32_t x,
+                          uint32_t y, uint32_t rx, uint32_t ry)
+{
+    np2k_memzero(r, (uint32_t)sizeof(*r));
+    r->has = has; r->x = x; r->y = y;
+    r->rx = rx; r->ry = ry; r->rx2 = rx; r->ry2 = ry;
+}
+
+__attribute__((noinline))
+static void np2k_roi_vel_init(np2k_roi_t *r, const z8p_np2k_vel_t *v,
+                              uint16_t cx, uint16_t cy,
+                              uint32_t rx, uint32_t ry)
+{
+    uint32_t x = (uint32_t)np2k_clamp_s32((int32_t)cx + (int32_t)(v->vx >> 1), 0, 8255);
+    uint32_t y = (uint32_t)np2k_clamp_s32((int32_t)cy + (int32_t)(v->vy >> 1), 0, 5503);
+    np2k_roi_init(r, 1u, x, y, rx, ry);
+}
+
+__attribute__((noinline))
+static int np2k_in_roi(const np2k_roi_t *r, uint32_t x, uint32_t y,
+                       uint32_t wide)
+{
+    uint32_t rx, ry;
+    if (r->has == 0u) return 1;
+    rx = (wide != 0u) ? r->rx2 : r->rx;
+    ry = (wide != 0u) ? r->ry2 : r->ry;
+    if (np2k_absdiff(x, r->x) > rx) return 0;
+    if (r->yband != 0u) return (y >= r->ylo && y <= r->yhi) ? 1 : 0;
+    return (np2k_absdiff(y, r->y) <= ry) ? 1 : 0;
+}
+
+__attribute__((noinline))
+static void np2k_write_p0(uint8_t *rec, uint32_t x, uint32_t y,
+                          uint32_t w, uint32_t h, uint32_t score)
+{
+    np2k_write_part(rec, 0u, x, y, np2k_clamp32(w, 48u, 8255u),
+                    np2k_clamp32(h, 48u, 5503u),
+                    np2k_clamp32(score, 420u, 999u), 0u);
+}
+
+/* 04.71 3-tier (+tier4 lone-head) People Skeleton-Master pose solver. */
+__attribute__((noinline))
+static uint32_t np2k_ppl_pose_solve(const np2k_fbox_t *b, uint32_t n,
+                                    const np2k_roi_t *roi, uint32_t min_eye,
+                                    uint32_t req_corr, uint32_t corr_rad,
+                                    np2k_pose_t *out)
+{
+    uint32_t i, j, best_rank = 0u;
+    uint32_t lsc = 0u, lhx = 0u, lhy = 0u, lhw = 0u, lhh = 0u;
+
+    np2k_memzero(out, (uint32_t)sizeof(*out));
+
+    /* Tier 1: direct eye (cls 0/1) + anatomical corroboration. */
+    for (i = 0u; i < n; i++) {
+        uint32_t ex, ey, corr = 0u, rank;
+        uint32_t hx = 0u, hy = 0u, hw = 0u, hh = 0u, hsc = 0u;
+        if (b[i].cls > 1u || b[i].score < min_eye) continue;
+        ex = z8p_np2k_map_x(b[i].x);
+        ey = z8p_np2k_map_y(b[i].y);
+        if (np2k_in_roi(roi, ex, ey, 0u) == 0) continue;
+        for (j = 0u; j < n; j++) {
+            uint32_t c2 = b[j].cls;
+            if (c2 != 9u && (c2 < 2u || c2 > 6u)) continue;
+            if (np2k_dist(b[j].x, b[j].y, b[i].x, b[i].y) > corr_rad) continue;
+            if (c2 == 9u && b[j].score >= 360u) {
+                corr = 1u;
+                if (b[j].score > hsc) {
+                    hsc = b[j].score;
+                    hx = z8p_np2k_map_x(b[j].x); hy = z8p_np2k_map_y(b[j].y);
+                    hw = z8p_np2k_map_x(b[j].w); hh = z8p_np2k_map_y(b[j].h);
+                }
+            } else if (b[j].score >= 340u) {
+                if (req_corr == 0u ||
+                    ((c2 == 2u || c2 == 5u || c2 == 6u) && b[j].score >= 360u)) {
+                    corr = 1u;
+                }
+            }
+        }
+        if (corr == 0u && (req_corr != 0u || b[i].score < 360u)) continue;
+        rank = b[i].score + (corr != 0u ? 60u : 0u);
+        if (out->tier == 0u || rank > best_rank) {
+            out->tier = 1u; out->ex = ex; out->ey = ey;
+            out->score = b[i].score; out->corr = corr;
+            out->has_head = (hsc != 0u) ? 1u : 0u;
+            out->hx = hx; out->hy = hy; out->hw = hw; out->hh = hh;
+            best_rank = rank;
+        }
+    }
+    if (out->tier != 0u) return 1u;
+
+    /* Tier 2: semi-occluded / profile face via head_box + nose/ear/shoulder.
+     * Also tracks lone head_box (tier 4) in the same pass when lone_yhi != 0. */
+    for (i = 0u; i < n; i++) {
+        uint32_t hx, hy, hw, hh, corr = 0u, nx = 0u, ey_384, ex_384;
+        uint32_t has_nose = 0u, has_ear = 0u, ear_y = 0u;
+        if (b[i].cls != 9u || b[i].score < 380u) continue;
+        hx = z8p_np2k_map_x(b[i].x);
+        hy = z8p_np2k_map_y(b[i].y);
+        if (np2k_in_roi(roi, hx, hy, 0u) == 0) continue;
+        hw = z8p_np2k_map_x(b[i].w);
+        hh = z8p_np2k_map_y(b[i].h);
+        if (roi->lone_yhi != 0u && b[i].score >= 420u &&
+            hy <= roi->lone_yhi && b[i].score > lsc) {
+            lsc = b[i].score; lhx = hx; lhy = hy; lhw = hw; lhh = hh;
+        }
+        for (j = 0u; j < n; j++) {
+            uint32_t c2 = b[j].cls;
+            if (c2 < 2u || c2 > 6u || b[j].score < 340u) continue;
+            if (np2k_dist(b[j].x, b[j].y, b[i].x, b[i].y) > 96u) continue;
+            corr = 1u;
+            if (c2 == 2u) { has_nose = 1u; nx = b[j].x; }
+            else if (c2 == 3u || c2 == 4u) { has_ear = 1u; ear_y = b[j].y; }
+        }
+        if (corr == 0u) continue;
+        ex_384 = (has_nose != 0u) ? ((nx + b[i].x) >> 1) : b[i].x;
+        ey_384 = (has_ear != 0u) ? ear_y
+               : ((b[i].y > (b[i].h >> 3)) ? (b[i].y - (b[i].h >> 3)) : b[i].y);
+        if (out->tier == 0u || b[i].score > out->score) {
+            out->tier = 2u;
+            out->ex = z8p_np2k_map_x(ex_384);
+            out->ey = z8p_np2k_map_y(ey_384);
+            out->score = b[i].score; out->corr = 1u; out->has_head = 1u;
+            out->hx = hx; out->hy = hy; out->hw = hw; out->hh = hh;
+        }
+    }
+    if (out->tier != 0u) return 2u;
+
+    /* Tier 3: back-turned / heavy tree occlusion via both shoulders -> neck-up
+     * head projection (~0.55 * shoulder_span straight above midpoint). */
+    {
+        uint32_t ls = 0u, rs = 0u, lx = 0u, ly = 0u, rx2 = 0u, ry2 = 0u;
+        for (i = 0u; i < n; i++) {
+            if (b[i].cls == 5u && b[i].score >= 420u && b[i].score > ls) {
+                ls = b[i].score; lx = b[i].x; ly = b[i].y;
+            } else if (b[i].cls == 6u && b[i].score >= 420u && b[i].score > rs) {
+                rs = b[i].score; rx2 = b[i].x; ry2 = b[i].y;
+            }
+        }
+        if (ls != 0u && rs != 0u) {
+            uint32_t spx = np2k_absdiff(lx, rx2);
+            uint32_t spy = np2k_absdiff(ly, ry2);
+            if (spx >= 12u && spx <= 220u && spy <= np2k_max32(spx, 48u)) {
+                uint32_t mx = (lx + rx2) >> 1;
+                uint32_t my = (ly + ry2) >> 1;
+                uint32_t up = np2k_clamp32((spx * 140u) >> 8, 12u, 72u);
+                uint32_t ex = z8p_np2k_map_x(mx);
+                uint32_t ey = z8p_np2k_map_y((my > up) ? (my - up) : 0u);
+                if (np2k_in_roi(roi, ex, ey, 0u) != 0) {
+                    uint32_t hw = np2k_clamp32(z8p_np2k_map_x(spx), 180u, 2200u);
+                    out->tier = 3u; out->ex = ex; out->ey = ey;
+                    out->score = (ls < rs) ? ls : rs;
+                    out->corr = 1u; out->has_head = 1u;
+                    out->hx = ex; out->hy = ey; out->hw = hw; out->hh = hw;
+                    return 3u;
+                }
+            }
+        }
+    }
+    if (lsc != 0u) {
+        out->tier = 4u; out->score = lsc; out->has_head = 1u;
+        out->hx = lhx; out->hy = lhy; out->hw = lhw; out->hh = lhh;
+        return 4u;
+    }
+    return 0u;
+}
+
+/* ---- People 0x1F Skeleton-Master fusion --------------------------- */
+int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
+{
+    z8p_np2k_live_t *live;
+    z8p_np2k_fuse_stats_t *st;
+    z8p_np2k_skm_stats_t *sk;
+    np2k_fbox_t b[Z8P_NP2K_MAX_BOXES];
+    np2k_pose_t pose;
+    np2k_roi_t roi;
+    uint8_t *rec;
+    uint32_t cls, valid, mode, n = 0u, ppl_bg_ok;
+    uint32_t acx = 0u, acy = 0u, aw = 0u, ah = 0u, ascore = 0u, aslot = 0u;
+    uint32_t rec_score, px, py;
+    uint32_t native_cx = 0u, native_cy = 0u, nw = 0u, nh = 0u, ns = 0u;
+
+    if (c == 0 || result == 0) return 0;
+    live = np2k_live_ready();
+    if (live == 0) return 0;
+    st = &live->fuse;
+    sk = &live->skm;
+    st->ppl_calls++;
+
+    rec = result + 0x10u;
+    cls = np2k_get32(rec + 0x14u);
+    valid = np2k_get32(rec + 0x18u);
+    mode = np2k_get32(result);
+
+    /* Case 1: active People record. */
+    if (cls == 1u && valid != 0u) {
+        rec_score = np2k_get16(rec + 0x1Cu);
+        np2k_memcpy(live->saved_ppl_rec, rec, 0x100u);
+        live->saved_ppl_cv = z8p_read_cv();
+        live->saved_ppl_has_tmpl = 1u;
+        live->saved_ppl_bridge_run = 0u;
+        live->saved_ppl_cold_run = 0u;
+        live->saved_ppl_valid = 0u;
+
+        /* Native eye present: yield when calm/stationary, but Skeleton-Master
+         * actively takes over during fast head movement / lagging IPU P4! */
+        if (np2k_ppl_native_eye(rec, 0x74u, &native_cx, &native_cy,
+                                &nw, &nh, &ns) != 0 ||
+            np2k_ppl_native_eye(rec, 0x60u, &native_cx, &native_cy,
+                                &nw, &nh, &ns) != 0) {
+            live->saved_ppl_valid = 1u;
+            live->saved_ppl_cx = (uint16_t)native_cx;
+            live->saved_ppl_cy = (uint16_t)native_cy;
+            np2k_roi_init(&roi, 1u, native_cx, native_cy, 2200u, 1600u);
+            if (np2k_snap_boxes(c, 1u, b, &n) != 0 && n != 0u &&
+                np2k_ppl_pose_solve(b, n, &roi, 400u, 1u, 120u, &pose) == 1u) {
+                int32_t avx = live->vel_ppl.vx < 0 ? -live->vel_ppl.vx : live->vel_ppl.vx;
+                int32_t avy = live->vel_ppl.vy < 0 ? -live->vel_ppl.vy : live->vel_ppl.vy;
+                uint32_t spd = (uint32_t)(avx + avy);
+                uint32_t div = np2k_dist(pose.ex, pose.ey, native_cx, native_cy);
+                if ((spd >= 70u && div >= 140u) ||
+                    (div >= 320u && pose.score >= 460u)) {
+                    st->ppl_fresh_1f++;
+                    np2k_vel_step(&live->vel_ppl, c, pose.ex, pose.ey,
+                                  &px, &py, &sk->ppl_vel_lead,
+                                  &sk->last_ppl_vxy, 0);
+                    np2k_write_p4(rec, px, py, np2k_clamp32(nw, 48u, 256u),
+                                  np2k_max32(rec_score, pose.score));
+                    live->saved_ppl_cx = (uint16_t)px;
+                    live->saved_ppl_cy = (uint16_t)py;
+                    sk->ppl_master_takeover++;
+                    st->ppl_last_eye_xy = px | (py << 16);
+                    st->ppl_last_eye_score = pose.score;
+                    return 1;
+                }
+            }
+            np2k_vel_step(&live->vel_ppl, c, native_cx, native_cy,
+                          &px, &py, 0, &sk->last_ppl_vxy, 1);
+            st->ppl_yield_native++;
+            return 0;
+        }
+
+        if (np2k_ppl_anchor(rec, &acx, &acy, &aw, &ah, &ascore, &aslot) == 0) {
+            st->ppl_reject_gate++; sk->ppl_rej_anchor++;
+            return 0;
+        }
+        live->saved_ppl_valid = 1u;
+        live->saved_ppl_cx = (uint16_t)acx;
+        live->saved_ppl_cy = (uint16_t)acy;
+        if ((aslot != 0u && aslot != 1u) ||
+            np2k_max32(rec_score, ascore) < 150u) {
+            st->ppl_reject_gate++; sk->ppl_rej_anchor++;
+            return 0;
+        }
+        if (np2k_snap_boxes(c, 1u, b, &n) == 0 || n == 0u) {
+            st->ppl_reject_gate++; sk->ppl_rej_stale++;
+            return 0;
+        }
+        st->ppl_fresh_1f++;
+
+        {
+            uint32_t rx = (aslot == 0u) ? ((aw * 218u) >> 8) : ((aw * 192u) >> 8);
+            uint32_t tier;
+            np2k_roi_init(&roi, 1u, acx, acy, rx, (ah * 179u) >> 8);
+            roi.ylo = (acy > ((ah * 282u) >> 8)) ? acy - ((ah * 282u) >> 8) : 0u;
+            roi.yhi = acy + ((ah * 51u) >> 8);
+            roi.yband = (aslot == 1u) ? 1u : 0u;
+            roi.lone_yhi = (aslot == 1u) ? (acy + ((ah * 38u) >> 8)) : 0u;
+            tier = np2k_ppl_pose_solve(b, n, &roi, 320u, 0u, 120u, &pose);
+            if (tier == 1u || tier == 2u) {
+                uint32_t ew = np2k_ppl_eye_width(aw, aslot);
+                uint32_t es = pose.score + (pose.corr ? 60u : 0u);
+                np2k_vel_step(&live->vel_ppl, c, pose.ex, pose.ey,
+                              &px, &py, &sk->ppl_vel_lead,
+                              &sk->last_ppl_vxy, 0);
+                np2k_write_p4(rec, px, py, ew, np2k_max32(rec_score, es));
+                if (tier == 2u) {
+                    sk->ppl_tier2_head++;
+                    if (aslot == 1u && pose.has_head != 0u) {
+                        np2k_write_p0(rec, pose.hx, pose.hy, pose.hw, pose.hh,
+                                      pose.score);
+                    }
+                } else {
+                    st->ppl_synth_p4++;
+                }
+                live->saved_ppl_cx = (uint16_t)px;
+                live->saved_ppl_cy = (uint16_t)py;
+                st->ppl_last_eye_xy = px | (py << 16);
+                st->ppl_last_eye_score = es;
+                return 1;
+            }
+            if (tier == 3u || tier == 4u) {
+                np2k_write_p0(rec, pose.hx, pose.hy, pose.hw, pose.hh,
+                              pose.score);
+                if (tier == 3u) sk->ppl_tier3_shldr++;
+                st->ppl_head_promote++;
+                return 1;
+            }
+        }
+        st->ppl_reject_gate++; sk->ppl_rej_roi++;
+        return 0;
+    }
+
+    /* Case 2: persistent 30-frame Skeleton-Master lock + Cold Peek-Out.
+     * Unlocked for BOTH mode==0 and mode==1 when camera is in People mode
+     * (mode_2c94 == 2), guaranteeing zero interference with Bird/Animal! */
+    ppl_bg_ok = (mode == 0u ||
+                 (mode == 1u && c->np2k_dual.mode_2c94 == 2u)) ? 1u : 0u;
+    if (ppl_bg_ok != 0u && (np2k_is_idle_bg(result) != 0 || valid == 0u)) {
+        uint32_t bridge = live->saved_ppl_bridge_run;
+        uint32_t warm_ok = (live->saved_ppl_valid != 0u && bridge < 30u &&
+                            np2k_fresh(c, live->saved_ppl_cv, 1000u) != 0)
+                           ? 1u : 0u;
+        uint32_t cold_ok = (warm_ok == 0u && live->saved_ppl_has_tmpl != 0u &&
+                            live->saved_ppl_cold_run < 12u) ? 1u : 0u;
+        uint32_t tier = 0u;
+
+        if (warm_ok == 0u && cold_ok == 0u) {
+            st->ppl_reject_gate++; sk->ppl_rej_bridge++;
+            return 0;
+        }
+        if (np2k_snap_boxes(c, 1u, b, &n) == 0 || n == 0u) {
+            st->ppl_reject_gate++; sk->ppl_rej_stale++;
+            return 0;
+        }
+        st->ppl_fresh_1f++;
+
+        if (warm_ok != 0u) {
+            np2k_roi_vel_init(&roi, &live->vel_ppl, live->saved_ppl_cx,
+                              live->saved_ppl_cy, 3400u, 2200u);
+            tier = np2k_ppl_pose_solve(b, n, &roi, 380u, 1u, 140u, &pose);
+            if ((tier == 2u && pose.score < 400u) ||
+                (tier == 3u && pose.score < 440u)) tier = 0u;
+        } else {
+            np2k_roi_init(&roi, 0u, 0u, 0u, 0u, 0u);
+            tier = np2k_ppl_pose_solve(b, n, &roi, 460u, 1u, 96u, &pose);
+            if (tier != 1u) tier = 0u;
+        }
+        if (tier == 0u) {
+            st->ppl_reject_gate++; sk->ppl_rej_bridge++;
+            return 0;
+        }
+
+        np2k_reconstruct_rec(result, live->saved_ppl_rec, 1u);
+        px = pose.ex; py = pose.ey;
+        if (tier <= 2u) {
+            uint32_t acx2, acy2, aw2, ah2, asc2, asl2, ew = 84u;
+            np2k_vel_step(&live->vel_ppl, c, pose.ex, pose.ey,
+                          &px, &py, &sk->ppl_vel_lead, &sk->last_ppl_vxy, 0);
+            if (np2k_ppl_anchor(rec, &acx2, &acy2, &aw2, &ah2,
+                                &asc2, &asl2) != 0 && asl2 <= 1u) {
+                ew = np2k_ppl_eye_width(aw2, asl2);
+            }
+            np2k_write_p4(rec, px, py, ew, pose.score);
+            if (pose.has_head != 0u) {
+                np2k_write_p0(rec, pose.hx, pose.hy, pose.hw, pose.hh,
+                              pose.score);
+            } else {
+                np2k_write_p0(rec, px, py, 384u, 384u, pose.score);
+            }
+        } else {
+            np2k_write_part(rec, 4u, 0u, 0u, 0u, 0u, 0u, 1u);
+            np2k_write_p0(rec, px, py, pose.hw, pose.hh, pose.score);
+        }
+        live->saved_ppl_cx = (uint16_t)px;
+        live->saved_ppl_cy = (uint16_t)py;
+        live->saved_ppl_valid = 1u;
+        st->ppl_last_eye_xy = px | (py << 16);
+        st->ppl_last_eye_score = pose.score;
+        if (warm_ok != 0u) {
+            live->saved_ppl_bridge_run = bridge + 1u;
+            if (tier <= 2u) live->saved_ppl_cv = z8p_read_cv();
+            st->ppl_bridge_drop++;
+            if (mode == 1u) sk->ppl_bridge_m1++;
+            if (tier == 2u) sk->ppl_tier2_head++;
+            else if (tier == 3u) sk->ppl_tier3_shldr++;
+        } else {
+            live->saved_ppl_cold_run++;
+            live->saved_ppl_cv = z8p_read_cv();
+            sk->ppl_cold_peek++;
+        }
+        return 1;
+    }
+    st->ppl_reject_gate++; sk->ppl_rej_mode++;
+    return 0;
+}
+
+/* ---- Bird 0x20 61.7 fps Skeleton-Master fusion -------------------- */
+__attribute__((noinline))
+static uint32_t np2k_bird_pose_solve(const np2k_fbox_t *b, uint32_t n,
+                                     const np2k_roi_t *roi, uint32_t req_corr,
+                                     np2k_pose_t *out)
+{
+    uint32_t i, j, best_rank = 0u;
+    uint32_t bx = 0u, by = 0u, bs = 0u, cx = 0u, cy = 0u, cs = 0u;
+    uint32_t bdx = 0u, bdy = 0u, bds = 0u;
+
+    np2k_memzero(out, (uint32_t)sizeof(*out));
+
+    /* Tier 1: direct Bird eye (cls 0/1) with corroboration-gated wide ROI. */
+    for (i = 0u; i < n; i++) {
+        uint32_t ex, ey, corr = 0u, rank;
+        if (b[i].cls > 1u || b[i].score < 360u) continue;
+        for (j = 0u; j < n; j++) {
+            uint32_t c2 = b[j].cls;
+            if ((c2 < 2u || c2 == 6u || c2 > 7u) || b[j].score < 340u) continue;
+            if (np2k_dist(b[j].x, b[j].y, b[i].x, b[i].y) <= 90u) {
+                corr = 1u;
+                break;
+            }
+        }
+        if (req_corr != 0u && corr == 0u) continue;
+        ex = z8p_np2k_map_x(b[i].x);
+        ey = z8p_np2k_map_y(b[i].y);
+        if (np2k_in_roi(roi, ex, ey, corr) == 0) continue;
+        rank = b[i].score + (corr != 0u ? 60u : 0u);
+        if (out->tier == 0u || rank > best_rank) {
+            out->tier = 1u; out->ex = ex; out->ey = ey;
+            out->score = b[i].score; out->corr = corr;
+            best_rank = rank;
+        }
+    }
+    if (out->tier != 0u) return 1u;
+
+    /* Single scan for Tier 2 (0.6*crown + 0.4*beak) & Tier 3 (crown/beak+body). */
+    for (i = 0u; i < n; i++) {
+        uint32_t ex = z8p_np2k_map_x(b[i].x);
+        uint32_t ey = z8p_np2k_map_y(b[i].y);
+        uint32_t cl = b[i].cls, sc = b[i].score;
+        if (np2k_in_roi(roi, ex, ey, 1u) == 0) continue;
+        if (cl == 2u && sc >= 380u && sc > bs) { bx = b[i].x; by = b[i].y; bs = sc; }
+        else if (cl == 3u && sc >= 380u && sc > cs) { cx = b[i].x; cy = b[i].y; cs = sc; }
+        else if ((cl == 4u || cl == 5u || cl == 7u) && sc >= 360u && sc > bds) {
+            bdx = b[i].x; bdy = b[i].y; bds = sc;
+        }
+    }
+    if (bs != 0u && cs != 0u && np2k_dist(bx, by, cx, cy) <= 45u) {
+        out->tier = 2u; out->corr = 1u;
+        out->ex = z8p_np2k_map_x(((3u * cx + 2u * bx) * 51u) >> 8);
+        out->ey = z8p_np2k_map_y(((3u * cy + 2u * by) * 51u) >> 8);
+        out->score = (bs < cs) ? bs : cs;
+        return 2u;
+    }
+    if (cs >= 440u && bds != 0u && np2k_dist(cx, cy, bdx, bdy) <= 120u) {
+        out->tier = 3u; out->corr = 1u;
+        out->ex = z8p_np2k_map_x(cx); out->ey = z8p_np2k_map_y(cy);
+        out->score = cs;
+        return 3u;
+    }
+    if (bs >= 400u && bds >= 400u && np2k_dist(bx, by, bdx, bdy) <= 90u) {
+        out->tier = 3u; out->corr = 1u;
+        out->ex = z8p_np2k_map_x((3u * bx + bdx) >> 2);
+        out->ey = z8p_np2k_map_y((3u * by + bdy) >> 2);
+        out->score = (bs < bds) ? bs : bds;
+        return 3u;
+    }
+    return 0u;
+}
+
+static uint32_t np2k_syn_dim(uint32_t cur, uint32_t k)
+{
+    uint32_t hi = (cur * 166u) >> 8;
+    if (hi < 48u) return cur;
+    return np2k_clamp32((cur * k + 128u) >> 8, 48u, hi);
+}
+
+int z8p_np2k_bird_fuse(z8p_control_t *c, uint8_t *result)
+{
+    z8p_np2k_live_t *live;
+    z8p_np2k_fuse_stats_t *st;
+    z8p_np2k_skm_stats_t *sk;
+    np2k_fbox_t b[Z8P_NP2K_MAX_BOXES];
+    np2k_pose_t pose;
+    np2k_roi_t roi;
+    uint8_t *rec;
+    uint32_t mode, cls, n = 0u, i, tier, px, py;
+    uint32_t cur_cx = 0u, cur_cy = 0u, cur_w = 0u, cur_h = 0u;
+    uint32_t cur_score = 0u, cur_src = Z8P_AF_SRC_P3, p0_small = 0u;
+    uint32_t seq = 0u, eye_x = 0u, eye_y = 0u, eye_s = 0u;
+    uint32_t rx_t, ry_t, rx_w, ry_w;
+    int active = 0;
+
+    if (c == 0 || result == 0) return 0;
+    live = np2k_live_ready();
+    if (live == 0) return 0;
+    st = &live->fuse;
+    sk = &live->skm;
+    st->bird_calls++;
+
+    mode = np2k_get32(result);
+    rec = result + 0x10u;
+    cls = np2k_get32(rec + 0x14u);
+    if (mode == 2u) {
+        uint16_t ax = 0u, ay = 0u, aw = 0u, ah = 0u;
+        active = z8p_af_is_active(result, &ax, &ay, &aw, &ah,
+                                  &cur_score, &seq, &cur_src, &p0_small);
+        cur_cx = ax; cur_cy = ay; cur_w = aw; cur_h = ah;
+    } else if (mode == 1u && cls == 2u) {
+        uint16_t ax = 0u, ay = 0u, aw = 0u, ah = 0u;
+        active = z8p_r19_animal_is_active(result, &ax, &ay, &aw, &ah,
+                                          &cur_score, &cur_src, &seq);
+        cur_cx = ax; cur_cy = ay; cur_w = aw; cur_h = ah;
+        p0_small = (aw >= 48u && aw <= Z8P_AF_P0_MAX_W &&
+                    ah >= 48u && ah <= Z8P_AF_P0_MAX_H) ? 1u : 0u;
+    }
+
+    /* Case 2: 30-frame 61.7 fps persistent Bird H20 fast-pan drop bridge. */
+    if (active == 0 || cur_w == 0u || cur_h == 0u) {
+        uint32_t br_ok = ((mode == 1u && c->np2k_dual.mode_2c94 == 5u &&
+                           live->saved_bird_mode == 1u) ||
+                          (mode == 2u && live->saved_bird_mode == 2u))
+                         ? 1u : 0u;
+        if (br_ok == 0u || live->saved_bird_valid == 0u ||
+            live->saved_bird_bridge_run >= 30u ||
+            np2k_fresh(c, live->saved_bird_cv, 1000u) == 0 ||
+            np2k_snap_boxes(c, 2u, b, &n) == 0 || n == 0u) {
+            st->bird_reject_gate++;
+            return 0;
+        }
+        st->bird_fresh_20++;
+        np2k_roi_vel_init(&roi, &live->vel_bird, live->saved_bird_cx,
+                          live->saved_bird_cy, 3800u, 2600u);
+        tier = np2k_bird_pose_solve(b, n, &roi, 1u, &pose);
+        if (tier == 0u) {
+            st->bird_reject_gate++;
+            return 0;
+        }
+        np2k_vel_step(&live->vel_bird, c, pose.ex, pose.ey,
+                      &px, &py, &sk->bird_vel_lead, &sk->last_bird_vxy, 0);
+        np2k_reconstruct_rec(result, live->saved_bird_rec,
+                             (mode == 1u) ? 2u : 1u);
+        if (mode == 1u) {
+            uint32_t ew = np2k_get16(rec + 0x78u);
+            if (ew < 48u || ew > 256u) ew = 84u;
+            np2k_write_p4(rec, px, py, ew, pose.score);
+        } else {
+            uint32_t pw = np2k_get16(rec + 0x64u);
+            if (pw < 48u || pw > 300u) pw = 100u;
+            np2k_write_part(rec, 3u, px, py, pw, pw,
+                            np2k_clamp32(pose.score, 420u, 999u), 0u);
+        }
+        np2k_set_xy(rec + 0x24u, px, py);
+        np2k_dmb();
+        live->saved_bird_cx = (uint16_t)px;
+        live->saved_bird_cy = (uint16_t)py;
+        live->saved_bird_cv = z8p_read_cv();
+        live->saved_bird_bridge_run++;
+        sk->bird_bridge_drop++;
+        if (tier == 2u) sk->bird_tier2_geom++;
+        else if (tier == 3u) sk->bird_tier3_hold++;
+        st->bird_last_eye_xy = px | (py << 16);
+        st->bird_last_eye_score = pose.score;
+        return 1;
+    }
+
+    /* Active Bird frame: latch prototype for H20 fast-panning drop bridge. */
+    np2k_memcpy(live->saved_bird_rec, rec, 0x100u);
+    live->saved_bird_cv = z8p_read_cv();
+    live->saved_bird_valid = 1u;
+    live->saved_bird_bridge_run = 0u;
+    live->saved_bird_cx = (uint16_t)cur_cx;
+    live->saved_bird_cy = (uint16_t)cur_cy;
+    live->saved_bird_mode = mode;
+
+    if (np2k_snap_boxes(c, 2u, b, &n) == 0 || n == 0u) {
+        st->bird_reject_gate++;
+        return 0;
+    }
+    st->bird_fresh_20++;
+
+    rx_t = (cur_src == Z8P_AF_SRC_P3) ? cur_w : ((cur_w * 179u) >> 8);
+    ry_t = (cur_src == Z8P_AF_SRC_P3) ? cur_h : ((cur_h * 179u) >> 8);
+    rx_w = (cur_w < 240u && cur_h < 240u) ? rx_t
+                                          : np2k_max32((cur_w * 320u) >> 8, 600u);
+    ry_w = (cur_w < 240u && cur_h < 240u) ? ry_t
+                                          : np2k_max32((cur_h * 320u) >> 8, 480u);
+    np2k_roi_init(&roi, 1u, cur_cx, cur_cy, rx_t, ry_t);
+    roi.rx2 = rx_w; roi.ry2 = ry_w;
+
+    tier = np2k_bird_pose_solve(b, n, &roi, 0u, &pose);
+    if (tier == 0u) {
+        st->bird_reject_gate++;
+        return 0;
+    }
+    eye_s = pose.score;
+    np2k_vel_step(&live->vel_bird, c, pose.ex, pose.ey,
+                  &eye_x, &eye_y, &sk->bird_vel_lead, &sk->last_bird_vxy, 0);
+
+    {
+        uint32_t mx = (pose.corr != 0u) ? rx_w : ((cur_w * 141u) >> 8);
+        uint32_t my = (pose.corr != 0u) ? ry_w : ((cur_h * 141u) >> 8);
+        uint32_t dx = np2k_absdiff(eye_x, cur_cx);
+        uint32_t dy = np2k_absdiff(eye_y, cur_cy);
+        if (dx > mx || dy > my) {
+            eye_x = pose.ex; eye_y = pose.ey;
+            dx = np2k_absdiff(eye_x, cur_cx);
+            dy = np2k_absdiff(eye_y, cur_cy);
+        }
+        if (dx > mx || dy > my || eye_x > 8255u || eye_y > 5503u) {
+            st->bird_reject_gate++;
+            return 0;
+        }
+        if (pose.corr != 0u &&
+            (dx > ((cur_w * 141u) >> 8) || dy > ((cur_h * 141u) >> 8))) {
+            sk->bird_wide_roi++;
+        }
+    }
+    if (tier == 2u) sk->bird_tier2_geom++;
+    else if (tier == 3u) sk->bird_tier3_hold++;
+    live->saved_bird_cx = (uint16_t)eye_x;
+    live->saved_bird_cy = (uint16_t)eye_y;
+    st->bird_last_eye_xy = eye_x | (eye_y << 16);
+    st->bird_last_eye_score = eye_s;
+
+    if (mode == 2u && cur_src == Z8P_AF_SRC_P3) {
+        for (i = 0u; i < 4u; i++) {
+            uint8_t *r = result + 0x10u + (uint64_t)i * 0x100u;
+            if (np2k_get32(r + 0x14u) != 1u ||
+                np2k_get16(r + 0x64u) != cur_w ||
+                np2k_get16(r + 0x66u) != cur_h) continue;
+            np2k_set_xy(r + 0x60u, eye_x, eye_y);
+            if (p0_small != 0u) {
+                uint32_t p0cx = np2k_get16(r + 0x24u);
+                uint32_t p0cy = np2k_get16(r + 0x26u);
+                uint32_t p0w = np2k_get16(r + 0x28u);
+                uint32_t p0h = np2k_get16(r + 0x2Au);
+                if (p0w >= 48u && p0w <= Z8P_AF_P0_MAX_W &&
+                    p0h >= 48u && p0h <= Z8P_AF_P0_MAX_H &&
+                    np2k_absdiff(eye_x, p0cx) <= ((p0w * 141u) >> 8) &&
+                    np2k_absdiff(eye_y, p0cy) <= ((p0h * 141u) >> 8)) {
+                    np2k_set_xy(r + 0x24u, eye_x, eye_y);
+                }
+            }
+        }
+        st->bird_refine_p3++;
+        np2k_dmb();
+        return 1;
+    }
+
+    if (mode == 2u && cur_src == Z8P_AF_SRC_P0) {
+        uint32_t syn_w, syn_h, syn_score;
+        if (p0_small != 0u) {
+            syn_w = np2k_syn_dim(cur_w, 115u);
+            syn_h = np2k_syn_dim(cur_h, 128u);
+        } else {
+            syn_w = np2k_clamp32((cur_w * 31u + 128u) >> 8,
+                                 Z8P_AF_SYN_LARGE_MIN, Z8P_AF_SYN_LARGE_MAX);
+            syn_h = np2k_clamp32((cur_h * 36u + 128u) >> 8,
+                                 Z8P_AF_SYN_LARGE_MIN, Z8P_AF_SYN_LARGE_MAX);
+        }
+        syn_score = np2k_clamp32(cur_score, 1u, 1000u);
+        for (i = 0u; i < 4u; i++) {
+            uint8_t *r = result + 0x10u + (uint64_t)i * 0x100u;
+            if (np2k_get32(r + 0x14u) != 1u ||
+                np2k_get16(r + 0x28u) != cur_w ||
+                np2k_get16(r + 0x2Au) != cur_h) continue;
+            np2k_write_part(r, 3u, eye_x, eye_y, syn_w, syn_h, syn_score, 0u);
+            np2k_set32(r + 0x6Cu, 0u);
+            np2k_set32(r + 0x1Cu, syn_score);
+            if (p0_small != 0u) np2k_set_xy(r + 0x24u, eye_x, eye_y);
+        }
+        st->bird_promote_p3++;
+        np2k_dmb();
+        return 1;
+    }
+
+    if (mode == 1u && cls == 2u) {
+        uint32_t ew = np2k_get16(rec + 0x78u);
+        uint32_t eh = np2k_get16(rec + 0x7Au);
+        uint32_t ef = np2k_get16(rec + 0x7Eu);
+        if (ef == 0u && ew > 0u && eh > 0u) {
+            np2k_set_xy(rec + 0x74u, eye_x, eye_y);
+        } else {
+            uint32_t sw = np2k_clamp32((cur_w * 43u) >> 8, 48u, 220u);
+            uint32_t sc = np2k_max32(cur_score, eye_s);
+            np2k_write_p4(rec, eye_x, eye_y, sw, sc);
+            sk->bird_p4_synth++;
+            if (cur_src == Z8P_AF_SRC_P1_ANIMAL) {
+                uint32_t pw = np2k_clamp32(cur_w >> 1, 96u, 1200u);
+                np2k_write_p0(rec, eye_x, eye_y, pw, pw, sc);
+            }
+        }
+        st->bird_fullarea_apply++;
+        np2k_dmb();
+        return 1;
+    }
+
+    st->bird_reject_gate++;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Z8BRNP2K.BIN v2 builder                                             */
+/* ------------------------------------------------------------------ */
+uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state)
+{
+    z8p_np2k_file_t *f = (z8p_np2k_file_t *)(void *)dst;
+    z8p_np2k_state_t *s = (z8p_np2k_state_t *)(void *)state;
+    z8p_control_t *c = z8p_get_control();
+    z8p_np2k_dual_t *d = (c != 0) ? &c->np2k_dual : 0;
+    uint64_t now = z8p_np2k_ticks();
+    uint32_t flags = 0u;
+
+    if (dst == 0 || state == 0) return 0u;
+    if (s->magic != Z8P_NP2K_STATE_MAGIC) {
+        np2k_memzero(s, (uint32_t)sizeof(*s));
+        s->magic = Z8P_NP2K_STATE_MAGIC;
+    }
+    np2k_memzero(dst, Z8P_NP2K_FILE_BYTES);
+    *(uint32_t *)(void *)f->magic = 0x4B32504Eu;   /* "NP2K" */
+    f->version = (uint16_t)Z8P_NP2K_VERSION;
+    f->hdr_bytes = (uint16_t)Z8P_NP2K_HDR_BYTES;
+    f->total_bytes = Z8P_NP2K_FILE_BYTES;
+    f->cntfrq = (c != 0 && c->cntfrq != 0ull) ? (uint32_t)c->cntfrq
+                                             : 62500000u;
+    f->sample_ticks = now;
+    f->writes = s->writes;
+    if (d == 0) {
+        f->crc32 = z8p_crc32(f, 0x7FCu);
+        return Z8P_NP2K_FILE_BYTES;
+    }
+
+    f->mode_2c94 = d->mode_2c94;
+    f->mode_seen_mask = d->mode_seen_mask;
+    f->ctx_mask = d->ctx_mask;
+    f->np2k_ptr0 = d->np2k_ptr0;
+    f->init_flag_1d50 = d->init_flag_1d50;
+    f->stream_w = d->stream_w;
+    f->stream_h = d->stream_h;
+    f->h1_hits = d->h1_hits;
+    f->h1_cmd1d_calls = d->h1_cmd1d_calls;
+    f->h1_launch_1f = d->h1_launch_1f;
+    f->h1_launch_20 = d->h1_launch_20;
+    f->h2_hits = d->h2_hits;
+    f->h2_nonzero_hits = d->h2_nonzero_hits;
+    f->h3_hits = d->h3_hits;
+    f->h3_nonzero_hits = d->h3_nonzero_hits;
+    f->min_dt_1f = d->min_dt_1f;
+    f->min_dt_20 = d->min_dt_20;
+    f->last_1f_count = d->last_1f_count;
+    f->last_20_count = d->last_20_count;
+    f->last_1f_cv = d->last_1f_cv_lo;
+    f->last_20_cv = d->last_20_cv_lo;
+    f->np2k_0x1d_loaded = d->np2k_0x1d_loaded;
+    f->max_1f_seen = d->max_1f_seen;
+    f->max_20_seen = d->max_20_seen;
+    f->desc_1f = d->desc_1f;
+    f->desc_20 = d->desc_20;
+    /* 04.68 DIG1 calibration diagnostics. */
+    f->diag_magic = Z8P_NP2K_DIAG_MAGIC;
+    f->h1_fail_mask = d->h1_fail_mask;
+    f->h1_last_ctx = d->h1_last_ctx;
+    f->h1_last_frame = d->h1_last_frame;
+    f->h1_last_cfg = d->h1_last_cfg;
+    f->min_dt_1f_all = d->min_dt_1f_all;
+    f->min_dt_20_all = d->min_dt_20_all;
+    f->peak_score_1f = d->peak_score_1f;
+    f->peak_score_20 = d->peak_score_20;
+    np2k_memcpy(f->cls_hits_1f, d->cls_hits_1f, 10u);
+    np2k_memcpy(f->cls_hits_20, d->cls_hits_20, 8u);
+    /* 04.68 FUS1 + 04.71 SKM1 + HZ60 telemetry (0x340..0x41F). */
+    {
+        z8p_np2k_live_t *live = z8p_np2k_live();
+        f->fuse_magic = Z8P_NP2K_FUSE_MAGIC;
+        f->skm_magic = Z8P_NP2K_SKM_MAGIC;
+        f->hz60_magic = Z8P_NP2K_HZ60_MAGIC;
+        if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
+            np2k_memcpy(&f->fuse, &live->fuse, (uint32_t)sizeof(f->fuse));
+            np2k_memcpy(&f->skm, &live->skm, (uint32_t)sizeof(f->skm));
+            np2k_memcpy(&f->hz60, &live->hz60, (uint32_t)sizeof(f->hz60));
+        }
+    }
+    f->ani_count = d->last_1f_count;
+    f->veh_count = d->last_20_count;
+    np2k_memcpy(f->ani_boxes, d->last_1f_boxes, (uint32_t)sizeof(f->ani_boxes));
+    np2k_memcpy(f->veh_boxes, d->last_20_boxes, (uint32_t)sizeof(f->veh_boxes));
+
+    /* Read-only snapshot of Nikon's IPU threshold tables (+0x598 / +0x760). */
+    if (np2k_ptr0_ok(d->np2k_ptr0) != 0) {
+        if (np2k_cp2((uint8_t *)(void *)f->thr_1f,
+                     Z8P_NP2K_CTX_VA + Z8P_NP2K_THR_1F_OFF,
+                     2u * Z8P_NP2K_THR1F_COUNT) != 0) {
+            flags |= Z8P_NP2K_FL_THR1F;
+        }
+        if (np2k_cp2((uint8_t *)(void *)f->thr_20,
+                     Z8P_NP2K_CTX_VA + Z8P_NP2K_THR_20_OFF,
+                     2u * Z8P_NP2K_THR20_COUNT) != 0) {
+            flags |= Z8P_NP2K_FL_THR20;
+        }
+    }
+
+    if (d->init_flag_1d50 != 0u || d->np2k_0x1d_loaded != 0u) {
+        flags |= Z8P_NP2K_FL_INIT;
+    }
+    if (d->h1_hits != 0u) flags |= Z8P_NP2K_FL_H1;
+    if (d->h2_hits != 0u) flags |= Z8P_NP2K_FL_H2;
+    if (d->h3_hits != 0u) flags |= Z8P_NP2K_FL_H3;
+    if (d->last_1f_count != 0u) flags |= Z8P_NP2K_FL_CAP1F;
+    if (d->last_20_count != 0u) flags |= Z8P_NP2K_FL_CAP20;
+    if (d->stream_w != 0u && d->stream_h != 0u) flags |= Z8P_NP2K_FL_STREAM;
+    /* The DIG1 block is detected by its 0x300 magic, so the 0x000..0x2FF
+     * header flags keep their exact 04.66 meaning (no new bit). */
+
+    if ((flags & (Z8P_NP2K_FL_CAP1F | Z8P_NP2K_FL_CAP20)) != 0u ||
+        d->h1_hits >= Z8P_NP2K_H1_IDLE_HITS) {
+        flags |= Z8P_NP2K_FL_LIVE;
+        if (s->first_live == 0ull) s->first_live = now;
+    }
+    f->flags = flags;
+    f->crc32 = z8p_crc32(f, 0x7FCu);
+    return Z8P_NP2K_FILE_BYTES;
+}
+
+void z8p_np2k_poll(z8p_control_t *c)
+{
+    uint8_t *dma = z8p_get_dma();
+    z8p_np2k_state_t *s;
+    z8p_np2k_file_t *f;
+    z8p_np2k_dual_t *d;
+    uint64_t now, refresh;
+    uint32_t flags, mode, live;
+
+    if (c == 0 || dma == 0) return;
+    s = (z8p_np2k_state_t *)(void *)(dma + Z8P_NP2K_STATE_OFF);
+    f = (z8p_np2k_file_t *)(void *)(dma + Z8P_NP2K_IMAGE_OFF);
+    d = &c->np2k_dual;
+    if (s->magic != Z8P_NP2K_STATE_MAGIC) {
+        np2k_memzero(s, (uint32_t)sizeof(*s));
+        s->magic = Z8P_NP2K_STATE_MAGIC;
+    }
+    (void)z8p_np2k_build((uint8_t *)(void *)f, (uint8_t *)(void *)s);
+    flags = f->flags;
+    if ((flags & Z8P_NP2K_FL_LIVE) == 0u) return;
+    if (s->writes >= Z8P_NP2K_MAX_WRITES) return;
+
+    live = (d->last_1f_count != 0u || d->last_20_count != 0u ||
+            d->h1_hits >= Z8P_NP2K_H1_IDLE_HITS) ? 1u : 0u;
+    if (live == 0u) return;
+
+    now = z8p_np2k_ticks();
+    mode = d->mode_2c94;
+    refresh = (uint64_t)f->cntfrq * Z8P_NP2K_REFRESH_S;
+    if (s->writes != 0u) {
+        if (mode == s->last_mode &&
+            now - s->last_write_cv < refresh) {
+            return;
+        }
+    }
+
+    s->writes++;
+    d->writes = s->writes;
+    (void)z8p_np2k_build((uint8_t *)(void *)f, (uint8_t *)(void *)s);
+    if (z8p_card_emit(Z8P_NP2K_PATH_A, Z8P_NP2K_PATH_B,
+                      dma + Z8P_NP2K_IMAGE_OFF, Z8P_NP2K_FILE_BYTES) == 0) {
+        s->writes--;
+        d->writes = s->writes;
+        return;
+    }
+    s->last_write_cv = now;
+    s->last_mode = mode;
+    d->last_written_mode = mode;
+    d->last_write_cv_lo = (uint32_t)now;
+}
+
+#endif /* Z8P_NP2K_ENABLED */

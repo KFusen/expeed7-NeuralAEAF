@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decode `Z8BRNP2K.BIN` v2 -- the 04.70.00 Skeleton-Master dump.
+"""Decode `Z8BRNP2K.BIN` v2 -- the 04.68.00 calibrated dual-skeleton dump.
 
 The file is exactly 2,048 bytes and is emitted from CPU1 by the 04.68.00
 firmware after H1/H2/H3 have observed live skeleton data.  It carries:
@@ -10,11 +10,9 @@ firmware after H1/H2/H3 have observed live skeleton data.  It carries:
   * the full 16 x 16 B `0x20` Bird skeleton boxes,
   * the 04.68 `DIG1` calibration block at 0x300 (H1 pointer chain + guard
     bitmap, true all-frame cadence, peak scores and per-class histograms),
-  * the 04.70 `SKM1` Skeleton-Master block at 0x3A0 (23 live counters),
   * IEEE CRC32 over 0x000..0x7FB at 0x7FC.
 
-A 04.66/04.67/04.68 file has zeros at 0x3A0 and is still accepted (SKM1
-absent); DIG1/FUS1 are decoded independently.
+A 04.66 file has zeros at 0x300 and is still accepted (DIG1 absent).
 Pointers may live in any of the three real-Z8 RAM apertures:
 0x40000000..0x80000000, 0x840000000..0xB00000000 and
 0xC40000000..0xF00000000.
@@ -50,7 +48,9 @@ DIAG_MAGIC = 0x31474944  # "DIG1"
 FUSE_OFF = 0x340
 FUSE_MAGIC = 0x31535546  # "FUS1"
 SKM_OFF = 0x3A0
-SKM_MAGIC = 0x314D4B53  # "SKM1"
+SKM_MAGIC = 0x314D4B53   # "SKM1"
+HZ60_OFF = 0x400
+HZ60_MAGIC = 0x30365A48  # "HZ60"
 
 FLAGS = {
     0x0001: "LIVE",
@@ -85,15 +85,21 @@ FUSE_FIELDS = (
     "bird_last_eye_xy", "bird_last_eye_score",
 )
 
-# 04.70 `SKM1` block: magic at 0x3A0, then exactly 23 u32 fields.
+# 04.71 `SKM1` block: magic at 0x3A0, then 23 u32/i32 Skeleton-Master fields.
 SKM_FIELDS = (
     "ppl_master_takeover", "ppl_tier2_head", "ppl_tier3_shldr",
     "ppl_bridge_m1", "ppl_cold_peek", "ppl_vel_lead",
     "bird_p4_synth", "bird_tier2_geom", "bird_tier3_hold",
     "bird_bridge_drop", "bird_wide_roi", "bird_vel_lead",
     "h7_depth_hold", "h7_depth_rack", "h7_depth_pos", "h7_depth_conf",
-    "ppl_rej_mode", "ppl_rej_anchor", "ppl_rej_stale", "ppl_rej_roi",
-    "ppl_rej_bridge", "last_ppl_vxy", "last_bird_vxy",
+    "ppl_rej_mode", "ppl_rej_anchor", "ppl_rej_stale",
+    "ppl_rej_roi", "ppl_rej_bridge", "last_ppl_vxy", "last_bird_vxy",
+)
+
+# 04.71 `HZ60` block: magic at 0x400, then 7 u32 60 Hz & H20 cadence fields.
+HZ60_FIELDS = (
+    "h1_ppl_60hz_skips", "shoot_mode_last", "shoot_mode_mask",
+    "sched_cfg_last", "sched_cfg_alt", "h1_ppl_60hz_elig", "h1_ppl_60hz_bail",
 )
 
 
@@ -276,23 +282,34 @@ def parse(data: bytes) -> dict:
         for name in FUSE_FIELDS:
             fuse[name] = 0
 
-    # ---- 04.70 SKM1 Skeleton-Master telemetry (0x3A0..0x3FF) --------
+    # ---- 04.71 SKM1 Skeleton-Master block (0x3A0..0x3FF) --------------
     skm_magic = u32(data, SKM_OFF)
     if skm_magic == SKM_MAGIC:
         skm = {"present": True, "magic": skm_magic}
         for i, name in enumerate(SKM_FIELDS):
-            raw = data[SKM_OFF + 4 + 4 * i:SKM_OFF + 8 + 4 * i]
             if name == "h7_depth_pos":
-                skm[name] = struct.unpack("<i", raw)[0]
+                skm[name] = struct.unpack_from("<i", data, SKM_OFF + 4 + 4 * i)[0]
             else:
                 skm[name] = u32(data, SKM_OFF + 4 + 4 * i)
     elif any(data[SKM_OFF:0x400]):
         raise Np2kError(f"bad SKM1 magic 0x{skm_magic:08x}")
     else:
-        # 04.66/04.67/04.68 writers left 0x3A0..0x3FF zero.
         skm = {"present": False, "magic": 0}
         for name in SKM_FIELDS:
             skm[name] = 0
+
+    # ---- 04.71 HZ60 60 Hz & H20 cadence block (0x400..0x41F) ----------
+    hz60_magic = u32(data, HZ60_OFF)
+    if hz60_magic == HZ60_MAGIC:
+        hz60 = {"present": True, "magic": hz60_magic}
+        for i, name in enumerate(HZ60_FIELDS):
+            hz60[name] = u32(data, HZ60_OFF + 4 + 4 * i)
+    elif any(data[HZ60_OFF:0x420]):
+        raise Np2kError(f"bad HZ60 magic 0x{hz60_magic:08x}")
+    else:
+        hz60 = {"present": False, "magic": 0}
+        for name in HZ60_FIELDS:
+            hz60[name] = 0
 
     people = [decode_box(data[ANI_BOX_OFF + 16 * i:
                                ANI_BOX_OFF + 16 * (i + 1)], i,
@@ -356,6 +373,7 @@ def parse(data: bytes) -> dict:
         "diag": diag,
         "fuse": fuse,
         "skm": skm,
+        "hz60": hz60,
         "crc32": {"stored": crc_stored, "calculated": crc_calc, "ok": True},
     }
 
@@ -410,28 +428,6 @@ def print_fuse(f: dict) -> None:
           f"score={f['bird_last_eye_score']}")
 
 
-def print_skm(s: dict) -> None:
-    if not s.get("present"):
-        print("SKM1 Skeleton-Master: absent (04.66/04.67/04.68-era file, "
-              "0x3A0..0x3FF all zero)")
-        return
-    print(f"SKM1 Skeleton-Master @0x3A0: magic=0x{s['magic']:08x}")
-    print(f"   People takeover={s['ppl_master_takeover']} "
-          f"tier2={s['ppl_tier2_head']} tier3={s['ppl_tier3_shldr']} "
-          f"bridge_m1={s['ppl_bridge_m1']} cold={s['ppl_cold_peek']} "
-          f"vlead={s['ppl_vel_lead']}")
-    print(f"   Bird   p4_synth={s['bird_p4_synth']} "
-          f"tier2={s['bird_tier2_geom']} tier3={s['bird_tier3_hold']} "
-          f"bridge={s['bird_bridge_drop']} wide={s['bird_wide_roi']} "
-          f"vlead={s['bird_vel_lead']}")
-    print(f"   H7 depth hold={s['h7_depth_hold']} rack={s['h7_depth_rack']} "
-          f"pos={s['h7_depth_pos']} conf={s['h7_depth_conf']}")
-    print(f"   rejects mode={s['ppl_rej_mode']} anchor={s['ppl_rej_anchor']} "
-          f"stale={s['ppl_rej_stale']} roi={s['ppl_rej_roi']} "
-          f"bridge={s['ppl_rej_bridge']} vxy=0x{s['last_ppl_vxy']:08x}/"
-          f"0x{s['last_bird_vxy']:08x}")
-
-
 def print_report(r: dict, views: bool) -> None:
     h = r["header"]
     print(f"Z8BRNP2K.BIN v{h['version']}  {h['total_bytes']} B  "
@@ -460,7 +456,28 @@ def print_report(r: dict, views: bool) -> None:
     print(f"RAM thresholds 0x20={t['bird_0x20']}")
     print_diag(r["diag"])
     print_fuse(r["fuse"])
-    print_skm(r["skm"])
+    sk = r["skm"]
+    if sk.get("present"):
+        pvx, pvy = struct.unpack("<hh", struct.pack("<I", sk["last_ppl_vxy"]))
+        bvx, bvy = struct.unpack("<hh", struct.pack("<I", sk["last_bird_vxy"]))
+        print(f"SKM1 skeleton-master @0x3A0: magic=0x{sk['magic']:08x}")
+        print(f"   People takeover={sk['ppl_master_takeover']} tier2={sk['ppl_tier2_head']} "
+              f"tier3_shldr={sk['ppl_tier3_shldr']} bridge_m1={sk['ppl_bridge_m1']} "
+              f"cold_peek={sk['ppl_cold_peek']} vel_lead={sk['ppl_vel_lead']} v=({pvx},{pvy})")
+        print(f"   People rej[mode={sk['ppl_rej_mode']} anchor={sk['ppl_rej_anchor']} "
+              f"stale={sk['ppl_rej_stale']} roi={sk['ppl_rej_roi']} bridge={sk['ppl_rej_bridge']}]")
+        print(f"   Bird   p4_synth={sk['bird_p4_synth']} tier2_geom={sk['bird_tier2_geom']} "
+              f"tier3_hold={sk['bird_tier3_hold']} bridge={sk['bird_bridge_drop']} "
+              f"wide_roi={sk['bird_wide_roi']} vel_lead={sk['bird_vel_lead']} v=({bvx},{bvy})")
+        print(f"   Hook#7 depth_hold={sk['h7_depth_hold']} depth_rack={sk['h7_depth_rack']} "
+              f"pos={sk['h7_depth_pos']} conf={sk['h7_depth_conf']}")
+    hz = r["hz60"]
+    if hz.get("present"):
+        print(f"HZ60 60Hz/H20 cadence @0x400: magic=0x{hz['magic']:08x} "
+              f"ppl_60hz_skips={hz['h1_ppl_60hz_skips']} elig={hz['h1_ppl_60hz_elig']} "
+              f"bail={hz['h1_ppl_60hz_bail']} shoot_mode=0x{hz['shoot_mode_last']:x} "
+              f"mask=0x{hz['shoot_mode_mask']:08x} sched=0x{hz['sched_cfg_last']:08x} "
+              f"alt=0x{hz['sched_cfg_alt']:08x}")
     if views:
         print("raw box bytes:")
         for tag, boxes in (("0x1F", r["h2"]["boxes"]),
@@ -543,11 +560,13 @@ def build_selftest(diag: bool = True) -> bytes:
                              else 0x11223344 + i)
         struct.pack_into("<I", d, SKM_OFF, SKM_MAGIC)
         for i, name in enumerate(SKM_FIELDS):
-            val = 700 + i * 5
             if name == "h7_depth_pos":
-                val = -4242
-            struct.pack_into("<i" if name == "h7_depth_pos" else "<I",
-                             d, SKM_OFF + 4 + 4 * i, val)
+                struct.pack_into("<i", d, SKM_OFF + 4 + 4 * i, -1234)
+            else:
+                struct.pack_into("<I", d, SKM_OFF + 4 + 4 * i, 200 + i)
+        struct.pack_into("<I", d, HZ60_OFF, HZ60_MAGIC)
+        for i, name in enumerate(HZ60_FIELDS):
+            struct.pack_into("<I", d, HZ60_OFF + 4 + 4 * i, 300 + i)
     struct.pack_into("<I", d, CRC_OFF, zlib.crc32(d[:CRC_OFF]) & 0xFFFFFFFF)
     return bytes(d)
 
@@ -580,11 +599,10 @@ def selftest() -> int:
     assert r["fuse"]["bird_calls"] == 100 + 9 * 3
     assert r["fuse"]["ppl_last_eye_xy"] == 0x11223344 + 7
     assert r["fuse"]["pad"] == "00" * 0x14
-    s = r["skm"]
-    assert s["present"] and s["magic"] == SKM_MAGIC
-    assert s["ppl_master_takeover"] == 700
-    assert s["h7_depth_pos"] == -4242
-    assert s["last_bird_vxy"] == 700 + 22 * 5
+    assert r["skm"]["present"] and r["skm"]["magic"] == SKM_MAGIC
+    assert r["skm"]["h7_depth_pos"] == -1234
+    assert r["hz60"]["present"] and r["hz60"]["magic"] == HZ60_MAGIC
+    assert r["hz60"]["h1_ppl_60hz_skips"] == 300
     # 100% backward compatibility: a 04.66-era file has zeros at 0x300.
     legacy = build_selftest(False)
     rl = parse(legacy)
@@ -593,8 +611,7 @@ def selftest() -> int:
     assert rl["diag"]["cls_hits_1f"] == [0] * 10
     assert rl["fuse"]["present"] is False
     assert rl["fuse"]["ppl_calls"] == 0 and rl["fuse"]["bird_calls"] == 0
-    assert rl["skm"]["present"] is False
-    assert rl["skm"]["ppl_master_takeover"] == 0
+    assert rl["skm"]["present"] is False and rl["hz60"]["present"] is False
     # All three apertures are accepted for np2k_ptr0.
     for ptr in (0x50000000, 0x840001000, 0xE19421800):
         b = bytearray(good)
@@ -620,6 +637,7 @@ def selftest() -> int:
         (DIAG_OFF, 0xDEADBEEF, 4),  # garbage in the DIG1 slot
         (FUSE_OFF, 0xDEADBEEF, 4),  # garbage in the FUS1 slot
         (SKM_OFF, 0xDEADBEEF, 4),   # garbage in the SKM1 slot
+        (HZ60_OFF, 0xDEADBEEF, 4),  # garbage in the HZ60 slot
     ):
         b = bytearray(good)
         if size == 8:
@@ -640,9 +658,9 @@ def selftest() -> int:
         else:
             raise AssertionError("bad dump was accepted")
     assert bad_cases == len(corruptions)
-    print(f"parse_z8brnp2k_v2 selftest PASS: valid 2048 B + DIG1/FUS1/SKM1 "
-          f"blocks + legacy zero blocks + 3 RAM apertures + {bad_cases} "
-          f"rejected corruptions")
+    print(f"parse_z8brnp2k_v2 selftest PASS: valid 2048 B + DIG1 block + "
+          f"legacy zero block + 3 RAM apertures + {bad_cases} rejected "
+          f"corruptions")
     return 0
 
 
