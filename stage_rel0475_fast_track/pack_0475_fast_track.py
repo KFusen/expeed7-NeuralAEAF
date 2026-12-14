@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack Nikon Z8 04.74.00 `C 4.74` smart-eye dual-skeleton NP2K firmware.
+"""Pack Nikon Z8 04.75.00 `C 4.75` fast-track dual-skeleton NP2K firmware.
 
 Base: the real-Z8-proven `dist-probe-0464-np2k/Z_8_0464.bin` (99,051,117 B).
 The packer is fully pluggable: it validates and embeds two qdata skeletons,
@@ -9,16 +9,16 @@ The packer is fully pluggable: it validates and embeds two qdata skeletons,
 
 both checked with qdata_codec.parse_qdata (exact size, 16/15 convs, 0 pad
 errors, metadata and block_desc byte-identical to the stock qdata_animal.bin /
-qdata_vehicle.bin).  It also installs the freshly linked 04.74 probe (13 hooks:
+qdata_vehicle.bin).  It also installs the freshly linked 04.75 probe (13 hooks:
 9 inherited + H1/H2/H3 + H13 Stage-2) in the first 128 KiB cave and keeps the
 second cave at exactly 0 B written.
 
 Windows and WSL invocation are both supported:
 
-    python selftrain/rel_0474_smart_eye/stage_rel0474_smart_eye/pack_0474_smart_eye.py
-    python3 .../pack_0474_smart_eye.py --people-qdata /mnt/e/.../people_skeleton_0x1f.bin
+    python selftrain/rel_0475_fast_track/stage_rel0475_fast_track/pack_0475_fast_track.py
+    python3 .../pack_0475_fast_track.py --people-qdata /mnt/e/.../people_skeleton_0x1f.bin
 
-Default output: ../../dist-probe-0474-smart-eye/Z_8_0474.bin
+Default output: ../../dist-probe-0475-fast-track/Z_8_0475.bin
 """
 from __future__ import annotations
 
@@ -50,8 +50,8 @@ import qdata_codec as qc  # noqa: E402
 # ---------------------------------------------------------------------------
 BASE_PACKAGE = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 BASE_EG_NAME = "eg2070_046400.bi"
-DEFAULT_OUT = ROOT / "dist-probe-0474-smart-eye"
-OUT_NAME = "Z_8_0474.bin"
+DEFAULT_OUT = ROOT / "dist-probe-0475-fast-track"
+OUT_NAME = "Z_8_0475.bin"
 
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
@@ -79,12 +79,12 @@ PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
 TRAILER_ID_OFF = EG_LEN - 11
 
-IDENTITY = "04.74.00"
+IDENTITY = "04.75.00"
 BASE_IDENTITY = "04.64.00"
-PUBLIC = "04.74"
+PUBLIC = "04.75"
 BASE_PUBLIC = "04.64"
-EG_NAME = "eg2070_047400.bi"
-TEMP_EG_NAME = "eg2070_0474r0.bi"
+EG_NAME = "eg2070_047500.bi"
+TEMP_EG_NAME = "eg2070_0475r0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
 
 PEOPLE_OFF = 0x1CAF7E0
@@ -481,7 +481,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--bird-qdata", default=DEFAULT_BIRD)
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT))
     ap.add_argument("--build-dir",
-                    default=str(HERE.parent / "build_rel0474_smart_eye"))
+                    default=str(HERE.parent / "build_rel0475_fast_track"))
     ns = ap.parse_args(argv[1:])
 
     people_path = resolve_input(ns.people_qdata)
@@ -533,8 +533,8 @@ def main(argv: list[str]) -> int:
     # ---- probe + audits --------------------------------------------------
     probe = (build / "z8_probe_linked.bin").read_bytes()
     link = json.loads((build / "z8_probe_link.json").read_text())
-    asm = json.loads((build / "stage_rel0474_smart_eye_asm_audit.json").read_text())
-    lnk = json.loads((build / "stage_rel0474_smart_eye_link_audit.json").read_text())
+    asm = json.loads((build / "stage_rel0475_fast_track_asm_audit.json").read_text())
+    lnk = json.loads((build / "stage_rel0475_fast_track_link_audit.json").read_text())
     require(len(probe) <= PROBE_LIMIT,
             f"probe {len(probe)} B exceeds {PROBE_LIMIT} B")
     require(link["size"] == len(probe), "link size != probe bytes")
@@ -698,9 +698,9 @@ def main(argv: list[str]) -> int:
     rel_people = people_path
     rel_bird = bird_path
     manifest = {
-        "schema": "z8-0474-smart-eye-pack/v1",
+        "schema": "z8-0475-fast-track-pack/v1",
         "generated_utc": stamp,
-        "stage": "REL0474_SMART_EYE",
+        "stage": "REL0475_FAST_TRACK",
         "identity": IDENTITY,
         "base_identity": BASE_IDENTITY,
         "public_display_version": PUBLIC,
@@ -792,7 +792,7 @@ def main(argv: list[str]) -> int:
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (out_dir / "packer_audit.json").write_text(
         json.dumps({
-            "schema": "z8-0474-smart-eye-audit/v1",
+            "schema": "z8-0475-fast-track-audit/v1",
             "package": OUT_NAME,
             "package_sha256": sha(new_raw),
             "probe_sha256": sha(probe),
@@ -887,7 +887,7 @@ internal checksum. Only the verified `.data.external` tables were patched:
 - **H2 (`0x40FE76A8`, `sub sp, sp, #0xa0`)**: checks `*(u32*)(0xA03BD1DE8+0x3F0)`. Leaves IPU `740`/`744` (`==0`) 100% untouched. When `==1` (ELF3 `0x1F` People skeleton), unpacks 12-byte ELF3 boxes from `*(u64*)(+0x410)`, latches the richest frame, and zeroes `*(u16*)desc = 0` so stock Animal UI draws 0 dog/cat boxes.
 - **H3 (`0x40FE7E68`, `sub sp, sp, #0xb0`)**: checks `*(u32*)(0xA03BD1DE8+0x5B8)`. Leaves IPU `750`/`754`/`770` (`==0`) 100% untouched. When `==1` (ELF3 `0x20` Bird skeleton), unpacks 12-byte ELF3 boxes from `*(u64*)(+0x5D8)`, latches the richest frame, and zeroes `*(u16*)desc = 0` so stock Vehicle UI draws 0 car/plane boxes.
 
-- **H13 (`0x40FEA1E0`, `bl 0x40FE6DF0`, new in C 4.74)**: smart conditional
+- **H13 (`0x40FEA1E0`, `bl 0x40FE6DF0`, new in C 4.75)**: smart conditional
   Stage-2 fine-eye bypass. Keeps stock Stage 2 for Bird/Animal, distant tiny
   faces (`fw*12 < img_w`), unvalidated frame pointers and any frame without a
   fresh steady corroborated `0x1F` eye lock. When it does skip, it returns
@@ -898,10 +898,10 @@ internal checksum. Only the verified `.data.external` tables were patched:
 ## Repack
 
 ```
-python selftrain/rel_0474_smart_eye/stage_rel0474_smart_eye/pack_0474_smart_eye.py \\
+python selftrain/rel_0475_fast_track/stage_rel0475_fast_track/pack_0475_fast_track.py \\
   --people-qdata E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f.bin \\
   --bird-qdata E:\\z8_skeleton_train\\exports\\bird_skeleton_0x20.bin \\
-  --out-dir ../../dist-probe-0474-smart-eye
+  --out-dir ../../dist-probe-0475-fast-track
 ```
 """
     (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")

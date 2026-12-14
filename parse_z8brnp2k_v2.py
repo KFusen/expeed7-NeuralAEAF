@@ -359,7 +359,7 @@ def parse(data: bytes) -> dict:
         for name in UP73_FIELDS:
             up73[name] = 0
 
-    # ---- 04.74 SP74 one-shot Stage-2 input snapshot (0x460..0x55F) ----
+    # ---- 04.75 SP74 one-shot Stage-2 input snapshot (0x460..0x55F) ----
     sp74_magic = u32(data, SP74_OFF)
     if sp74_magic == SP74_MAGIC:
         sp74 = {
@@ -371,6 +371,7 @@ def parse(data: bytes) -> dict:
             "box": [u16(data, SP74_OFF + 0x18 + 2 * i) for i in range(6)],
             "s2_skip_cnt": u32(data, SP74_OFF + 0x24),
             "bkt_mismatch": u32(data, SP74_OFF + 0x28),
+            "h1_vsync_saves": u32(data, SP74_OFF + 0x2C),
             "buf2": data[SP74_OFF + 0x30:SP74_OFF + 0x100].hex(),
         }
     elif any(data[SP74_OFF:SP74_OFF + SP74_BYTES]):
@@ -379,10 +380,10 @@ def parse(data: bytes) -> dict:
         sp74 = {
             "present": False, "magic": 0, "flags": 0, "buf2_va": 0,
             "p_self_ptr": 0, "box": [0] * 6, "s2_skip_cnt": 0,
-            "bkt_mismatch": 0, "buf2": "00" * 208,
+            "bkt_mismatch": 0, "h1_vsync_saves": 0, "buf2": "00" * 208,
         }
 
-    # ---- 04.74 PD74 read-only phase-detect profile snapshot (0x560..0x7DF) -
+    # ---- 04.75 PD74 read-only phase-detect profile snapshot (0x560..0x7DF) -
     pd74_magic = u32(data, PD74_OFF)
     if pd74_magic == PD74_MAGIC:
         centers = []
@@ -619,7 +620,8 @@ def print_report(r: dict, views: bool) -> None:
         print(f"SP74 Stage-2 snapshot @0x460: magic=0x{sp['magic']:08x} "
               f"flags=0x{sp['flags']:x} buf2=0x{sp['buf2_va']:x} "
               f"p_self=0x{sp['p_self_ptr']:x} box={sp['box']} "
-              f"s2_skips={sp['s2_skip_cnt']} bkt_mismatch={sp['bkt_mismatch']}")
+              f"s2_skips={sp['s2_skip_cnt']} bkt_mismatch={sp['bkt_mismatch']} "
+              f"h1_vsync_saves={sp['h1_vsync_saves']}")
         print(f"   Stage-2 buf2[0xD0] = {sp['buf2'][:64]}"
               f"{'...' if len(sp['buf2']) > 64 else ''}")
     pd = r.get("pd74", {})
@@ -728,7 +730,7 @@ def build_selftest(diag: bool = True) -> bytes:
         struct.pack_into("<I", d, UP73_OFF, UP73_MAGIC)
         for i, name in enumerate(UP73_FIELDS):
             struct.pack_into("<I", d, UP73_OFF + 4 + 4 * i, 500 + i)
-        # 04.74 SP74 one-shot Stage-2 snapshot.
+        # 04.75 SP74 one-shot Stage-2 snapshot.
         struct.pack_into("<I", d, SP74_OFF, SP74_MAGIC)
         struct.pack_into("<I", d, SP74_OFF + 0x04, 0x0B)
         struct.pack_into("<Q", d, SP74_OFF + 0x08, 0xA01002000)
@@ -737,9 +739,10 @@ def build_selftest(diag: bool = True) -> bytes:
             struct.pack_into("<H", d, SP74_OFF + 0x18 + 2 * i, 10 + i)
         struct.pack_into("<I", d, SP74_OFF + 0x24, 7)
         struct.pack_into("<I", d, SP74_OFF + 0x28, 2)
+        struct.pack_into("<I", d, SP74_OFF + 0x2C, 9)
         for i in range(208):
             d[SP74_OFF + 0x30 + i] = i & 0xFF
-        # 04.74 PD74 read-only profile snapshot.
+        # 04.75 PD74 read-only profile snapshot.
         struct.pack_into("<I", d, PD74_OFF, PD74_MAGIC)
         struct.pack_into("<I", d, PD74_OFF + 0x04, 0x0F)
         struct.pack_into("<Q", d, PD74_OFF + 0x08, 0xA037D3000)
@@ -795,6 +798,7 @@ def selftest() -> int:
     assert sp["flags"] == 0x0B and sp["buf2_va"] == 0xA01002000
     assert sp["p_self_ptr"] == 0xA03870C80 and sp["box"] == list(range(10, 16))
     assert sp["s2_skip_cnt"] == 7 and sp["bkt_mismatch"] == 2
+    assert sp["h1_vsync_saves"] == 9
     assert sp["buf2"][0:16] == "0001020304050607"
     pd = r["pd74"]
     assert pd["present"] and pd["magic"] == PD74_MAGIC

@@ -257,8 +257,8 @@ typedef struct z8p_np2k_sp74 {
     uint16_t box[6];         /* 0x18 winning 0x1F eye (or lb[0])             */
     uint32_t s2_skip_cnt;    /* 0x24 HZ60 h1_ppl_60hz_skips                  */
     uint32_t bkt_mismatch;   /* 0x28 DSH-B2 bucket pointer mismatches        */
-    uint32_t pad0;           /* 0x2C zero                                    */
-    uint8_t  buf2[208];      /* 0x30..0xFF raw Stage-2 buf2 copy (0xD0 B)    */
+    uint32_t h1_vsync_saves; /* 0x2C H1 60 Hz VSync-safe 0x1F saves          */
+    uint8_t  buf2[208];      /* 0x30..0xFF raw Stage-2 / CDNN tensor probe   */
 } z8p_np2k_sp74_t;
 
 _Static_assert(sizeof(z8p_np2k_sp74_t) == 256u, "NP2K SP74 layout");
@@ -381,6 +381,12 @@ typedef struct z8p_np2k_live {
     uint16_t sp74_box[6];
     uint8_t  sp74_pad1[4];
     uint8_t  sp74_buf2[208];
+    /* 04.75 fast-track: H1 60 Hz VSync-safe multiplexing freshness + cadence.
+     * Appended so every previously asserted live offset is unchanged. */
+    uint64_t up_last_ok_cv;     /* last valid UPIN human pose timestamp     */
+    uint64_t native_case1_cv;   /* last active IPU-700 Face/Head timestamp  */
+    uint32_t sp74_h1_vsync_saves; /* frames H1 kept stock 0x703 / 0x1F-only  */
+    uint8_t  h1_burst_phase;    /* 0..3 15 Hz background-scout phase        */
 } z8p_np2k_live_t;
 
 _Static_assert(sizeof(z8p_np2k_live_t) <= Z8P_NP2K_LIVE_BYTES,

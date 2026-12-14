@@ -29,10 +29,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0474-smart-eye" / "Z_8_0474.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0474-smart-eye" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0474-smart-eye" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0474-smart-eye" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0475-fast-track" / "Z_8_0475.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0475-fast-track" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0475-fast-track" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0475-fast-track" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -40,11 +40,11 @@ OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
 
-BUILD_DIR = HERE.parent / "build_rel0474_smart_eye"
+BUILD_DIR = HERE.parent / "build_rel0475_fast_track"
 PROBE_BIN = BUILD_DIR / "z8_probe_linked.bin"
 PROBE_LINK = BUILD_DIR / "z8_probe_link.json"
-PROBE_ASM = BUILD_DIR / "stage_rel0474_smart_eye_asm_audit.json"
-PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0474_smart_eye_link_audit.json"
+PROBE_ASM = BUILD_DIR / "stage_rel0475_fast_track_asm_audit.json"
+PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0475_fast_track_link_audit.json"
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_link.json"
 
@@ -63,9 +63,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "04.74.00"
-PUBLIC = "04.74"
-EG_NAME = "eg2070_047400.bi"
+IDENTITY = "04.75.00"
+PUBLIC = "04.75"
+EG_NAME = "eg2070_047500.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -263,7 +263,7 @@ def audit_qdata_slot(slot_bytes: bytes, expected_convs: int, stock_path: pathlib
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0474_smart_eye_verify.json")
+                    default=HERE / "stage_rel0475_fast_track_verify.json")
     ap.add_argument("--firmware", type=pathlib.Path, default=FINAL)
     args = ap.parse_args()
 
@@ -473,15 +473,15 @@ def main() -> int:
         ("host_r0471", "host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("host_r0472", "host_test.log", "R0472 tree+upstream PASS"),
         ("host_r0473", "host_test.log", "R0473 a7R6-clean-tree PASS"),
-        ("host_r0474", "host_test.log", "R0474 smart-eye PASS"),
+        ("host_r0475", "host_test.log", "R0475 fast-track PASS"),
         ("rel_host_r0471", "rel_host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("rel_host_r0472", "rel_host_test.log", "R0472 tree+upstream PASS"),
         ("rel_host_r0473", "rel_host_test.log", "R0473 a7R6-clean-tree PASS"),
-        ("rel_host_r0474", "rel_host_test.log", "R0474 smart-eye PASS"),
+        ("rel_host_r0475", "rel_host_test.log", "R0475 fast-track PASS"),
         ("dual_host_r0471", "dual_host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("dual_host_r0472", "dual_host_test.log", "R0472 tree+upstream PASS"),
         ("dual_host_r0473", "dual_host_test.log", "R0473 a7R6-clean-tree PASS"),
-        ("dual_host_r0474", "dual_host_test.log", "R0474 smart-eye PASS"),
+        ("dual_host_r0475", "dual_host_test.log", "R0475 fast-track PASS"),
         ("af_test_log", "af_test.log", "failures=0 PASS"),
         ("rel_af_test_log", "rel_af_test.log", "failures=0 PASS"),
         ("p0_test_log", "p0_test.log", "failures=0 PASS"),
@@ -517,7 +517,7 @@ def main() -> int:
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0474.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0475.bin"]["sha256"] == sha(raw))
     check("manifest_qdata_sha_match",
           man["qdata"]["people_0x1f"]["sha256"] == p_info["sha256"]
           and man["qdata"]["bird_0x20"]["sha256"] == b_info["sha256"])
@@ -534,7 +534,7 @@ def main() -> int:
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0474-smart-eye-verify/v1",
+        "schema": "z8-probe-0475-fast-track-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw), "identity": IDENTITY,
                     "eg_name": EG_NAME, "public_version": PUBLIC},
@@ -550,7 +550,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0474_SMART_EYE verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0475_FAST_TRACK verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("FAILED:", failed)
