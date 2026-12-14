@@ -1,0 +1,501 @@
+{
+  "model": "Z8-NPDNet-v1",
+  "description": "Z 8-native 16-window (4x4) INT8 Neural PDAF: shared per-window 1D CNN + 4x4 spatial anti-branch cost-volume head + integer local quadratic centroid readout",
+  "created_by": "train_and_eval.py",
+  "torch_version": "2.14.1+cu132",
+  "device": "cuda",
+  "dataset": {
+    "captures": [
+      "captures/z2470f28_gen1 (24 files, 192 frames, 3072 windows)",
+      "captures/z2470f28_gen1_batch2 (24 files, 192 frames, 3072 windows)"
+    ],
+    "total_files": 48,
+    "total_frames": 384,
+    "total_windows": 6144,
+    "zero_leakage_split": {
+      "train_aug_pool": {
+        "files": 35,
+        "frames": 280,
+        "windows": 4480,
+        "gen1": "Z8NPD00..17.BIN (18 files)",
+        "batch2": "Z8NPD00..15.BIN + Z8NPD17.BIN (17 files)",
+        "clean_windows": 1778,
+        "filtered_pseudo_windows": 661
+      },
+      "held_out_test": {
+        "files": 12,
+        "frames": 96,
+        "windows": 1536,
+        "gen1": "Z8NPD18..23.BIN (6 files, positive regime)",
+        "batch2": "Z8NPD18..23.BIN (6 files, negative/zero/positive regime)"
+      },
+      "unseen_redbox_diagnostic": {
+        "file": "batch2/Z8NPD16.BIN (8 frames, 128 windows, all D==3, excluded from training)"
+      }
+    }
+  },
+  "input": {
+    "channels": [
+      "ch0=L_norm[65] q7",
+      "ch1=R_rev_norm[65] q7",
+      "ch2=L_mask[65] (127 where nonzero)",
+      "ch3=R_rev_mask[65]"
+    ],
+    "q7_to_u8_integer_formula": "u8 = (q7*255 + 63) // 127",
+    "normalization_integer_formula": "q7 = ((v - min_nz)*127 + rng//2) // rng inside nonzero support, else 0"
+  },
+  "architecture": {
+    "stage_a": [
+      "Conv1d(4->6,k=7,pad=3,dil=1,ReLU)",
+      "Conv1d(6->6,k=7,pad=6,dil=2,ReLU)",
+      "Conv1d(6->4,k=5,pad=8,dil=4,ReLU)",
+      "score Conv1d(4->1,k=1,ReLU) -> score_single[65]",
+      "quality mean-pool(feat[4]) -> Linear(4->1,ReLU) -> quality_u8"
+    ],
+    "stage_b": [
+      "quality-weighted global consensus G[65] = normalize(sum_i quality_i * score_single_i)",
+      "zero-padded 3x3 spatial sum S3[i,65] over 4x4 score map",
+      "score_fused[i,l] = clamp(score_single + alpha(q_i)*(G-s) + beta*(S3/9 - s))",
+      "valid Logit: Linear(4->1) over [q_i, 3x3-neighbour mean q, |peak_single-peak_fused|*4, global mean q]"
+    ],
+    "readout": "argmax clamped 1..63; 5-tap clamped local window; nonnegative quadratic weights (s - min5)^2; fixed-point centroid in Q8; disp_q8 = 2*i_soft_q8 - 16384",
+    "target_peak": "i_mid = 32 + 0.5 * disp_px (trained Gaussian sigma=1.25, baseline 0.25, peak 0.90)",
+    "activation_exponents": {
+      "conv1": [
+        0,
+        2
+      ],
+      "conv2": [
+        2,
+        4
+      ],
+      "conv3": [
+        4,
+        4
+      ],
+      "score": [
+        4,
+        0
+      ],
+      "qual": [
+        4,
+        0
+      ],
+      "valid": [
+        0,
+        0
+      ]
+    },
+    "alpha_base": 4.112685203552246,
+    "alpha_slope": -5.809490203857422,
+    "beta_float": 0.43731001019477844,
+    "beta_q15": 1592
+  },
+  "quantization": {
+    "weights": "per-output-channel symmetric INT8 [-127,127], power-of-two scale 2^-ws",
+    "activations": "uint8 [0,255] grid with per-layer power-of-two range 2^e (pure ReLU/clamp)",
+    "requantization": "acc = sum(q_in * w_int) + bias_int; q_out = clamp(floor((acc + 2^(shift-1))/2^shift), 0, 255); shift = ws + e_out - e_in",
+    "readout": "integer-only quadratic centroid (no float, no expf)",
+    "qat": "straight-through estimator, exact integer-grid QAT forward",
+    "layers": {
+      "conv1": {
+        "weight_shape": [
+          6,
+          4,
+          7
+        ],
+        "weight_shift_ws": [
+          7,
+          7,
+          7,
+          7,
+          7,
+          7
+        ],
+        "requant_shift_eff": [
+          9,
+          9,
+          9,
+          9,
+          9,
+          9
+        ],
+        "in_exp": 0,
+        "out_exp": 2,
+        "weight_bytes": 168,
+        "bias_bytes": 24
+      },
+      "conv2": {
+        "weight_shape": [
+          6,
+          6,
+          7
+        ],
+        "weight_shift_ws": [
+          7,
+          7,
+          7,
+          7,
+          7,
+          7
+        ],
+        "requant_shift_eff": [
+          9,
+          9,
+          9,
+          9,
+          9,
+          9
+        ],
+        "in_exp": 2,
+        "out_exp": 4,
+        "weight_bytes": 252,
+        "bias_bytes": 24
+      },
+      "conv3": {
+        "weight_shape": [
+          4,
+          6,
+          5
+        ],
+        "weight_shift_ws": [
+          7,
+          7,
+          6,
+          7
+        ],
+        "requant_shift_eff": [
+          7,
+          7,
+          6,
+          7
+        ],
+        "in_exp": 4,
+        "out_exp": 4,
+        "weight_bytes": 120,
+        "bias_bytes": 16
+      },
+      "score": {
+        "weight_shape": [
+          1,
+          4,
+          1
+        ],
+        "weight_shift_ws": [
+          7
+        ],
+        "requant_shift_eff": [
+          3
+        ],
+        "in_exp": 4,
+        "out_exp": 0,
+        "weight_bytes": 4,
+        "bias_bytes": 4
+      },
+      "qual": {
+        "weight_shape": [
+          1,
+          4
+        ],
+        "weight_shift_ws": [
+          9
+        ],
+        "requant_shift_eff": [
+          5
+        ],
+        "in_exp": 4,
+        "out_exp": 0,
+        "weight_bytes": 4,
+        "bias_bytes": 4
+      },
+      "valid": {
+        "weight_shape": [
+          1,
+          4
+        ],
+        "weight_shift_ws": [
+          7
+        ],
+        "requant_shift_eff": [
+          7
+        ],
+        "in_exp": 0,
+        "out_exp": 0,
+        "weight_bytes": 4,
+        "bias_bytes": 4
+      }
+    }
+  },
+  "compute_and_size": {
+    "stage_a_per_window": 35364,
+    "stage_a_breakdown": {
+      "conv1": 10920,
+      "conv2": 16380,
+      "conv3": 7800,
+      "score": 260,
+      "qual": 4
+    },
+    "stage_a_16windows": 565824,
+    "stage_b_total": 3200,
+    "stage_b_breakdown": {
+      "quality_weights": 16,
+      "global_consensus": 1040,
+      "alpha_beta_mix": 2080,
+      "valid_fc": 64
+    },
+    "readout_total": 160,
+    "total_16windows": 569184,
+    "per_window_equiv": 35574.0,
+    "int8_weight_bytes": 552,
+    "int32_bias_bytes": 76,
+    "alpha_lut_bytes": 512,
+    "total_param_bytes": 1204,
+    "budget_checks": {
+      "stage_a_per_window_le_40000": true,
+      "total_16windows_le_640000": true,
+      "int8_weights_le_12KB": true
+    }
+  },
+  "parity_vectors": {
+    "file": "parity_vectors.bin",
+    "format": "magic Z8NPDPV1; 16 held-out real Z 8 4x4 frames (16 windows each); raw L/R i32; canonical q7 u8; Python exact-integer reference outputs (score_single, quality, score_fused, valid, disp_single_q8, disp_fused_q8)",
+    "frames": [
+      {
+        "source": "gen1",
+        "file_idx": 18,
+        "frame_idx": 0
+      },
+      {
+        "source": "gen1",
+        "file_idx": 19,
+        "frame_idx": 0
+      },
+      {
+        "source": "gen1",
+        "file_idx": 20,
+        "frame_idx": 0
+      },
+      {
+        "source": "gen1",
+        "file_idx": 21,
+        "frame_idx": 0
+      },
+      {
+        "source": "gen1",
+        "file_idx": 22,
+        "frame_idx": 0
+      },
+      {
+        "source": "gen1",
+        "file_idx": 23,
+        "frame_idx": 0
+      },
+      {
+        "source": "gen1",
+        "file_idx": 18,
+        "frame_idx": 2
+      },
+      {
+        "source": "gen1",
+        "file_idx": 18,
+        "frame_idx": 5
+      },
+      {
+        "source": "batch2",
+        "file_idx": 18,
+        "frame_idx": 0
+      },
+      {
+        "source": "batch2",
+        "file_idx": 19,
+        "frame_idx": 0
+      },
+      {
+        "source": "batch2",
+        "file_idx": 20,
+        "frame_idx": 0
+      },
+      {
+        "source": "batch2",
+        "file_idx": 21,
+        "frame_idx": 0
+      },
+      {
+        "source": "batch2",
+        "file_idx": 22,
+        "frame_idx": 0
+      },
+      {
+        "source": "batch2",
+        "file_idx": 23,
+        "frame_idx": 0
+      },
+      {
+        "source": "batch2",
+        "file_idx": 18,
+        "frame_idx": 2
+      },
+      {
+        "source": "batch2",
+        "file_idx": 18,
+        "frame_idx": 5
+      }
+    ]
+  },
+  "training": {
+    "resumed_from": "candidate_qat.pt",
+    "qat_finetune_steps": 1200,
+    "qat_last_losses": {
+      "map": 0.011375103145837784,
+      "readout": 0.6040021777153015,
+      "quality": 0.06357529759407043,
+      "fused_map": 0.011213598772883415,
+      "fused_readout": 1.7491849660873413,
+      "valid": 0.06813845038414001
+    },
+    "weight_sizes": {
+      "conv1": {
+        "weight_bytes": 168,
+        "bias_bytes": 24,
+        "shift_bytes": 6
+      },
+      "conv2": {
+        "weight_bytes": 252,
+        "bias_bytes": 24,
+        "shift_bytes": 6
+      },
+      "conv3": {
+        "weight_bytes": 120,
+        "bias_bytes": 16,
+        "shift_bytes": 4
+      },
+      "score": {
+        "weight_bytes": 4,
+        "bias_bytes": 4,
+        "shift_bytes": 1
+      },
+      "qual": {
+        "weight_bytes": 4,
+        "bias_bytes": 4,
+        "shift_bytes": 1
+      },
+      "valid": {
+        "weight_bytes": 4,
+        "bias_bytes": 4,
+        "shift_bytes": 1
+      },
+      "alpha_lut_q15_bytes": 512,
+      "total_weight_bytes": 552,
+      "total_bias_bytes": 76,
+      "total_shift_bytes": 531,
+      "total_param_bytes": 1159
+    }
+  },
+  "files": {
+    "weights_header": "z8_npd_weights_int8.h",
+    "eval_report": "eval_report.json",
+    "parity_vectors": "parity_vectors.bin",
+    "inference_api": "z8_npd_infer.h",
+    "scalar_kernel": "z8_npd_infer_scalar.c",
+    "neon_kernel": "z8_npd_infer_neon.c",
+    "parity_test": "test_npd_parity.c"
+  },
+  "kernel_verification": {
+    "empty_curve_zero_signal_gate": {
+      "rule": "if count(L_mask!=0) < 3 OR count(R_rev_mask!=0) < 3: quality_u8=0, valid_u8=0, score_single[65]=0 before Stage B fusion",
+      "diagnostic_file": "batch2/Z8NPD16.BIN",
+      "empty_curve_windows": 112,
+      "empty_windows_quality_u8_zero": 112,
+      "empty_windows_valid_u8_zero": 112,
+      "empty_windows_score_single_all_zero": 112,
+      "nonempty_curve_windows": 16,
+      "nonempty_windows_high_conf_ge128_both": 8
+    },
+    "parity": {
+      "x86_64_asan_ubsan": {
+        "log_file": "parity_test_x86.log",
+        "command": "gcc -O2 -std=c99 -Wall -Wextra -fsanitize=address,undefined -I. test_npd_parity.c z8_npd_infer_scalar.c -o test_npd_parity_x86 && ./test_npd_parity_x86 parity_vectors.bin",
+        "frames": 16,
+        "windows": 256,
+        "gated_windows": 27,
+        "normalization_max_abs_diff": 0,
+        "scalar_vs_python_max_abs_diff": 0,
+        "max_abs_diff": 0
+      },
+      "arm64_neon_qemu": {
+        "log_file": "parity_test_arm.log",
+        "command": "aarch64-linux-gnu-gcc -O3 -static -std=c99 -Wall -Wextra -I. test_npd_parity.c z8_npd_infer_scalar.c z8_npd_infer_neon.c -o test_npd_parity_arm && qemu-aarch64 ./test_npd_parity_arm parity_vectors.bin",
+        "frames": 16,
+        "windows": 256,
+        "gated_windows": 27,
+        "normalization_max_abs_diff": 0,
+        "scalar_vs_python_max_abs_diff": 0,
+        "neon_vs_python_max_abs_diff": 0,
+        "neon_vs_scalar_max_abs_diff": 0,
+        "max_abs_diff": 0
+      }
+    },
+    "neon_objdump_proof": {
+      "proof_file": "neon_objdump_proof.txt",
+      "static_widening_mac_instructions": {
+        "smlal": 154,
+        "smlal2": 60,
+        "umlal": 8,
+        "umlal2": 8
+      },
+      "neon_other_vector_instructions": {
+        "uzp1": 55,
+        "uzp2": 53,
+        "zip1": 24,
+        "zip2": 24,
+        "uxtl": 22,
+        "uxtl2": 20,
+        "sxtl": 10,
+        "sxtl2": 8,
+        "cmtst": 8,
+        "sshr": 10,
+        "movi": 44,
+        "dup": 66
+      },
+      "batch_layout": "[C, 65, 8] int16x8 packed, 2 Batch-8 passes = 16 windows"
+    },
+    "kernel_sizes_bytes": {
+      "neon_object": {
+        ".text": 13148,
+        ".rodata": 1664,
+        ".rodata.cst16": 64,
+        ".data": 0,
+        ".bss": 0,
+        ".text_plus_rodata_plus_bss": 14876,
+        "gnu_size_text_including_eh_frame": 15092
+      },
+      "scalar_object": {
+        ".text": 10860,
+        ".rodata": 1680,
+        ".rodata.cst16": 64,
+        ".data": 0,
+        ".bss": 0,
+        ".text_plus_rodata_plus_bss": 12604,
+        "gnu_size_text_including_eh_frame": 12820
+      },
+      "budget_check_under_20KB": true,
+      "model_int8_weights_bytes": 552,
+      "model_int32_bias_bytes": 76,
+      "alpha_and_beta_lut_bytes": 1024,
+      "manifest_total_param_bytes": 1204,
+      "note": "neon.o rodata 1728 B includes 552 B int8 weights + 76 B int32 biases + shift constants + 1024 B alpha/beta LUTs + NEON vector constants; .bss=0 (buffers on stack); total .text+.rodata+.bss = 14876 B < 20 KB"
+    },
+    "cortex_a53_estimate": {
+      "total_macs_16windows": 569184,
+      "stage_a_conv_macs": 565760,
+      "neon_4lane_mac_instructions_executed": 141440,
+      "estimated_ms_at_1p2GHz_optimistic_1instr_per_cycle": 0.118,
+      "estimated_ms_with_load_requant_overhead_2to3x": 0.24,
+      "estimated_range_ms": [
+        0.24,
+        0.4
+      ],
+      "assumptions": "Cortex-A53 1.2 GHz, one 4-lane widening NEON MAC per cycle ideal; adds vector load/store/requant and scalar Stage B/readout overhead (~3.2K MAC + 256 5-tap readouts) giving ~0.24-0.40 ms for 16 windows"
+    }
+  }
+}

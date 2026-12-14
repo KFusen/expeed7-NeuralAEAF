@@ -1,0 +1,39 @@
+# Proprietary firmware images & raw captures (NEVER commit)
+*.bin
+!neural_pdaf/parity/parity_vectors.bin
+*.bi
+*.BIN
+*.rar
+*.zip
+*.7z
+*.raw
+*.img
+
+# Build & audit artifacts
+build/
+build_*/
+dist/
+dist-*/
+host_out/
+*.o
+*.a
+*.elf
+*.out
+*.so
+*.dll
+*.exe
+
+# Python & training checkpoints
+__pycache__/
+*.py[cod]
+*.pt
+*.pth
+*.npy
+*.npz
+captures/
+
+# Logs & temp files
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

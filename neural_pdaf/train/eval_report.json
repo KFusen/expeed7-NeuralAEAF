@@ -1,0 +1,1939 @@
+{
+  "model": "Z8-NPDNet-v1",
+  "created_by": "train_and_eval.py",
+  "elapsed_eval_plus_train_sec": 5.166326999664307,
+  "dataset_split": {
+    "train_aug_pool": {
+      "files": 35,
+      "frames": 280,
+      "windows": 4480,
+      "gen1": "Z8NPD00..17.BIN (18 files)",
+      "batch2": "Z8NPD00..15.BIN + Z8NPD17.BIN (17 files)",
+      "clean_windows": 1778,
+      "filtered_pseudo_windows": 661
+    },
+    "held_out_test": {
+      "files": 12,
+      "frames": 96,
+      "windows": 1536,
+      "gen1": "Z8NPD18..23.BIN (6 files, positive regime)",
+      "batch2": "Z8NPD18..23.BIN (6 files, negative/zero/positive regime)"
+    },
+    "unseen_redbox_diagnostic": {
+      "file": "batch2/Z8NPD16.BIN (8 frames, 128 windows, all D==3, excluded from training)"
+    }
+  },
+  "compute_and_size": {
+    "stage_a_per_window": 35364,
+    "stage_a_breakdown": {
+      "conv1": 10920,
+      "conv2": 16380,
+      "conv3": 7800,
+      "score": 260,
+      "qual": 4
+    },
+    "stage_a_16windows": 565824,
+    "stage_b_total": 3200,
+    "stage_b_breakdown": {
+      "quality_weights": 16,
+      "global_consensus": 1040,
+      "alpha_beta_mix": 2080,
+      "valid_fc": 64
+    },
+    "readout_total": 160,
+    "total_16windows": 569184,
+    "per_window_equiv": 35574.0,
+    "int8_weight_bytes": 552,
+    "int32_bias_bytes": 76,
+    "alpha_lut_bytes": 512,
+    "total_param_bytes": 1204,
+    "budget_checks": {
+      "stage_a_per_window_le_40000": true,
+      "total_16windows_le_640000": true,
+      "int8_weights_le_12KB": true
+    }
+  },
+  "suite1_heldout_real_z8_clean": {
+    "gen1": {
+      "n_windows_total": 768,
+      "n_clean": 256,
+      "nikon_stock_rejection_rate": 0.6666666666666667,
+      "nikon_stock_rejection_rate_all_windows": 0.6666666666666667,
+      "methods": {
+        "nikon_stock_disparity_q8": {
+          "n": 256,
+          "mae_px": 0.0,
+          "rmse_px": 0.0,
+          "p95_px": 0.0,
+          "median_ae_px": 0.0,
+          "bias_px": 0.0,
+          "exact_sign_acc_nonzero": 1.0,
+          "near_zero_frac_abs_lt_0p5px": null,
+          "n_nonzero": 256,
+          "n_zero": 0,
+          "note": "reference label on accepted mode2/4 D<3 windows (MAE=0 by definition)",
+          "coverage_clean": 1.0
+        },
+        "classical_1valley_argmin": {
+          "n": 256,
+          "mae_px": 2.1134929052418743,
+          "rmse_px": 5.412516172608383,
+          "p95_px": 15.740441990649604,
+          "median_ae_px": 0.2581321022727252,
+          "bias_px": -0.055316891044505156,
+          "exact_sign_acc_nonzero": 0.953125,
+          "near_zero_frac_abs_lt_0p5px": null,
+          "n_nonzero": 256,
+          "n_zero": 0,
+          "n_valid_pred": 256
+        },
+        "z8npdnet16_single_int8": {
+          "n": 256,
+          "mae_px": 0.4909210205078125,
+          "rmse_px": 0.6217483333999391,
+          "p95_px": 1.189453125,
+          "median_ae_px": 0.421875,
+          "bias_px": 0.2161407470703125,
+          "exact_sign_acc_nonzero": 1.0,
+          "near_zero_frac_abs_lt_0p5px": null,
+          "n_nonzero": 256,
+          "n_zero": 0,
+          "mean_quality_u8": 220.1328125,
+          "mean_valid_u8": 191.9453125,
+          "valid_rate_u8_ge128": 1.0
+        },
+        "z8npdnet16_fused_int8": {
+          "n": 256,
+          "mae_px": 0.5023345947265625,
+          "rmse_px": 0.6484243092861336,
+          "p95_px": 1.3447265625,
+          "median_ae_px": 0.36328125,
+          "bias_px": 0.1576995849609375,
+          "exact_sign_acc_nonzero": 1.0,
+          "near_zero_frac_abs_lt_0p5px": null,
+          "n_nonzero": 256,
+          "n_zero": 0,
+          "mean_quality_u8": 220.1328125,
+          "mean_valid_u8": 191.9453125,
+          "valid_rate_u8_ge128": 1.0
+        }
+      }
+    },
+    "batch2": {
+      "n_windows_total": 768,
+      "n_clean": 517,
+      "nikon_stock_rejection_rate": 0.32682291666666663,
+      "nikon_stock_rejection_rate_all_windows": 0.32682291666666663,
+      "methods": {
+        "nikon_stock_disparity_q8": {
+          "n": 517,
+          "mae_px": 0.0,
+          "rmse_px": 0.0,
+          "p95_px": 0.0,
+          "median_ae_px": 0.0,
+          "bias_px": 0.0,
+          "exact_sign_acc_nonzero": 1.0,
+          "near_zero_frac_abs_lt_0p5px": null,
+          "n_nonzero": 517,
+          "n_zero": 0,
+          "note": "reference label on accepted mode2/4 D<3 windows (MAE=0 by definition)",
+          "coverage_clean": 1.0
+        },
+        "classical_1valley_argmin": {
+          "n": 517,
+          "mae_px": 0.36422264505265894,
+          "rmse_px": 1.6709521461089971,
+          "p95_px": 0.48461538461538395,
+          "median_ae_px": 0.12152777777777146,
+          "bias_px": 0.026531644485488795,
+          "exact_sign_acc_nonzero": 0.9903288201160542,
+          "near_zero_frac_abs_lt_0p5px": null,
+          "n_nonzero": 517,
+          "n_zero": 0,
+          "n_valid_pred": 517
+        },
+        "z8npdnet16_single_int8": {
+          "n": 517,
+          "mae_px": 0.2941852030947776,
+          "rmse_px": 0.3819637117161397,
+          "p95_px": 0.7625,
+          "median_ae_px": 0.24609375,
+          "bias_px": 0.15609888781431336,
+          "exact_sign_acc_nonzero": 0.9941972920696325,
+          "near_zero_frac_abs_lt_0p5px": null,
+          "n_nonzero": 517,
+          "n_zero": 0,
+          "mean_quality_u8": 225.13539651837525,
+          "mean_valid_u8": 195.86460348162475,
+          "valid_rate_u8_ge128": 1.0
+        },
+        "z8npdnet16_fused_int8": {
+          "n": 517,
+          "mae_px": 0.39391924564796904,
+          "rmse_px": 0.5271112378289858,
+          "p95_px": 0.9890625,
+          "median_ae_px": 0.3125,
+          "bias_px": 0.09928070599613152,
+          "exact_sign_acc_nonzero": 0.9903288201160542,
+          "near_zero_frac_abs_lt_0p5px": null,
+          "n_nonzero": 517,
+          "n_zero": 0,
+          "mean_quality_u8": 225.13539651837525,
+          "mean_valid_u8": 195.86460348162475,
+          "valid_rate_u8_ge128": 1.0
+        }
+      }
+    },
+    "combined": {
+      "n_windows_total": 1536,
+      "n_clean": 773,
+      "nikon_stock_rejection_rate": 0.49674479166666663,
+      "nikon_stock_rejection_rate_all_windows": 0.49674479166666663,
+      "methods": {
+        "nikon_stock_disparity_q8": {
+          "n": 773,
+          "mae_px": 0.0,
+          "rmse_px": 0.0,
+          "p95_px": 0.0,
+          "median_ae_px": 0.0,
+          "bias_px": 0.0,
+          "exact_sign_acc_nonzero": 1.0,
+          "near_zero_frac_abs_lt_0p5px": null,
+          "n_nonzero": 773,
+          "n_zero": 0,
+          "note": "reference label on accepted mode2/4 D<3 windows (MAE=0 by definition)",
+          "coverage_clean": 1.0
+        },
+        "classical_1valley_argmin": {
+          "n": 773,
+          "mae_px": 0.9435411270816877,
+          "rmse_px": 3.401375327412526,
+          "p95_px": 2.3223958333333257,
+          "median_ae_px": 0.15312500000000284,
+          "bias_px": -0.0005747269190111323,
+          "exact_sign_acc_nonzero": 0.9780077619663649,
+          "near_zero_frac_abs_lt_0p5px": null,
+          "n_nonzero": 773,
+          "n_zero": 0,
+          "n_valid_pred": 773
+        },
+        "z8npdnet16_single_int8": {
+          "n": 773,
+          "mae_px": 0.3593396264553687,
+          "rmse_px": 0.4749760649053063,
+          "p95_px": 1.0328125,
+          "median_ae_px": 0.27734375,
+          "bias_px": 0.17598338454075033,
+          "exact_sign_acc_nonzero": 0.9961190168175937,
+          "near_zero_frac_abs_lt_0p5px": null,
+          "n_nonzero": 773,
+          "n_zero": 0,
+          "mean_quality_u8": 223.47865459249675,
+          "mean_valid_u8": 194.5666235446313,
+          "valid_rate_u8_ge128": 1.0
+        },
+        "z8npdnet16_fused_int8": {
+          "n": 773,
+          "mae_px": 0.42982394081500647,
+          "rmse_px": 0.5701532448956976,
+          "p95_px": 1.2062499999999998,
+          "median_ae_px": 0.3359375,
+          "bias_px": 0.11862770860284605,
+          "exact_sign_acc_nonzero": 0.9935316946959897,
+          "near_zero_frac_abs_lt_0p5px": null,
+          "n_nonzero": 773,
+          "n_zero": 0,
+          "mean_quality_u8": 223.47865459249675,
+          "mean_valid_u8": 194.5666235446313,
+          "valid_rate_u8_ge128": 1.0
+        }
+      }
+    }
+  },
+  "suite2_heldout_real_z8_nikon_rejected_rescue": {
+    "gen1": {
+      "n_rejected": 512,
+      "n_rejected_with_ref": 464,
+      "frames_without_nikon_valid_reference": 3,
+      "rejected_breakdown": {
+        "mode2_D3": 171,
+        "mode0_D3": 341
+      },
+      "methods": {
+        "nikon_stock_disparity_q8": {
+          "coverage": 0.0,
+          "covered_count": 0,
+          "agreement_rate_lt2px": null,
+          "rescue_success_rate": null,
+          "note": "Nikon rejects all these windows (D==3 / mode 0 fallback)"
+        },
+        "classical_1valley_argmin": {
+          "coverage": 0.9870689655172413,
+          "covered_with_ref": 458,
+          "n_rejected_with_ref": 464,
+          "agreement_rate_lt2px": 0.24890829694323144,
+          "rescue_success_rate": 0.24568965517241378
+        },
+        "z8npdnet16_single_int8": {
+          "coverage": 0.4375,
+          "covered_with_ref": 203,
+          "n_rejected_with_ref": 464,
+          "agreement_rate_lt2px": 0.3054187192118227,
+          "rescue_success_rate": 0.1336206896551724,
+          "coverage_quality_u8_ge128": 0.5301724137931034,
+          "coverage_both_valid_and_quality": 0.4375,
+          "mean_quality_u8": 146.328125,
+          "mean_valid_u8": 133.736328125
+        },
+        "z8npdnet16_fused_int8": {
+          "coverage": 0.4375,
+          "covered_with_ref": 203,
+          "n_rejected_with_ref": 464,
+          "agreement_rate_lt2px": 0.47783251231527096,
+          "rescue_success_rate": 0.20905172413793102,
+          "coverage_quality_u8_ge128": 0.5301724137931034,
+          "coverage_both_valid_and_quality": 0.4375,
+          "mean_quality_u8": 146.328125,
+          "mean_valid_u8": 133.736328125
+        }
+      }
+    },
+    "batch2": {
+      "n_rejected": 251,
+      "n_rejected_with_ref": 251,
+      "frames_without_nikon_valid_reference": 0,
+      "rejected_breakdown": {
+        "mode0_D3": 156,
+        "mode2_D3": 95
+      },
+      "methods": {
+        "nikon_stock_disparity_q8": {
+          "coverage": 0.0,
+          "covered_count": 0,
+          "agreement_rate_lt2px": null,
+          "rescue_success_rate": null,
+          "note": "Nikon rejects all these windows (D==3 / mode 0 fallback)"
+        },
+        "classical_1valley_argmin": {
+          "coverage": 0.7609561752988048,
+          "covered_with_ref": 191,
+          "n_rejected_with_ref": 251,
+          "agreement_rate_lt2px": 0.5235602094240838,
+          "rescue_success_rate": 0.398406374501992
+        },
+        "z8npdnet16_single_int8": {
+          "coverage": 0.545816733067729,
+          "covered_with_ref": 137,
+          "n_rejected_with_ref": 251,
+          "agreement_rate_lt2px": 0.6715328467153284,
+          "rescue_success_rate": 0.3665338645418327,
+          "coverage_quality_u8_ge128": 0.5816733067729084,
+          "coverage_both_valid_and_quality": 0.545816733067729,
+          "mean_quality_u8": 127.44223107569721,
+          "mean_valid_u8": 114.34661354581674
+        },
+        "z8npdnet16_fused_int8": {
+          "coverage": 0.545816733067729,
+          "covered_with_ref": 137,
+          "n_rejected_with_ref": 251,
+          "agreement_rate_lt2px": 0.7956204379562044,
+          "rescue_success_rate": 0.4342629482071713,
+          "coverage_quality_u8_ge128": 0.5816733067729084,
+          "coverage_both_valid_and_quality": 0.545816733067729,
+          "mean_quality_u8": 127.44223107569721,
+          "mean_valid_u8": 114.34661354581674
+        }
+      }
+    },
+    "combined": {
+      "n_rejected": 763,
+      "n_rejected_with_ref": 715,
+      "frames_without_nikon_valid_reference": 3,
+      "rejected_breakdown": {
+        "mode2_D3": 266,
+        "mode0_D3": 497
+      },
+      "methods": {
+        "nikon_stock_disparity_q8": {
+          "coverage": 0.0,
+          "covered_count": 0,
+          "agreement_rate_lt2px": null,
+          "rescue_success_rate": null,
+          "note": "Nikon rejects all these windows (D==3 / mode 0 fallback)"
+        },
+        "classical_1valley_argmin": {
+          "coverage": 0.9076923076923077,
+          "covered_with_ref": 649,
+          "n_rejected_with_ref": 715,
+          "agreement_rate_lt2px": 0.32973805855161786,
+          "rescue_success_rate": 0.2993006993006993
+        },
+        "z8npdnet16_single_int8": {
+          "coverage": 0.4755244755244755,
+          "covered_with_ref": 340,
+          "n_rejected_with_ref": 715,
+          "agreement_rate_lt2px": 0.45294117647058824,
+          "rescue_success_rate": 0.2153846153846154,
+          "coverage_quality_u8_ge128": 0.5482517482517483,
+          "coverage_both_valid_and_quality": 0.4755244755244755,
+          "mean_quality_u8": 140.11533420707732,
+          "mean_valid_u8": 127.35779816513761
+        },
+        "z8npdnet16_fused_int8": {
+          "coverage": 0.4755244755244755,
+          "covered_with_ref": 340,
+          "n_rejected_with_ref": 715,
+          "agreement_rate_lt2px": 0.6058823529411764,
+          "rescue_success_rate": 0.2881118881118881,
+          "coverage_quality_u8_ge128": 0.5482517482517483,
+          "coverage_both_valid_and_quality": 0.4755244755244755,
+          "mean_quality_u8": 140.11533420707732,
+          "mean_valid_u8": 127.35779816513761
+        }
+      }
+    }
+  },
+  "suite3_real_curve_4x4_branch_occlusion_stress": {
+    "gen1": {
+      "n_frames": 32,
+      "n_windows": 512,
+      "n_occluded": 137,
+      "n_clean_frames_windows": 375,
+      "d_subj_range": [
+        7.2109375,
+        22.9296875
+      ],
+      "nikon_stock": {
+        "available": false,
+        "rejection_rate": 1.0,
+        "note": "synthetic blended double-valley curves are not hardware-produced; Nikon stock has no subject-consensus override"
+      },
+      "methods": {
+        "classical_1valley_argmin": {
+          "mae_occluded_px": 29.657941173920765,
+          "rmse_occluded_px": 30.709712956124413,
+          "median_ae_occluded_px": 27.462445211515025,
+          "p95_occluded_px": 44.10640857180129,
+          "branch_trap_rate": 0.39416058394160586,
+          "subject_recovery_rate_lt2px": 0.0
+        },
+        "z8npdnet16_single_int8": {
+          "mae_occluded_px": 4.405497591282181,
+          "rmse_occluded_px": 5.291295012874011,
+          "median_ae_occluded_px": 3.975619545940937,
+          "p95_occluded_px": 9.736506352997408,
+          "branch_trap_rate": 0.39416058394160586,
+          "subject_recovery_rate_lt2px": 0.20437956204379562,
+          "win_rate_vs_classical_1valley": 1.0
+        },
+        "z8npdnet16_fused_int8": {
+          "mae_occluded_px": 2.136919879910601,
+          "rmse_occluded_px": 2.7938190852562212,
+          "median_ae_occluded_px": 1.757737069259445,
+          "p95_occluded_px": 7.019008558042913,
+          "branch_trap_rate": 0.06569343065693431,
+          "subject_recovery_rate_lt2px": 0.6058394160583942,
+          "win_rate_vs_classical_1valley": 1.0
+        }
+      },
+      "fused_win_rate_vs_single": 0.9708029197080292,
+      "model_validity": {
+        "occluded_valid_rate_u8_ge128": 0.8175182481751825,
+        "clean_valid_rate_u8_ge128": 1.0,
+        "occluded_detection_true_positive": 0.18248175182481752,
+        "clean_detection_true_negative": 1.0,
+        "validity_accuracy_at_128": 0.78125,
+        "mean_quality_u8_occluded": 146.45985401459853,
+        "mean_quality_u8_clean": 219.89333333333335
+      }
+    },
+    "batch2": {
+      "n_frames": 32,
+      "n_windows": 512,
+      "n_occluded": 153,
+      "n_clean_frames_windows": 359,
+      "d_subj_range": [
+        -16.69921875,
+        3.58203125
+      ],
+      "nikon_stock": {
+        "available": false,
+        "rejection_rate": 1.0,
+        "note": "synthetic blended double-valley curves are not hardware-produced; Nikon stock has no subject-consensus override"
+      },
+      "methods": {
+        "classical_1valley_argmin": {
+          "mae_occluded_px": 25.61995695630093,
+          "rmse_occluded_px": 26.126436324540904,
+          "median_ae_occluded_px": 23.21630169759306,
+          "p95_occluded_px": 35.729957951977894,
+          "branch_trap_rate": 0.43137254901960786,
+          "subject_recovery_rate_lt2px": 0.0
+        },
+        "z8npdnet16_single_int8": {
+          "mae_occluded_px": 4.731842958902539,
+          "rmse_occluded_px": 5.074326545038163,
+          "median_ae_occluded_px": 4.6961634677592095,
+          "p95_occluded_px": 8.044658796301459,
+          "branch_trap_rate": 0.4444444444444444,
+          "subject_recovery_rate_lt2px": 0.0457516339869281,
+          "win_rate_vs_classical_1valley": 1.0
+        },
+        "z8npdnet16_fused_int8": {
+          "mae_occluded_px": 2.8336097072685518,
+          "rmse_occluded_px": 3.3220552239639125,
+          "median_ae_occluded_px": 2.3048932283922774,
+          "p95_occluded_px": 6.79934629630146,
+          "branch_trap_rate": 0.0784313725490196,
+          "subject_recovery_rate_lt2px": 0.39869281045751637,
+          "win_rate_vs_classical_1valley": 1.0
+        }
+      },
+      "fused_win_rate_vs_single": 0.9934640522875817,
+      "model_validity": {
+        "occluded_valid_rate_u8_ge128": 0.7581699346405228,
+        "clean_valid_rate_u8_ge128": 1.0,
+        "occluded_detection_true_positive": 0.24183006535947713,
+        "clean_detection_true_negative": 1.0,
+        "validity_accuracy_at_128": 0.7734375,
+        "mean_quality_u8_occluded": 144.7058823529412,
+        "mean_quality_u8_clean": 224.7799442896936
+      }
+    },
+    "combined": {
+      "n_frames": 64,
+      "n_windows": 1024,
+      "n_occluded": 301,
+      "n_clean_frames_windows": 723,
+      "d_subj_range": [
+        -16.69921875,
+        22.9296875
+      ],
+      "nikon_stock": {
+        "available": false,
+        "rejection_rate": 1.0,
+        "note": "synthetic blended double-valley curves are not hardware-produced; Nikon stock has no subject-consensus override"
+      },
+      "methods": {
+        "classical_1valley_argmin": {
+          "mae_occluded_px": 28.56168925121205,
+          "rmse_occluded_px": 29.258973741069415,
+          "median_ae_occluded_px": 28.28235519835738,
+          "p95_occluded_px": 39.207364742940335,
+          "branch_trap_rate": 0.5681063122923588,
+          "subject_recovery_rate_lt2px": 0.0
+        },
+        "z8npdnet16_single_int8": {
+          "mae_occluded_px": 4.901768864709419,
+          "rmse_occluded_px": 5.431915190355668,
+          "median_ae_occluded_px": 4.391316495772635,
+          "p95_occluded_px": 9.017923237219158,
+          "branch_trap_rate": 0.5282392026578073,
+          "subject_recovery_rate_lt2px": 0.08970099667774087,
+          "win_rate_vs_classical_1valley": 1.0
+        },
+        "z8npdnet16_fused_int8": {
+          "mae_occluded_px": 3.009949927832343,
+          "rmse_occluded_px": 3.6647017354456075,
+          "median_ae_occluded_px": 2.199475776413731,
+          "p95_occluded_px": 7.421394065673365,
+          "branch_trap_rate": 0.11295681063122924,
+          "subject_recovery_rate_lt2px": 0.43521594684385384,
+          "win_rate_vs_classical_1valley": 1.0
+        }
+      },
+      "fused_win_rate_vs_single": 0.9966777408637874,
+      "model_validity": {
+        "occluded_valid_rate_u8_ge128": 0.7375415282392026,
+        "clean_valid_rate_u8_ge128": 1.0,
+        "occluded_detection_true_positive": 0.26245847176079734,
+        "clean_detection_true_negative": 1.0,
+        "validity_accuracy_at_128": 0.783203125,
+        "mean_quality_u8_occluded": 146.14950166112956,
+        "mean_quality_u8_clean": 223.62517289073307
+      }
+    }
+  },
+  "suite4_low_light_high_noise_stress": {
+    "gen1": {
+      "levels": {
+        "0.0": {
+          "n_windows": 256,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 256,
+              "mae_px": 2.1134929052418743,
+              "rmse_px": 5.412516172608383,
+              "p95_px": 15.740441990649604,
+              "median_ae_px": 0.2581321022727252,
+              "bias_px": -0.055316891044505156
+            },
+            "z8npdnet16_single_int8": {
+              "n": 256,
+              "mae_px": 0.4909210205078125,
+              "rmse_px": 0.6217483333999391,
+              "p95_px": 1.189453125,
+              "median_ae_px": 0.421875,
+              "bias_px": 0.2161407470703125
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 256,
+              "mae_px": 0.5023345947265625,
+              "rmse_px": 0.6484243092861336,
+              "p95_px": 1.3447265625,
+              "median_ae_px": 0.36328125,
+              "bias_px": 0.1576995849609375
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.02": {
+          "n_windows": 256,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 256,
+              "mae_px": 2.3698656905942355,
+              "rmse_px": 5.356804391965946,
+              "p95_px": 15.581763608870967,
+              "median_ae_px": 0.7064062500000006,
+              "bias_px": -0.2760458741000812
+            },
+            "z8npdnet16_single_int8": {
+              "n": 256,
+              "mae_px": 0.5044097900390625,
+              "rmse_px": 0.6371904276003707,
+              "p95_px": 1.25,
+              "median_ae_px": 0.427734375,
+              "bias_px": 0.2079925537109375
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 256,
+              "mae_px": 0.5045013427734375,
+              "rmse_px": 0.6517155986555134,
+              "p95_px": 1.35546875,
+              "median_ae_px": 0.390625,
+              "bias_px": 0.1357269287109375
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.05": {
+          "n_windows": 256,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 256,
+              "mae_px": 3.103654560707609,
+              "rmse_px": 5.9200561691655595,
+              "p95_px": 15.736533479041222,
+              "median_ae_px": 1.237440814393942,
+              "bias_px": -0.01736575455233036
+            },
+            "z8npdnet16_single_int8": {
+              "n": 256,
+              "mae_px": 0.5030670166015625,
+              "rmse_px": 0.6429513235963612,
+              "p95_px": 1.248046875,
+              "median_ae_px": 0.400390625,
+              "bias_px": 0.2231292724609375
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 256,
+              "mae_px": 0.5060882568359375,
+              "rmse_px": 0.6566117969654636,
+              "p95_px": 1.357421875,
+              "median_ae_px": 0.39453125,
+              "bias_px": 0.1323089599609375
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.1": {
+          "n_windows": 256,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 256,
+              "mae_px": 3.5860370047347327,
+              "rmse_px": 6.206087263805967,
+              "p95_px": 16.837001283393146,
+              "median_ae_px": 1.6849639423076965,
+              "bias_px": -0.3268282039735761
+            },
+            "z8npdnet16_single_int8": {
+              "n": 256,
+              "mae_px": 0.5719451904296875,
+              "rmse_px": 0.7174301052940337,
+              "p95_px": 1.3369140625,
+              "median_ae_px": 0.486328125,
+              "bias_px": 0.2062530517578125
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 256,
+              "mae_px": 0.5588531494140625,
+              "rmse_px": 0.7150407113309187,
+              "p95_px": 1.4853515625,
+              "median_ae_px": 0.45703125,
+              "bias_px": 0.1373748779296875
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.2": {
+          "n_windows": 256,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 256,
+              "mae_px": 5.524522217828203,
+              "rmse_px": 8.262262795945643,
+              "p95_px": 19.424945414847162,
+              "median_ae_px": 3.0689632169984264,
+              "bias_px": -0.40472691525705723
+            },
+            "z8npdnet16_single_int8": {
+              "n": 256,
+              "mae_px": 1.2035369873046875,
+              "rmse_px": 4.042901087392835,
+              "p95_px": 2.306640625,
+              "median_ae_px": 0.650390625,
+              "bias_px": -0.1515960693359375
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 256,
+              "mae_px": 0.7557525634765625,
+              "rmse_px": 0.9892196421964915,
+              "p95_px": 2.078125,
+              "median_ae_px": 0.59765625,
+              "bias_px": 0.1678009033203125
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.3": {
+          "n_windows": 256,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 256,
+              "mae_px": 7.3761200911094935,
+              "rmse_px": 10.498177491445533,
+              "p95_px": 21.26409995719178,
+              "median_ae_px": 4.223365651427066,
+              "bias_px": -1.9555183426859724
+            },
+            "z8npdnet16_single_int8": {
+              "n": 256,
+              "mae_px": 1.9452667236328125,
+              "rmse_px": 5.886223365276264,
+              "p95_px": 3.2451171875,
+              "median_ae_px": 0.869140625,
+              "bias_px": -0.6002960205078125
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 256,
+              "mae_px": 0.9329681396484375,
+              "rmse_px": 1.1931846728022393,
+              "p95_px": 2.0791015625,
+              "median_ae_px": 0.78125,
+              "bias_px": 0.2843780517578125
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        }
+      },
+      "mean_mae_across_noise_levels": {
+        "classical_1valley_argmin": 4.012282078369357,
+        "z8npdnet16_single_int8": 0.8698577880859375,
+        "z8npdnet16_fused_int8": 0.6267496744791666
+      }
+    },
+    "batch2": {
+      "levels": {
+        "0.0": {
+          "n_windows": 517,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 517,
+              "mae_px": 0.36422264505265894,
+              "rmse_px": 1.6709521461089971,
+              "p95_px": 0.48461538461538395,
+              "median_ae_px": 0.12152777777777146,
+              "bias_px": 0.026531644485488795
+            },
+            "z8npdnet16_single_int8": {
+              "n": 517,
+              "mae_px": 0.2941852030947776,
+              "rmse_px": 0.3819637117161397,
+              "p95_px": 0.7625,
+              "median_ae_px": 0.24609375,
+              "bias_px": 0.15609888781431336
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 517,
+              "mae_px": 0.39391924564796904,
+              "rmse_px": 0.5271112378289858,
+              "p95_px": 0.9890625,
+              "median_ae_px": 0.3125,
+              "bias_px": 0.09928070599613152
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.02": {
+          "n_windows": 517,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 517,
+              "mae_px": 0.6361660997243709,
+              "rmse_px": 1.7665200213556762,
+              "p95_px": 1.3883491847826093,
+              "median_ae_px": 0.328125,
+              "bias_px": 0.0908454447280355
+            },
+            "z8npdnet16_single_int8": {
+              "n": 517,
+              "mae_px": 0.304415498065764,
+              "rmse_px": 0.39551572948666314,
+              "p95_px": 0.78203125,
+              "median_ae_px": 0.25,
+              "bias_px": 0.14121433752417795
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 517,
+              "mae_px": 0.39750060444874274,
+              "rmse_px": 0.5354933611426785,
+              "p95_px": 1.06640625,
+              "median_ae_px": 0.29296875,
+              "bias_px": 0.08796240328820117
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.05": {
+          "n_windows": 517,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 517,
+              "mae_px": 1.0625911484131816,
+              "rmse_px": 2.0538428175093184,
+              "p95_px": 2.3878573158914733,
+              "median_ae_px": 0.689226017441861,
+              "bias_px": -0.1037916415251971
+            },
+            "z8npdnet16_single_int8": {
+              "n": 517,
+              "mae_px": 0.3928916827852998,
+              "rmse_px": 1.6466443234230363,
+              "p95_px": 0.875,
+              "median_ae_px": 0.26953125,
+              "bias_px": 0.07690099129593811
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 517,
+              "mae_px": 0.4094838007736944,
+              "rmse_px": 0.6426965408008137,
+              "p95_px": 1.00859375,
+              "median_ae_px": 0.30859375,
+              "bias_px": 0.08957930367504835
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.1": {
+          "n_windows": 517,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 517,
+              "mae_px": 1.6566512577691677,
+              "rmse_px": 2.6244527464203036,
+              "p95_px": 4.072271148989897,
+              "median_ae_px": 1.1935416666666683,
+              "bias_px": -0.2623048350354918
+            },
+            "z8npdnet16_single_int8": {
+              "n": 517,
+              "mae_px": 0.4525054400386847,
+              "rmse_px": 0.563962679685245,
+              "p95_px": 1.046875,
+              "median_ae_px": 0.3828125,
+              "bias_px": 0.1747007978723404
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 517,
+              "mae_px": 0.4943484042553192,
+              "rmse_px": 0.6428525658131513,
+              "p95_px": 1.2796874999999999,
+              "median_ae_px": 0.38671875,
+              "bias_px": 0.12395732591876209
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.2": {
+          "n_windows": 517,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 517,
+              "mae_px": 2.352953815439716,
+              "rmse_px": 3.5599497468403345,
+              "p95_px": 5.91075148809524,
+              "median_ae_px": 1.7082331730769198,
+              "bias_px": 0.00035179528266735975
+            },
+            "z8npdnet16_single_int8": {
+              "n": 517,
+              "mae_px": 1.0303433268858802,
+              "rmse_px": 3.7273237884734094,
+              "p95_px": 1.7132812499999996,
+              "median_ae_px": 0.5546875,
+              "bias_px": -0.04450253868471954
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 517,
+              "mae_px": 0.6640625,
+              "rmse_px": 0.8894417279689545,
+              "p95_px": 1.5476562499999995,
+              "median_ae_px": 0.53125,
+              "bias_px": 0.2218477998065764
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.3": {
+          "n_windows": 517,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 517,
+              "mae_px": 3.3412243024964656,
+              "rmse_px": 5.115988616530811,
+              "p95_px": 9.970783840702442,
+              "median_ae_px": 2.0229279891304373,
+              "bias_px": -0.3027627972400196
+            },
+            "z8npdnet16_single_int8": {
+              "n": 517,
+              "mae_px": 1.4436200435203095,
+              "rmse_px": 4.652061808115125,
+              "p95_px": 2.5601562499999995,
+              "median_ae_px": 0.73828125,
+              "bias_px": -0.1764536992263056
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 517,
+              "mae_px": 1.0087040618955512,
+              "rmse_px": 2.8624265500394803,
+              "p95_px": 2.0515624999999993,
+              "median_ae_px": 0.66796875,
+              "bias_px": 0.14680548839458413
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        }
+      },
+      "mean_mae_across_noise_levels": {
+        "classical_1valley_argmin": 1.5689682114825934,
+        "z8npdnet16_single_int8": 0.6529935323984527,
+        "z8npdnet16_fused_int8": 0.5613364361702128
+      }
+    },
+    "combined": {
+      "levels": {
+        "0.0": {
+          "n_windows": 773,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 773,
+              "mae_px": 0.9435411270816877,
+              "rmse_px": 3.401375327412526,
+              "p95_px": 2.3223958333333257,
+              "median_ae_px": 0.15312500000000284,
+              "bias_px": -0.0005747269190111323
+            },
+            "z8npdnet16_single_int8": {
+              "n": 773,
+              "mae_px": 0.3593396264553687,
+              "rmse_px": 0.4749760649053063,
+              "p95_px": 1.0328125,
+              "median_ae_px": 0.27734375,
+              "bias_px": 0.17598338454075033
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 773,
+              "mae_px": 0.42982394081500647,
+              "rmse_px": 0.5701532448956976,
+              "p95_px": 1.2062499999999998,
+              "median_ae_px": 0.3359375,
+              "bias_px": 0.11862770860284605
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.02": {
+          "n_windows": 773,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 773,
+              "mae_px": 1.2103279305945975,
+              "rmse_px": 3.404463438279125,
+              "p95_px": 2.7276116071428556,
+              "median_ae_px": 0.42361111111111427,
+              "bias_px": -0.030660606526813006
+            },
+            "z8npdnet16_single_int8": {
+              "n": 773,
+              "mae_px": 0.3706490540103493,
+              "rmse_px": 0.48896580409754686,
+              "p95_px": 0.9937499999999999,
+              "median_ae_px": 0.28125,
+              "bias_px": 0.16332976228978008
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 773,
+              "mae_px": 0.43293681274256146,
+              "rmse_px": 0.5765839065543289,
+              "p95_px": 1.1593749999999998,
+              "median_ae_px": 0.3359375,
+              "bias_px": 0.1037809265847348
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.05": {
+          "n_windows": 773,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 773,
+              "mae_px": 1.738544878746136,
+              "rmse_px": 3.7984293081788105,
+              "p95_px": 4.6801946271929715,
+              "median_ae_px": 0.866038602941174,
+              "bias_px": -0.07516935554194498
+            },
+            "z8npdnet16_single_int8": {
+              "n": 773,
+              "mae_px": 0.4293792448253558,
+              "rmse_px": 1.3965583836115318,
+              "p95_px": 1.1281249999999998,
+              "median_ae_px": 0.296875,
+              "bias_px": 0.12532846862871927
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 773,
+              "mae_px": 0.44147699708926263,
+              "rmse_px": 0.6473380854755024,
+              "p95_px": 1.12265625,
+              "median_ae_px": 0.3359375,
+              "bias_px": 0.10373039294954722
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.1": {
+          "n_windows": 773,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 773,
+              "mae_px": 2.2956198880708296,
+              "rmse_px": 4.166791151870433,
+              "p95_px": 6.610156249999994,
+              "median_ae_px": 1.3496875000000017,
+              "bias_px": -0.28367350573167494
+            },
+            "z8npdnet16_single_int8": {
+              "n": 773,
+              "mae_px": 0.49206116591203103,
+              "rmse_px": 0.6190158206452548,
+              "p95_px": 1.2242187499999995,
+              "median_ae_px": 0.4296875,
+              "bias_px": 0.1851501859637775
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 773,
+              "mae_px": 0.5157109071798189,
+              "rmse_px": 0.6676246484756033,
+              "p95_px": 1.3820312499999998,
+              "median_ae_px": 0.41015625,
+              "bias_px": 0.1284009136481242
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.2": {
+          "n_windows": 773,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 773,
+              "mae_px": 3.4033050586628106,
+              "rmse_px": 5.575299290464145,
+              "p95_px": 15.68549621669714,
+              "median_ae_px": 2.060877403846156,
+              "bias_px": -0.13380105063993225
+            },
+            "z8npdnet16_single_int8": {
+              "n": 773,
+              "mae_px": 1.0877011238680465,
+              "rmse_px": 3.834713091253597,
+              "p95_px": 1.8882812499999995,
+              "median_ae_px": 0.57421875,
+              "bias_px": -0.0799694776843467
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 773,
+              "mae_px": 0.6944281613842174,
+              "rmse_px": 0.9236803557172091,
+              "p95_px": 1.73984375,
+              "median_ae_px": 0.55859375,
+              "bias_px": 0.20394869825355758
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        },
+        "0.3": {
+          "n_windows": 773,
+          "methods": {
+            "classical_1valley_argmin": {
+              "n": 773,
+              "mae_px": 4.6774899194239365,
+              "rmse_px": 7.3488054294521,
+              "p95_px": 18.910560213414634,
+              "median_ae_px": 2.4988839285714306,
+              "bias_px": -0.8501178032350569
+            },
+            "z8npdnet16_single_int8": {
+              "n": 773,
+              "mae_px": 1.6097540022639067,
+              "rmse_px": 5.094011425410342,
+              "p95_px": 2.7296875,
+              "median_ae_px": 0.78515625,
+              "bias_px": -0.31682062580853815
+            },
+            "z8npdnet16_fused_int8": {
+              "n": 773,
+              "mae_px": 0.983622048835705,
+              "rmse_px": 2.4395662374087634,
+              "p95_px": 2.0843749999999988,
+              "median_ae_px": 0.69921875,
+              "bias_px": 0.19236638906856404
+            }
+          },
+          "nikon_stock": {
+            "available": false,
+            "note": "hardware curve noise stress is synthetic; Nikon labels are the clean reference"
+          }
+        }
+      },
+      "mean_mae_across_noise_levels": {
+        "classical_1valley_argmin": 2.378138133763333,
+        "z8npdnet16_single_int8": 0.7248140362225097,
+        "z8npdnet16_fused_int8": 0.5829998113410952
+      }
+    }
+  },
+  "suite5_shifted_real_curve_symmetry_minus32_plus32": {
+    "gen1": {
+      "n_source_clean_windows": 773,
+      "n_frames_used": 48,
+      "dropped_remainder_windows": 5,
+      "target_grid": [
+        -32.0,
+        -28.0,
+        -24.0,
+        -20.0,
+        -16.0,
+        -12.0,
+        -8.0,
+        -4.0,
+        0.0,
+        4.0,
+        8.0,
+        12.0,
+        16.0,
+        20.0,
+        24.0,
+        28.0,
+        32.0
+      ],
+      "methods": {
+        "classical_1valley_argmin": {
+          "negative": {
+            "n": 2048,
+            "mae_px": 2.085637179469683,
+            "rmse_px": 5.284862554453783,
+            "p95_px": 14.9375,
+            "median_ae_px": 0.25,
+            "bias_px": 0.35502174708784323,
+            "sign_acc_nonzero": 0.9716796875
+          },
+          "zero": {
+            "n": 256,
+            "mae_px": 2.085637179469683,
+            "rmse_px": 5.284862554453783,
+            "p95_px": 14.925319881889767,
+            "median_ae_px": 0.25,
+            "bias_px": 0.35502174708784245,
+            "sign_acc_nonzero": null
+          },
+          "positive": {
+            "n": 2048,
+            "mae_px": 2.085637179469682,
+            "rmse_px": 5.284862554453783,
+            "p95_px": 14.9375,
+            "median_ae_px": 0.25,
+            "bias_px": 0.35502174708784306,
+            "sign_acc_nonzero": 0.98046875
+          },
+          "all": {
+            "n": 4352,
+            "mae_px": 2.085637179469683,
+            "rmse_px": 5.284862554453783,
+            "p95_px": 14.9375,
+            "median_ae_px": 0.25,
+            "bias_px": 0.35502174708784306
+          },
+          "symmetry_max_abs_bin_bias_px": 0.35502174708784323
+        },
+        "z8npdnet16_single_int8": {
+          "negative": {
+            "n": 2048,
+            "mae_px": 0.456146240234375,
+            "rmse_px": 0.5974181455144335,
+            "p95_px": 1.15625,
+            "median_ae_px": 0.3515625,
+            "bias_px": -0.09795379638671875,
+            "sign_acc_nonzero": 1.0
+          },
+          "zero": {
+            "n": 256,
+            "mae_px": 0.456085205078125,
+            "rmse_px": 0.597090110163576,
+            "p95_px": 1.150390625,
+            "median_ae_px": 0.35546875,
+            "bias_px": -0.101654052734375,
+            "sign_acc_nonzero": null
+          },
+          "positive": {
+            "n": 2048,
+            "mae_px": 0.4566497802734375,
+            "rmse_px": 0.5979695714302491,
+            "p95_px": 1.15625,
+            "median_ae_px": 0.3515625,
+            "bias_px": -0.1052398681640625,
+            "sign_acc_nonzero": 1.0
+          },
+          "all": {
+            "n": 4352,
+            "mae_px": 0.45637960994944854,
+            "rmse_px": 0.5976584206042679,
+            "p95_px": 1.15625,
+            "median_ae_px": 0.3515625,
+            "bias_px": -0.10160019818474264
+          },
+          "symmetry_max_abs_bin_bias_px": 0.1052398681640625
+        },
+        "z8npdnet16_fused_int8": {
+          "negative": {
+            "n": 2048,
+            "mae_px": 0.3306846618652344,
+            "rmse_px": 0.43555375166455124,
+            "p95_px": 0.8722656249999989,
+            "median_ae_px": 0.2578125,
+            "bias_px": -0.10564041137695312,
+            "sign_acc_nonzero": 1.0
+          },
+          "zero": {
+            "n": 256,
+            "mae_px": 0.337860107421875,
+            "rmse_px": 0.44313964776497333,
+            "p95_px": 0.876953125,
+            "median_ae_px": 0.2734375,
+            "bias_px": -0.111663818359375,
+            "sign_acc_nonzero": null
+          },
+          "positive": {
+            "n": 2048,
+            "mae_px": 0.3399925231933594,
+            "rmse_px": 0.44734194574981545,
+            "p95_px": 0.9035156249999989,
+            "median_ae_px": 0.265625,
+            "bias_px": -0.11413192749023438,
+            "sign_acc_nonzero": 1.0
+          },
+          "all": {
+            "n": 4352,
+            "mae_px": 0.33548691693474264,
+            "rmse_px": 0.4415845694469244,
+            "p95_px": 0.8828125,
+            "median_ae_px": 0.265625,
+            "bias_px": -0.10999073701746323
+          },
+          "symmetry_max_abs_bin_bias_px": 0.11413192749023438
+        }
+      },
+      "nikon_stock": {
+        "available": false,
+        "note": "synthetic shifted real curves; target disparity is the physical reference"
+      }
+    },
+    "batch2": {
+      "n_source_clean_windows": 773,
+      "n_frames_used": 48,
+      "dropped_remainder_windows": 5,
+      "target_grid": [
+        -32.0,
+        -28.0,
+        -24.0,
+        -20.0,
+        -16.0,
+        -12.0,
+        -8.0,
+        -4.0,
+        0.0,
+        4.0,
+        8.0,
+        12.0,
+        16.0,
+        20.0,
+        24.0,
+        28.0,
+        32.0
+      ],
+      "methods": {
+        "classical_1valley_argmin": {
+          "negative": {
+            "n": 4096,
+            "mae_px": 0.3381664911075829,
+            "rmse_px": 1.6007462115266424,
+            "p95_px": 0.45454545454545325,
+            "median_ae_px": 0.11111111111111427,
+            "bias_px": 0.06466155727910203,
+            "sign_acc_nonzero": 0.996337890625
+          },
+          "zero": {
+            "n": 512,
+            "mae_px": 0.33815835308674913,
+            "rmse_px": 1.600666816111191,
+            "p95_px": 0.45454545454545325,
+            "median_ae_px": 0.11111111111111427,
+            "bias_px": 0.06466969529993481,
+            "sign_acc_nonzero": null
+          },
+          "positive": {
+            "n": 4096,
+            "mae_px": 0.3381583530867488,
+            "rmse_px": 1.6006668161111908,
+            "p95_px": 0.45454545454545325,
+            "median_ae_px": 0.11111111111111427,
+            "bias_px": 0.06466969529993515,
+            "sign_acc_nonzero": 0.99853515625
+          },
+          "all": {
+            "n": 8704,
+            "mae_px": 0.3381621827436119,
+            "rmse_px": 1.60070417915019,
+            "p95_px": 0.45454545454545325,
+            "median_ae_px": 0.11111111111111427,
+            "bias_px": 0.06466586564307247
+          },
+          "symmetry_max_abs_bin_bias_px": 0.06466969529993515
+        },
+        "z8npdnet16_single_int8": {
+          "negative": {
+            "n": 4096,
+            "mae_px": 0.2348785400390625,
+            "rmse_px": 0.3365624846278677,
+            "p95_px": 0.65625,
+            "median_ae_px": 0.171875,
+            "bias_px": -0.0169830322265625,
+            "sign_acc_nonzero": 1.0
+          },
+          "zero": {
+            "n": 512,
+            "mae_px": 0.2352142333984375,
+            "rmse_px": 0.3386868483457405,
+            "p95_px": 0.6519531249999999,
+            "median_ae_px": 0.171875,
+            "bias_px": -0.0173187255859375,
+            "sign_acc_nonzero": null
+          },
+          "positive": {
+            "n": 4096,
+            "mae_px": 0.2352142333984375,
+            "rmse_px": 0.3386868483457405,
+            "p95_px": 0.65625,
+            "median_ae_px": 0.171875,
+            "bias_px": -0.0173187255859375,
+            "sign_acc_nonzero": 1.0
+          },
+          "all": {
+            "n": 8704,
+            "mae_px": 0.23505626005284927,
+            "rmse_px": 0.33768881251412564,
+            "p95_px": 0.65625,
+            "median_ae_px": 0.171875,
+            "bias_px": -0.017160752240349266
+          },
+          "symmetry_max_abs_bin_bias_px": 0.0173187255859375
+        },
+        "z8npdnet16_fused_int8": {
+          "negative": {
+            "n": 4096,
+            "mae_px": 0.18108177185058594,
+            "rmse_px": 0.25531124777702746,
+            "p95_px": 0.4921875,
+            "median_ae_px": 0.1328125,
+            "bias_px": -0.017824172973632812,
+            "sign_acc_nonzero": 1.0
+          },
+          "zero": {
+            "n": 512,
+            "mae_px": 0.1863861083984375,
+            "rmse_px": 0.26597460011702184,
+            "p95_px": 0.4921875,
+            "median_ae_px": 0.1328125,
+            "bias_px": -0.0184783935546875,
+            "sign_acc_nonzero": null
+          },
+          "positive": {
+            "n": 4096,
+            "mae_px": 0.18243789672851562,
+            "rmse_px": 0.2601865069232712,
+            "p95_px": 0.4921875,
+            "median_ae_px": 0.1328125,
+            "bias_px": -0.018085479736328125,
+            "sign_acc_nonzero": 1.0
+          },
+          "all": {
+            "n": 8704,
+            "mae_px": 0.18203196806066177,
+            "rmse_px": 0.2582508243729886,
+            "p95_px": 0.4921875,
+            "median_ae_px": 0.1328125,
+            "bias_px": -0.01798562442555147
+          },
+          "symmetry_max_abs_bin_bias_px": 0.0184783935546875
+        }
+      },
+      "nikon_stock": {
+        "available": false,
+        "note": "synthetic shifted real curves; target disparity is the physical reference"
+      }
+    },
+    "combined": {
+      "n_source_clean_windows": 773,
+      "n_frames_used": 48,
+      "dropped_remainder_windows": 5,
+      "target_grid": [
+        -32.0,
+        -28.0,
+        -24.0,
+        -20.0,
+        -16.0,
+        -12.0,
+        -8.0,
+        -4.0,
+        0.0,
+        4.0,
+        8.0,
+        12.0,
+        16.0,
+        20.0,
+        24.0,
+        28.0,
+        32.0
+      ],
+      "methods": {
+        "classical_1valley_argmin": {
+          "negative": {
+            "n": 6144,
+            "mae_px": 0.9206567205616162,
+            "rmse_px": 3.3193648532463538,
+            "p95_px": 3.0,
+            "median_ae_px": 0.1428571428571459,
+            "bias_px": 0.16144828721534907,
+            "sign_acc_nonzero": 0.9881184895833334
+          },
+          "zero": {
+            "n": 768,
+            "mae_px": 0.9206512952143936,
+            "rmse_px": 3.3193393284340407,
+            "p95_px": 2.9222222222222176,
+            "median_ae_px": 0.1428571428571388,
+            "bias_px": 0.1614537125625707,
+            "sign_acc_nonzero": null
+          },
+          "positive": {
+            "n": 6144,
+            "mae_px": 0.9206512952143933,
+            "rmse_px": 3.3193393284340407,
+            "p95_px": 3.0,
+            "median_ae_px": 0.1428571428571388,
+            "bias_px": 0.1614537125625711,
+            "sign_acc_nonzero": 0.9925130208333334
+          },
+          "all": {
+            "n": 13056,
+            "mae_px": 0.9206538483189688,
+            "rmse_px": 3.319351340134873,
+            "p95_px": 3.0,
+            "median_ae_px": 0.1428571428571388,
+            "bias_px": 0.161451159457996
+          },
+          "symmetry_max_abs_bin_bias_px": 0.1614537125625711
+        },
+        "z8npdnet16_single_int8": {
+          "negative": {
+            "n": 6144,
+            "mae_px": 0.3086344401041667,
+            "rmse_px": 0.44100531089306705,
+            "p95_px": 0.9765625,
+            "median_ae_px": 0.21875,
+            "bias_px": -0.043973286946614586,
+            "sign_acc_nonzero": 1.0
+          },
+          "zero": {
+            "n": 768,
+            "mae_px": 0.308837890625,
+            "rmse_px": 0.44194047945392395,
+            "p95_px": 0.9738281249999998,
+            "median_ae_px": 0.21875,
+            "bias_px": -0.045430501302083336,
+            "sign_acc_nonzero": null
+          },
+          "positive": {
+            "n": 6144,
+            "mae_px": 0.3090260823567708,
+            "rmse_px": 0.44233666320319753,
+            "p95_px": 0.9765625,
+            "median_ae_px": 0.21875,
+            "bias_px": -0.046625773111979164,
+            "sign_acc_nonzero": 1.0
+          },
+          "all": {
+            "n": 13056,
+            "mae_px": 0.30883071001838236,
+            "rmse_px": 0.44168731621423035,
+            "p95_px": 0.9765625,
+            "median_ae_px": 0.21875,
+            "bias_px": -0.04530723422181373
+          },
+          "symmetry_max_abs_bin_bias_px": 0.046625773111979164
+        },
+        "z8npdnet16_fused_int8": {
+          "negative": {
+            "n": 6144,
+            "mae_px": 0.23094940185546875,
+            "rmse_px": 0.3266367692468149,
+            "p95_px": 0.7109375,
+            "median_ae_px": 0.1640625,
+            "bias_px": -0.04709625244140625,
+            "sign_acc_nonzero": 1.0
+          },
+          "zero": {
+            "n": 768,
+            "mae_px": 0.23687744140625,
+            "rmse_px": 0.3355879036537143,
+            "p95_px": 0.7289062499999996,
+            "median_ae_px": 0.1640625,
+            "bias_px": -0.049540201822916664,
+            "sign_acc_nonzero": null
+          },
+          "positive": {
+            "n": 6144,
+            "mae_px": 0.23495610555013022,
+            "rmse_px": 0.33441932420096865,
+            "p95_px": 0.71875,
+            "median_ae_px": 0.1640625,
+            "bias_px": -0.05010096232096354,
+            "sign_acc_nonzero": 1.0
+          },
+          "all": {
+            "n": 13056,
+            "mae_px": 0.2331836176853554,
+            "rmse_px": 0.3308493658007533,
+            "p95_px": 0.7109375,
+            "median_ae_px": 0.1640625,
+            "bias_px": -0.04865399528952206
+          },
+          "symmetry_max_abs_bin_bias_px": 0.05010096232096354
+        }
+      },
+      "nikon_stock": {
+        "available": false,
+        "note": "synthetic shifted real curves; target disparity is the physical reference"
+      }
+    }
+  },
+  "redbox_diagnostic_unseen_batch2_Z8NPD16": {
+    "file": "batch2/Z8NPD16.BIN",
+    "excluded_from_training": true,
+    "n_frames": 8,
+    "n_windows": 128,
+    "nikon_accepted": 0,
+    "nikon_rejection_rate": 1.0,
+    "windows_with_empty_all_zero_curves": 112,
+    "windows_with_nonempty_curves": 16,
+    "high_conf_definition": "valid_u8 >= 128 AND quality_u8 >= 128",
+    "spatial_consistency_definition": "|disp_fused - frame_median(disp_fused)| <= 2.0 px",
+    "recovered_definition": "nonempty curve input AND high_conf AND spatial consistency <=2px AND |disp_fused|<=32.5px",
+    "windows_quality_ge128": 11,
+    "windows_valid_ge128": 8,
+    "windows_high_conf": 8,
+    "windows_in_physical_range": 128,
+    "windows_spatially_consistent": 124,
+    "windows_recovered_high_conf_and_consistent": 4,
+    "frames_total": 8,
+    "frames_recovered_ge12_of16": 0,
+    "frames_recovered_ge8_of16": 0,
+    "per_frame": [
+      {
+        "file_idx": 16,
+        "frame_idx": 0,
+        "nikon_D3_windows": 16,
+        "nikon_accepted_windows": 0,
+        "n_nonempty_curve_windows": 2,
+        "n_empty_curve_windows": 14,
+        "fused_median_px": -6.609375,
+        "single_median_px": -62.0,
+        "classical_median_px": -1.117647058823529,
+        "fused_mad_px": 0.0234375,
+        "fused_iqr_px": 0.05078125,
+        "fused_min_px": -6.640625,
+        "fused_max_px": -6.5234375,
+        "n_quality_ge128": 1,
+        "n_valid_ge128": 1,
+        "n_high_conf_ge128_both": 1,
+        "n_in_physical_range": 16,
+        "n_spatially_consistent_le2px": 16,
+        "n_recovered_highconf_and_consistent": 1,
+        "mean_quality_u8": 21.4375,
+        "mean_valid_u8": 19.0625
+      },
+      {
+        "file_idx": 16,
+        "frame_idx": 1,
+        "nikon_D3_windows": 16,
+        "nikon_accepted_windows": 0,
+        "n_nonempty_curve_windows": 2,
+        "n_empty_curve_windows": 14,
+        "fused_median_px": -5.640625,
+        "single_median_px": -62.0,
+        "classical_median_px": -12.76923076923077,
+        "fused_mad_px": 0.05078125,
+        "fused_iqr_px": 0.06640625,
+        "fused_min_px": -5.6953125,
+        "fused_max_px": -5.5859375,
+        "n_quality_ge128": 1,
+        "n_valid_ge128": 1,
+        "n_high_conf_ge128_both": 1,
+        "n_in_physical_range": 16,
+        "n_spatially_consistent_le2px": 16,
+        "n_recovered_highconf_and_consistent": 1,
+        "mean_quality_u8": 21.75,
+        "mean_valid_u8": 19.3125
+      },
+      {
+        "file_idx": 16,
+        "frame_idx": 2,
+        "nikon_D3_windows": 16,
+        "nikon_accepted_windows": 0,
+        "n_nonempty_curve_windows": 2,
+        "n_empty_curve_windows": 14,
+        "fused_median_px": -0.2578125,
+        "single_median_px": -62.0,
+        "classical_median_px": -9.533333333333335,
+        "fused_mad_px": 0.0,
+        "fused_iqr_px": 0.2734375,
+        "fused_min_px": -1.7109375,
+        "fused_max_px": 4.4296875,
+        "n_quality_ge128": 1,
+        "n_valid_ge128": 1,
+        "n_high_conf_ge128_both": 1,
+        "n_in_physical_range": 16,
+        "n_spatially_consistent_le2px": 15,
+        "n_recovered_highconf_and_consistent": 0,
+        "mean_quality_u8": 20.125,
+        "mean_valid_u8": 18.125
+      },
+      {
+        "file_idx": 16,
+        "frame_idx": 3,
+        "nikon_D3_windows": 16,
+        "nikon_accepted_windows": 0,
+        "n_nonempty_curve_windows": 2,
+        "n_empty_curve_windows": 14,
+        "fused_median_px": -3.703125,
+        "single_median_px": -62.0,
+        "classical_median_px": -11.25,
+        "fused_mad_px": 0.0,
+        "fused_iqr_px": 0.1484375,
+        "fused_min_px": -4.09375,
+        "fused_max_px": -2.7734375,
+        "n_quality_ge128": 2,
+        "n_valid_ge128": 1,
+        "n_high_conf_ge128_both": 1,
+        "n_in_physical_range": 16,
+        "n_spatially_consistent_le2px": 16,
+        "n_recovered_highconf_and_consistent": 1,
+        "mean_quality_u8": 20.1875,
+        "mean_valid_u8": 18.125
+      },
+      {
+        "file_idx": 16,
+        "frame_idx": 4,
+        "nikon_D3_windows": 16,
+        "nikon_accepted_windows": 0,
+        "n_nonempty_curve_windows": 2,
+        "n_empty_curve_windows": 14,
+        "fused_median_px": -3.1640625,
+        "single_median_px": -62.0,
+        "classical_median_px": -11.357142857142858,
+        "fused_mad_px": 0.0,
+        "fused_iqr_px": 0.0390625,
+        "fused_min_px": -4.4296875,
+        "fused_max_px": 0.796875,
+        "n_quality_ge128": 1,
+        "n_valid_ge128": 1,
+        "n_high_conf_ge128_both": 1,
+        "n_in_physical_range": 16,
+        "n_spatially_consistent_le2px": 15,
+        "n_recovered_highconf_and_consistent": 0,
+        "mean_quality_u8": 20.1875,
+        "mean_valid_u8": 18.125
+      },
+      {
+        "file_idx": 16,
+        "frame_idx": 5,
+        "nikon_D3_windows": 16,
+        "nikon_accepted_windows": 0,
+        "n_nonempty_curve_windows": 2,
+        "n_empty_curve_windows": 14,
+        "fused_median_px": -1.0,
+        "single_median_px": -62.0,
+        "classical_median_px": -11.166666666666668,
+        "fused_mad_px": 0.0,
+        "fused_iqr_px": 1.3125,
+        "fused_min_px": -2.3828125,
+        "fused_max_px": 2.734375,
+        "n_quality_ge128": 2,
+        "n_valid_ge128": 1,
+        "n_high_conf_ge128_both": 1,
+        "n_in_physical_range": 16,
+        "n_spatially_consistent_le2px": 15,
+        "n_recovered_highconf_and_consistent": 0,
+        "mean_quality_u8": 20.375,
+        "mean_valid_u8": 18.25
+      },
+      {
+        "file_idx": 16,
+        "frame_idx": 6,
+        "nikon_D3_windows": 16,
+        "nikon_accepted_windows": 0,
+        "n_nonempty_curve_windows": 2,
+        "n_empty_curve_windows": 14,
+        "fused_median_px": 0.0,
+        "single_median_px": -62.0,
+        "classical_median_px": -11.0,
+        "fused_mad_px": 0.0,
+        "fused_iqr_px": 0.765625,
+        "fused_min_px": -1.203125,
+        "fused_max_px": 3.859375,
+        "n_quality_ge128": 2,
+        "n_valid_ge128": 1,
+        "n_high_conf_ge128_both": 1,
+        "n_in_physical_range": 16,
+        "n_spatially_consistent_le2px": 15,
+        "n_recovered_highconf_and_consistent": 0,
+        "mean_quality_u8": 20.5,
+        "mean_valid_u8": 18.375
+      },
+      {
+        "file_idx": 16,
+        "frame_idx": 7,
+        "nikon_D3_windows": 16,
+        "nikon_accepted_windows": 0,
+        "n_nonempty_curve_windows": 2,
+        "n_empty_curve_windows": 14,
+        "fused_median_px": -9.6484375,
+        "single_median_px": -62.0,
+        "classical_median_px": -17.333333333333332,
+        "fused_mad_px": 0.0,
+        "fused_iqr_px": 0.0,
+        "fused_min_px": -9.8203125,
+        "fused_max_px": -9.6484375,
+        "n_quality_ge128": 1,
+        "n_valid_ge128": 1,
+        "n_high_conf_ge128_both": 1,
+        "n_in_physical_range": 16,
+        "n_spatially_consistent_le2px": 16,
+        "n_recovered_highconf_and_consistent": 1,
+        "mean_quality_u8": 20.1875,
+        "mean_valid_u8": 18.125
+      }
+    ],
+    "empty_curve_zero_signal_gate": {
+      "rule": "if count(L_mask!=0) < 3 OR count(R_rev_mask!=0) < 3: quality_u8=0, valid_u8=0, score_single[65]=0 before Stage B fusion",
+      "diagnostic_file": "batch2/Z8NPD16.BIN",
+      "empty_curve_windows": 112,
+      "empty_windows_quality_u8_zero": 112,
+      "empty_windows_valid_u8_zero": 112,
+      "empty_windows_score_single_all_zero": 112,
+      "nonempty_curve_windows": 16,
+      "nonempty_windows_high_conf_ge128_both": 8
+    },
+    "empty_windows_quality_u8_zero": 112,
+    "empty_windows_valid_u8_zero": 112,
+    "empty_windows_score_single_all_zero": 112
+  },
+  "notes": {
+    "nikon_stock_suite1": "On held-out clean windows the Nikon disparity_q8 is the ground-truth reference, so stock error is 0 by definition; its key cost is rejecting 1960/3072 or 763/1536 windows depending on split.",
+    "classical_baseline": "Classical 1-valley argmin on min-max normalized L + R_rev combined cost with non-zero masking and parabolic subpixel refinement; fails on separated valleys where the neural midpoint readout succeeds.",
+    "synthetic_suites": "Suites 3, 4, 5 use real held-out Z 8 curves modified synthetically (blends/noise/shifts); Nikon stock has no synthetic-run output and is marked unavailable.",
+    "redbox_metric_definition": "Recovered window = valid_u8 >= 128 AND quality_u8 >= 128 AND |disp_fused - frame_median| <= 2.0 px; frame recovered if >= 12/16 (and >=8/16 reported) windows recovered."
+  },
+  "kernel_verification": {
+    "empty_curve_zero_signal_gate": {
+      "rule": "if count(L_mask!=0) < 3 OR count(R_rev_mask!=0) < 3: quality_u8=0, valid_u8=0, score_single[65]=0 before Stage B fusion",
+      "diagnostic_file": "batch2/Z8NPD16.BIN",
+      "empty_curve_windows": 112,
+      "empty_windows_quality_u8_zero": 112,
+      "empty_windows_valid_u8_zero": 112,
+      "empty_windows_score_single_all_zero": 112,
+      "nonempty_curve_windows": 16,
+      "nonempty_windows_high_conf_ge128_both": 8
+    },
+    "parity": {
+      "x86_64_asan_ubsan": {
+        "log_file": "parity_test_x86.log",
+        "command": "gcc -O2 -std=c99 -Wall -Wextra -fsanitize=address,undefined -I. test_npd_parity.c z8_npd_infer_scalar.c -o test_npd_parity_x86 && ./test_npd_parity_x86 parity_vectors.bin",
+        "frames": 16,
+        "windows": 256,
+        "gated_windows": 27,
+        "normalization_max_abs_diff": 0,
+        "scalar_vs_python_max_abs_diff": 0,
+        "max_abs_diff": 0
+      },
+      "arm64_neon_qemu": {
+        "log_file": "parity_test_arm.log",
+        "command": "aarch64-linux-gnu-gcc -O3 -static -std=c99 -Wall -Wextra -I. test_npd_parity.c z8_npd_infer_scalar.c z8_npd_infer_neon.c -o test_npd_parity_arm && qemu-aarch64 ./test_npd_parity_arm parity_vectors.bin",
+        "frames": 16,
+        "windows": 256,
+        "gated_windows": 27,
+        "normalization_max_abs_diff": 0,
+        "scalar_vs_python_max_abs_diff": 0,
+        "neon_vs_python_max_abs_diff": 0,
+        "neon_vs_scalar_max_abs_diff": 0,
+        "max_abs_diff": 0
+      }
+    },
+    "neon_objdump_proof": {
+      "proof_file": "neon_objdump_proof.txt",
+      "static_widening_mac_instructions": {
+        "smlal": 154,
+        "smlal2": 60,
+        "umlal": 8,
+        "umlal2": 8
+      },
+      "neon_other_vector_instructions": {
+        "uzp1": 55,
+        "uzp2": 53,
+        "zip1": 24,
+        "zip2": 24,
+        "uxtl": 22,
+        "uxtl2": 20,
+        "sxtl": 10,
+        "sxtl2": 8,
+        "cmtst": 8,
+        "sshr": 10,
+        "movi": 44,
+        "dup": 66
+      },
+      "batch_layout": "[C, 65, 8] int16x8 packed, 2 Batch-8 passes = 16 windows"
+    },
+    "kernel_sizes_bytes": {
+      "neon_object": {
+        ".text": 13148,
+        ".rodata": 1664,
+        ".rodata.cst16": 64,
+        ".data": 0,
+        ".bss": 0,
+        ".text_plus_rodata_plus_bss": 14876,
+        "gnu_size_text_including_eh_frame": 15092
+      },
+      "scalar_object": {
+        ".text": 10860,
+        ".rodata": 1680,
+        ".rodata.cst16": 64,
+        ".data": 0,
+        ".bss": 0,
+        ".text_plus_rodata_plus_bss": 12604,
+        "gnu_size_text_including_eh_frame": 12820
+      },
+      "budget_check_under_20KB": true,
+      "model_int8_weights_bytes": 552,
+      "model_int32_bias_bytes": 76,
+      "alpha_and_beta_lut_bytes": 1024,
+      "manifest_total_param_bytes": 1204,
+      "note": "neon.o rodata 1728 B includes 552 B int8 weights + 76 B int32 biases + shift constants + 1024 B alpha/beta LUTs + NEON vector constants; .bss=0 (buffers on stack); total .text+.rodata+.bss = 14876 B < 20 KB"
+    },
+    "cortex_a53_estimate": {
+      "total_macs_16windows": 569184,
+      "stage_a_conv_macs": 565760,
+      "neon_4lane_mac_instructions_executed": 141440,
+      "estimated_ms_at_1p2GHz_optimistic_1instr_per_cycle": 0.118,
+      "estimated_ms_with_load_requant_overhead_2to3x": 0.24,
+      "estimated_range_ms": [
+        0.24,
+        0.4
+      ],
+      "assumptions": "Cortex-A53 1.2 GHz, one 4-lane widening NEON MAC per cycle ideal; adds vector load/store/requant and scalar Stage B/readout overhead (~3.2K MAC + 256 5-tap readouts) giving ~0.24-0.40 ms for 16 windows"
+    }
+  }
+}
