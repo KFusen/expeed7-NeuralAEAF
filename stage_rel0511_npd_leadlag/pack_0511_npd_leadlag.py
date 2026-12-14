@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack Nikon Z8 05.10.00 `C 4.85` NPD-Shadow dual-skeleton firmware.
+"""Pack Nikon Z8 05.11.00 `C 4.85` NPD-Shadow dual-skeleton firmware.
 
 Base: the real-Z8-proven `dist-probe-0464-np2k/Z_8_0464.bin` (99,051,117 B).
 The packer is fully pluggable: it validates and embeds two qdata skeletons,
@@ -9,9 +9,9 @@ The packer is fully pluggable: it validates and embeds two qdata skeletons,
 
 both checked with qdata_codec.parse_qdata (exact size, 16/15 convs, 0 pad
 errors, metadata and block_desc byte-identical to the stock qdata_animal.bin /
-qdata_vehicle.bin).  It installs the freshly linked 05.10 probe (14 hooks:
+qdata_vehicle.bin).  It installs the freshly linked 05.11 probe (14 hooks:
 the 13 C 4.83 hooks + Hook #14 live read-only NPD Shadow Mode) in the first
-128 KiB cave and keeps the second cave at exactly 0 B written.  05.10 keeps
+128 KiB cave and keeps the second cave at exactly 0 B written.  05.11 keeps
 every C 4.83 real-time AF / tracking / H1 / H2 / H3 / Hook #13 / UPIN / FUS1 /
 L2 feature 100% bit-for-bit intact.  Z8P_NP2K_CARD_LOG_ENABLED stays 0 (never
 emits Z8BRNP2K.BIN), while Z8P_NPD_CAP_ENABLED=1 keeps z8p_card_emit compiled
@@ -19,10 +19,10 @@ in for the CPU1 A:/B: Z8NPDSHD.BIN live shadow scorecard writer.
 
 Windows and WSL invocation are both supported:
 
-    python selftrain/rel_0485_npd_shadow/stage_rel0510_npd_viltrox/pack_0510_npd_viltrox.py
-    python3 .../pack_0510_npd_viltrox.py --people-qdata /mnt/e/.../people_skeleton_0x1f.bin
+    python selftrain/rel_0485_npd_shadow/stage_rel0511_npd_leadlag/pack_0511_npd_leadlag.py
+    python3 .../pack_0511_npd_leadlag.py --people-qdata /mnt/e/.../people_skeleton_0x1f.bin
 
-Default output: ../../dist-probe-0510-npd-viltrox/Z_8_0510.bin
+Default output: ../../dist-probe-0511-npd-leadlag/Z_8_0511.bin
 """
 from __future__ import annotations
 
@@ -54,8 +54,8 @@ import qdata_codec as qc  # noqa: E402
 # ---------------------------------------------------------------------------
 BASE_PACKAGE = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 BASE_EG_NAME = "eg2070_046400.bi"
-DEFAULT_OUT = ROOT / "dist-probe-0510-npd-viltrox"
-OUT_NAME = "Z_8_0510.bin"
+DEFAULT_OUT = ROOT / "dist-probe-0511-npd-leadlag"
+OUT_NAME = "Z_8_0511.bin"
 
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
@@ -83,12 +83,12 @@ PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
 TRAILER_ID_OFF = EG_LEN - 11
 
-IDENTITY = "05.10.00"
+IDENTITY = "05.11.00"
 BASE_IDENTITY = "04.64.00"
-PUBLIC = "05.10"
+PUBLIC = "05.11"
 BASE_PUBLIC = "04.64"
-EG_NAME = "eg2070_051000.bi"
-TEMP_EG_NAME = "eg2070_0510r0.bi"
+EG_NAME = "eg2070_051100.bi"
+TEMP_EG_NAME = "eg2070_0511r0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
 
 PEOPLE_OFF = 0x1CAF7E0
@@ -490,7 +490,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--bird-qdata", default=DEFAULT_BIRD)
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT))
     ap.add_argument("--build-dir",
-                    default=str(HERE.parent / "build_rel0510_npd_viltrox"))
+                    default=str(HERE.parent / "build_rel0511_npd_leadlag"))
     ns = ap.parse_args(argv[1:])
 
     people_path = resolve_input(ns.people_qdata)
@@ -542,15 +542,15 @@ def main(argv: list[str]) -> int:
     # ---- probe + audits --------------------------------------------------
     probe = (build / "z8_probe_linked.bin").read_bytes()
     link = json.loads((build / "z8_probe_link.json").read_text())
-    asm = json.loads((build / "stage_rel0510_npd_viltrox_asm_audit.json").read_text())
-    lnk = json.loads((build / "stage_rel0510_npd_viltrox_link_audit.json").read_text())
+    asm = json.loads((build / "stage_rel0511_npd_leadlag_asm_audit.json").read_text())
+    lnk = json.loads((build / "stage_rel0511_npd_leadlag_link_audit.json").read_text())
     require(len(probe) <= PROBE_LIMIT,
             f"probe {len(probe)} B exceeds {PROBE_LIMIT} B")
     require(link["size"] == len(probe), "link size != probe bytes")
     symbols = link["symbols"]
     require(all(asm.get("checks", {}).values()), "ASM audit failed")
     require(all(lnk.get("checks", {}).values()), "link audit failed")
-    # 05.10 shadow-only card contract: Z8BRNP2K.BIN stays compiled out (never
+    # 05.11 shadow-only card contract: Z8BRNP2K.BIN stays compiled out (never
     # emitted), no Z8BR* or old Z8NPD00 string survives, z8p_card_emit is
     # retained for the Z8P_NPD_CAP_ENABLED=1 writer and the only card paths are
     # Z8NPDSHD.BIN templates.
@@ -737,9 +737,9 @@ def main(argv: list[str]) -> int:
     rel_people = people_path
     rel_bird = bird_path
     manifest = {
-        "schema": "z8-0510-npd-viltrox-pack/v1",
+        "schema": "z8-0511-npd-leadlag-pack/v1",
         "generated_utc": stamp,
-        "stage": "REL0510_NPD_VILTROX",
+        "stage": "REL0511_NPD_LEADLAG",
         "identity": IDENTITY,
         "base_identity": BASE_IDENTITY,
         "public_display_version": PUBLIC,
@@ -843,7 +843,7 @@ def main(argv: list[str]) -> int:
             "windows_per_frame": 16,
             "magic": "NSH1",
             "end_magic": "END5",
-            "version": 3,
+            "version": 4,
             "max_refreshes": 30,
             "flush_period_ms": 4_000,
             "ring_pace_ms": 100,
@@ -875,7 +875,7 @@ def main(argv: list[str]) -> int:
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (out_dir / "packer_audit.json").write_text(
         json.dumps({
-            "schema": "z8-0510-npd-viltrox-audit/v1",
+            "schema": "z8-0511-npd-leadlag-audit/v1",
             "package": OUT_NAME,
             "package_sha256": sha(new_raw),
             "probe_sha256": sha(probe),
@@ -948,7 +948,7 @@ Both blobs pass `qdata_codec.parse_qdata`: exact size, conv count, zero pad
 errors, and metadata/block_desc byte-identical to the stock `qdata_animal.bin` /
 `qdata_vehicle.bin`.
 
-## 05.10 NPD Shadow contract
+## 05.11 NPD Shadow contract
 
 - **100% C 4.83 real-time behavior**: every AF / tracking / `0x1F` People /
   `0x20` Bird / `UPIN` / `H1` / `H2` / `H3` / Hook #13 / `FUS1` /
@@ -1063,10 +1063,10 @@ internal checksum. Only the verified `.data.external` tables were patched:
 ## Repack
 
 ```
-python selftrain/rel_0485_npd_shadow/stage_rel0510_npd_viltrox/pack_0510_npd_viltrox.py \\
+python selftrain/rel_0485_npd_shadow/stage_rel0511_npd_leadlag/pack_0511_npd_leadlag.py \\
   --people-qdata E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f.bin \\
   --bird-qdata E:\\z8_skeleton_train\\exports\\bird_skeleton_0x20.bin \\
-  --out-dir ../../dist-probe-0510-npd-viltrox
+  --out-dir ../../dist-probe-0511-npd-leadlag
 ```
 """
     (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")

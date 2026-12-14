@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""05.10.00 NPD-Shadow final independent checks.
+"""05.11.00 NPD-Shadow final independent checks.
 
 Reads the packed image, linked probe, audits, host logs and optional QEMU
 Part C report and asserts every acceptance gate.  The deterministic re-pack is
@@ -21,19 +21,19 @@ ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 from r20_clean_pkg import open_package  # noqa: E402
 
-DIST = ROOT / "dist-probe-0510-npd-viltrox"
-PKG = DIST / "Z_8_0510.bin"
+DIST = ROOT / "dist-probe-0511-npd-leadlag"
+PKG = DIST / "Z_8_0511.bin"
 MANIFEST = DIST / "MANIFEST.json"
 AUDIT = DIST / "packer_audit.json"
 SUMS = DIST / "SHA256SUMS.txt"
 NOTES = DIST / "RELEASE_NOTES.md"
-BUILD = HERE.parent / "build_rel0510_npd_viltrox"
+BUILD = HERE.parent / "build_rel0511_npd_leadlag"
 
 EG_LEN = 81_807_711
 PACKAGE_BYTES = 99_051_117
-EG_NAME = "eg2070_051000.bi"
-IDENTITY = "05.10.00"
-PUBLIC = "05.10"
+EG_NAME = "eg2070_051100.bi"
+IDENTITY = "05.11.00"
+PUBLIC = "05.11"
 RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
@@ -81,7 +81,7 @@ def main() -> int:
     ck("package_bytes", len(raw) == PACKAGE_BYTES)
     pkg_sha = sha(raw)
     ck("package_sha256_manifest",
-       man.get("outputs", {}).get("Z_8_0510.bin", {}).get("sha256") == pkg_sha)
+       man.get("outputs", {}).get("Z_8_0511.bin", {}).get("sha256") == pkg_sha)
     ck("package_sums", pkg_sha in SUMS.read_text(encoding="utf-8"))
     ck("eg_bytes", len(eg) == EG_LEN)
     ck("eg_name", pkg.modules[2]["name"] == EG_NAME)
@@ -95,16 +95,16 @@ def main() -> int:
     ck("manifest_identity", man.get("identity") == IDENTITY)
     ck("manifest_eg_name",
        man.get("eg_module", {}).get("name") == EG_NAME)
-    ck("manifest_output", "Z_8_0510.bin" in (man.get("outputs") or {}))
+    ck("manifest_output", "Z_8_0511.bin" in (man.get("outputs") or {}))
     ck("packer_audit_pass", aud.get("package_sha256") == pkg_sha)
     ck("notes_identity", IDENTITY in NOTES.read_text(encoding="utf-8"))
-    ck("notes_public_5_10", "C 5.10" in NOTES.read_text(encoding="utf-8"))
+    ck("notes_public_5_11", "C 5.11" in NOTES.read_text(encoding="utf-8"))
 
     # ---- probe / cave / control --------------------------------------
     probe = (BUILD / "z8_probe_linked.bin").read_bytes()
     link = json.loads((BUILD / "z8_probe_link.json").read_text())
-    asm = json.loads((BUILD / "stage_rel0510_npd_viltrox_asm_audit.json").read_text())
-    lnk = json.loads((BUILD / "stage_rel0510_npd_viltrox_link_audit.json").read_text())
+    asm = json.loads((BUILD / "stage_rel0511_npd_leadlag_asm_audit.json").read_text())
+    lnk = json.loads((BUILD / "stage_rel0511_npd_leadlag_link_audit.json").read_text())
     ck("probe_le_131072", len(probe) <= 131_072)
     ck("probe_link_size", link["size"] == len(probe))
     ck("probe_link_sha", link["sha256"] == sha(probe))
@@ -170,7 +170,7 @@ def main() -> int:
        man.get("npd_shadow", {}).get("windows_per_frame") == NPDSHD_WINDOWS and
        man.get("npd_shadow", {}).get("magic") == "NSH1" and
        man.get("npd_shadow", {}).get("end_magic") == "END5" and
-       man.get("npd_shadow", {}).get("version") == 3 and
+       man.get("npd_shadow", {}).get("version") == 4 and
        man.get("npd_shadow", {}).get("max_refreshes") == 30 and
        man.get("npd_shadow", {}).get("flush_period_ms") == 4000 and
        man.get("npd_shadow", {}).get("workspace_bytes") == 16384)
@@ -258,7 +258,7 @@ def main() -> int:
     ck("dual_host_pass", "R0483 clean-daily PASS" in
        log("dual_host_test.log") and "failures=0 PASS" in log("dual_host_test.log"))
     ck("npd_host_pass",
-       "R0510 NPD viltrox PASS" in log("npd_test.log") and
+       "R0511 NPD leadlag PASS" in log("npd_test.log") and
        "failures=0" in log("npd_test.log") and
        "max_abs_diff=0 PASS" in log("npd_test.log") and
        "NEON Batch-8 vs python" in log("npd_parity_a64.log") and
@@ -295,7 +295,7 @@ def main() -> int:
            nd.get("file_bytes") == NPDSHD_FILE_BYTES and
            nd.get("footer", {}).get("crc_ok") is True and
            hdr.get("magic") == "NSH1" and
-           hdr.get("version") == 3 and
+           hdr.get("version") == 4 and
            hdr.get("writes", 0) >= 1 and
            hdr.get("cntfrq") == 24000000 and
            hdr.get("total_h14_frames", 0) >= 8 and
@@ -310,12 +310,12 @@ def main() -> int:
         ck("npd_json_ok", False)
 
     # ---- independent verify ------------------------------------------
-    ver = json.loads((HERE / "stage_rel0510_npd_viltrox_verify.json").read_text())
+    ver = json.loads((HERE / "stage_rel0511_npd_leadlag_verify.json").read_text())
     ck("verify_pass", ver.get("status") == "PASS" and
        ver.get("failed") == [])
 
     # ---- optional QEMU Part C report (not run in this stage) ---------
-    partc_path = HERE / "stage_rel0510_npd_viltrox_partC.json"
+    partc_path = HERE / "stage_rel0511_npd_leadlag_partC.json"
     details["qemu_partC"] = "not present (reviewer runs Part C separately)"
     if partc_path.exists():
         pc = json.loads(partc_path.read_text(encoding="utf-8"))
@@ -333,20 +333,20 @@ def main() -> int:
     repack_root = BUILD / "repack_check"
     if repack_root.exists():
         shutil.rmtree(repack_root)
-    tgt = repack_root / "dist-probe-0510-npd-viltrox"
+    tgt = repack_root / "dist-probe-0511-npd-leadlag"
     tgt.mkdir(parents=True)
-    r = subprocess.run([sys.executable, str(HERE / "pack_0510_npd_viltrox.py"),
+    r = subprocess.run([sys.executable, str(HERE / "pack_0511_npd_leadlag.py"),
                         "--out-dir", str(tgt)],
                        capture_output=True, text=True)
     ck("repack_rc", r.returncode == 0)
-    ck("repack_byte_identical", (tgt / "Z_8_0510.bin").is_file() and
-       (tgt / "Z_8_0510.bin").read_bytes() == raw)
+    ck("repack_byte_identical", (tgt / "Z_8_0511.bin").is_file() and
+       (tgt / "Z_8_0511.bin").read_bytes() == raw)
     shutil.rmtree(repack_root, ignore_errors=True)
 
     failed = sorted(k for k, v in checks.items() if not v)
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0510-npd-viltrox-final-checks/v1",
+        "schema": "z8-probe-0511-npd-leadlag-final-checks/v1",
         "status": status,
         "identity": IDENTITY,
         "package": {"bytes": len(raw), "sha256": pkg_sha,
@@ -363,7 +363,7 @@ def main() -> int:
         "total": len(checks),
         "failed": failed,
     }
-    out = HERE / "stage_rel0510_npd_viltrox_final_checks.json"
+    out = HERE / "stage_rel0511_npd_leadlag_final_checks.json"
     out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"FINAL {status}: {report['passed']}/{report['total']} checks, "
           f"package={len(raw)} sha256={pkg_sha}")

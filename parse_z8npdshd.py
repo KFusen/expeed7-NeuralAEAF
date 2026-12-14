@@ -2,9 +2,11 @@
 """Decode Nikon Z8 C 4.85 / C 5.10 `Z8NPDSHD.BIN` (NSH1) Neural PDAF shadow file.
 
 Layout (little endian, exactly 62,472 bytes):
-  1,024 B  scorecard header (magic "NSH1", version 1, 2 or 3; version 2 adds
-           eight Active Neural PDAF u32 counters at 0x220..0x23C; version 3
-           adds lens identification/calibration telemetry at 0x240..0x29F)
+  1,024 B  scorecard header (magic "NSH1", version 1, 2, 3 or 4; version 2
+           adds eight Active Neural PDAF u32 counters at 0x220..0x23C; version 3
+           adds lens identification/calibration telemetry at 0x240..0x29F;
+           version 4 adds Lead-Lag and Tier B/C rescue counters at
+           0x2A0..0x2AF and frame flag bits 4..7)
  61,440 B  320-slot frame ring (320 x 192 B = 64 B summary + 16 x 8 B tuples)
       8 B  footer ("END5" + CRC32 over bytes [0:62468])
 
@@ -36,7 +38,7 @@ CRC_LEN = CRC_OFF
 MAGIC = b"NSH1"
 END_MAGIC = b"END5"
 FRAME_MAGIC = b"SH85"
-VALID_VERSIONS = (1, 2, 3)
+VALID_VERSIONS = (1, 2, 3, 4)
 
 # Header field offsets (must match z8_probe_npd.h).
 OFF_H_MAGIC = 0x000
@@ -106,6 +108,11 @@ OFF_H_LENS_DETECT_FLAGS = 0x264    # u32 detect bitmask
 OFF_H_LENS_MAKE = 0x268            # char[8] EXIF LensMake
 OFF_H_LENS_MODEL = 0x270           # char[48] EXIF LensModel
 OFF_H_RESERVED_V3 = 0x2A0
+OFF_H_LL_LEAD_FRAMES = 0x2A0       # u32 predictive lead frames
+OFF_H_LL_BRAKE_FRAMES = 0x2A4      # u32 approach braking frames
+OFF_H_LL_DAMP_FRAMES = 0x2A8       # u32 sign-flip overshoot damping frames
+OFF_H_ACTIVE_TIERBC_REDBOX = 0x2AC # u32 Tier B/C red-box rescue frames
+OFF_H_RESERVED_V4 = 0x2B0
 LENS_PROFILE_NAMES = {
     0: "NIKKOR/Default",
     1: "Viltrox AF 135/1.8 LAB Z",
@@ -178,7 +185,9 @@ def decode(data: bytes) -> dict:
         errors.append(f"writes {hdr['writes']} < 1")
     if hdr["cntfrq"] == 0:
         errors.append("cntfrq == 0")
-    if hdr["version"] >= 3:
+    if hdr["version"] >= 4:
+        reserved_off = OFF_H_RESERVED_V4
+    elif hdr["version"] >= 3:
         reserved_off = OFF_H_RESERVED_V3
     elif hdr["version"] >= 2:
         reserved_off = OFF_H_RESERVED_V2
@@ -259,6 +268,8 @@ def decode(data: bytes) -> dict:
     }
     hdr["active"]["sparse_redbox_frames"] = (
         u32(data, OFF_H_ACTIVE_SPARSE_REDBOX) if hdr["version"] >= 3 else 0)
+    hdr["active"]["tierbc_redbox_frames"] = (
+        u32(data, OFF_H_ACTIVE_TIERBC_REDBOX) if hdr["version"] >= 4 else 0)
 
     if hdr["version"] >= 3:
         hdr["lens"] = {
@@ -287,6 +298,12 @@ def decode(data: bytes) -> dict:
             "make": "",
             "model": "",
         }
+
+    hdr["leadlag"] = {
+        "lead_frames": u32(data, OFF_H_LL_LEAD_FRAMES) if hdr["version"] >= 4 else 0,
+        "brake_frames": u32(data, OFF_H_LL_BRAKE_FRAMES) if hdr["version"] >= 4 else 0,
+        "damp_frames": u32(data, OFF_H_LL_DAMP_FRAMES) if hdr["version"] >= 4 else 0,
+    }
 
     footer_magic = need(FOOTER_OFF, 4)
     stored_crc = u32(data, CRC_OFF)
@@ -338,6 +355,10 @@ def decode(data: bytes) -> dict:
             "redbox": bool(rec["flags"] & 2),
             "h20_burst": bool(rec["flags"] & 4),
             "sparse_redbox": bool(rec["flags"] & 8),
+            "tierbc_redbox": bool(rec["flags"] & 0x10),
+            "ll_lead": bool(rec["flags"] & 0x20),
+            "ll_brake": bool(rec["flags"] & 0x40),
+            "ll_damp": bool(rec["flags"] & 0x80),
         }
         for wi in range(WIN_TUPLES):
             to = FRAME_SUMMARY + wi * WIN_TUPLE_BYTES
@@ -489,7 +510,8 @@ def print_report(path: pathlib.Path, rep: dict) -> None:
               f"redbox_wins={a['redbox_wins']} "
               f"deadband_kept={a['deadband_kept']} "
               f"clamped_skip={a['clamped_skip']} "
-              f"sparse_redbox={a.get('sparse_redbox_frames', 0)}")
+              f"sparse_redbox={a.get('sparse_redbox_frames', 0)} "
+              f"tierbc_redbox={a.get('tierbc_redbox_frames', 0)}")
     if h["version"] >= 3:
         ln = h["lens"]
         pid = ln["profile_id"]
@@ -503,6 +525,10 @@ def print_report(path: pathlib.Path, rep: dict) -> None:
               f"detect_flags=0x{ln['detect_flags']:08x} "
               f"mount_prop=0x{ln['mount_prop']:08x} "
               f"root_sig=[{sig}]")
+    if h["version"] >= 4:
+        ll = h["leadlag"]
+        print(f"LeadLag: lead={ll['lead_frames']} "
+              f"brake={ll['brake_frames']} damp={ll['damp_frames']}")
 
     recs = rep["ring_records"]
     if recs:
@@ -527,7 +553,11 @@ def print_report(path: pathlib.Path, rep: dict) -> None:
                   f"{'(B)' if fl & 1 else ''}"
                   f"{'(R)' if fl & 2 else ''}"
                   f"{'(H20)' if fl & 4 else ''}"
-                  f"{'(SR)' if fl & 8 else ''}")
+                  f"{'(SR)' if fl & 8 else ''}"
+                  f"{'(TBC)' if fl & 0x10 else ''}"
+                  f"{'(LD)' if fl & 0x20 else ''}"
+                  f"{'(BK)' if fl & 0x40 else ''}"
+                  f"{'(DP)' if fl & 0x80 else ''}")
             print("    win: " + " ".join(
                 f"{w['index']}:m{w['mode']}/D{w['state_D']}"
                 f"{'G' if w['gated'] else ''} q{w['nn_qual']} v{w['nn_valid']} "

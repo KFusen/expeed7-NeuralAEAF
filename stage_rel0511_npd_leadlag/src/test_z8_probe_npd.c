@@ -1195,6 +1195,12 @@ static void check_header_matches_state(const uint8_t *file,
           memcmp(file + Z8P_NPD_H_LENS_MAKE, st->lens_make, 8u) == 0 &&
           memcmp(file + Z8P_NPD_H_LENS_MODEL, st->lens_model, 48u) == 0,
           "hdr v3 lens telemetry mismatch");
+    CHECK(r32(file, Z8P_NPD_H_LL_LEAD_FRAMES) == st->ll_lead_frames &&
+          r32(file, Z8P_NPD_H_LL_BRAKE_FRAMES) == st->ll_brake_frames &&
+          r32(file, Z8P_NPD_H_LL_DAMP_FRAMES) == st->ll_damp_frames &&
+          r32(file, Z8P_NPD_H_ACTIVE_TIERBC_REDBOX) ==
+              st->active_tierbc_redbox_frames,
+          "hdr v4 leadlag/tierbc telemetry mismatch");
     if (total == 0ull) {
         CHECK(r32(file, Z8P_NPD_H_INFER_MIN_US) == 0u,
               "hdr empty min");
@@ -1897,6 +1903,134 @@ static void test_viltrox_lens_and_support_mask(void)
     printf("NPD 05.10 Viltrox lens routing / support-mask / sparse-redbox PASS\n");
 }
 
+/* ------------------------------------------------------------------ */
+/* Test 10: 05.11.00 Lead-Lag comm-delay compensator & Tier B/C       */
+/* ------------------------------------------------------------------ */
+static void test_leadlag_and_tierbc(void)
+{
+    z8p_npd_shadow_state_t *st;
+    z8_npd_frame_out_t ref_raw;
+    int32_t cal_d, exp_d;
+    uint32_t i;
+
+    for (i = 0u; i < 16u; i++)
+        z8_npd_normalize_window(g_good_L, g_good_R, g_ref_ws.q7[i]);
+    memset(&ref_raw, 0, sizeof(ref_raw));
+    z8_npd_infer_q7_scalar(g_ref_ws.q7, &ref_raw, &g_ref_ws);
+    z8_npd_apply_support_mask(g_ref_ws.q7, &ref_raw);
+    cal_d = ref_raw.disp_fused_q8[0] - 48; /* Viltrox Profile 1 calibrated */
+
+    /* 10a: Sign-flip overshoot -> 0.625x anti-oscillation damping on Viltrox */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+    mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+    st = z8p_npd_state();
+    z8p_test_cv = 2000000000ull;
+    st->ll_have_prev = 1u;
+    st->ll_prev_ts = z8p_test_cv - 800000ull; /* 33.3 ms ago */
+    st->ll_prev_med_q8 = (cal_d >= 0) ? -2048 : 2048; /* opposite >=8 px */
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    exp_d = (cal_d >= 0) ? (int32_t)(((int64_t)cal_d * 10ll) >> 4)
+                         : (int32_t)(-((((int64_t)(-cal_d)) * 10ll) >> 4));
+    CHECK(st->ll_damp_frames == 1u && st->ll_brake_frames == 0u &&
+          st->ll_lead_frames == 0u &&
+          rs32(rec_at(g_layout_k[0]), 0x3B4u) == exp_d,
+          "leadlag sign-flip damp failed damp=%u got=%d want=%d (cal=%d)",
+          st->ll_damp_frames, rs32(rec_at(g_layout_k[0]), 0x3B4u),
+          exp_d, cal_d);
+
+    /* 10b: High-speed approaching zero -> 0.75x proportional braking */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+    mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+    st = z8p_npd_state();
+    z8p_test_cv = 2000000000ull;
+    st->ll_have_prev = 1u;
+    st->ll_prev_ts = z8p_test_cv - 800000ull;
+    /* Prev was 5 px further out in same direction -> closing speed 5 px/frame */
+    st->ll_prev_med_q8 = (cal_d >= 0) ? (cal_d + 1280) : (cal_d - 1280);
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    exp_d = (cal_d >= 0) ? (int32_t)(((int64_t)cal_d * 12ll) >> 4)
+                         : (int32_t)(-((((int64_t)(-cal_d)) * 12ll) >> 4));
+    CHECK(st->ll_brake_frames == 1u && st->ll_damp_frames == 0u &&
+          st->ll_lead_frames == 0u &&
+          rs32(rec_at(g_layout_k[0]), 0x3B4u) == exp_d,
+          "leadlag braking failed brake=%u got=%d want=%d",
+          st->ll_brake_frames, rs32(rec_at(g_layout_k[0]), 0x3B4u), exp_d);
+
+    /* 10c: Sustained tracking lag -> +0.25*delta predictive lead */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+    mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+    st = z8p_npd_state();
+    z8p_test_cv = 2000000000ull;
+    st->ll_have_prev = 1u;
+    st->ll_prev_ts = z8p_test_cv - 800000ull;
+    /* Prev was 4 px closer to zero in same direction -> lag grew by 4 px */
+    if (iabs32(cal_d) >= 1280) {
+        int32_t prev_m = (cal_d >= 0) ? (cal_d - 1024) : (cal_d + 1024);
+        int32_t delta = cal_d - prev_m;
+        int32_t ld = (delta >= 0) ? (int32_t)(((int64_t)delta * 4ll) >> 4)
+                                  : (int32_t)(-((((int64_t)(-delta)) * 4ll) >> 4));
+        st->ll_prev_med_q8 = prev_m;
+        z8p_npd_on_grid_done(NPD_CTX_VA_T);
+        CHECK(st->ll_lead_frames == 1u && st->ll_brake_frames == 0u &&
+              rs32(rec_at(g_layout_k[0]), 0x3B4u) == cal_d + ld,
+              "leadlag lead failed lead=%u got=%d want=%d",
+              st->ll_lead_frames, rs32(rec_at(g_layout_k[0]), 0x3B4u),
+              cal_d + ld);
+    }
+
+    /* 10d: NIKKOR Z Profile 0 immunity -> ZERO lead-lag scaling */
+    mock_reset(24000000ull);
+    mock_set_lens_id("NIKON", "NIKKOR Z 24-70mm f/2.8 S", 0x02D4u, 1u, 70u);
+    mock_setup_layout(g_good_L, g_good_R, ref_raw.disp_fused_q8[0] + 300, 0u);
+    st = z8p_npd_state();
+    z8p_test_cv = 2000000000ull;
+    st->ll_have_prev = 1u;
+    st->ll_prev_ts = z8p_test_cv - 800000ull;
+    st->ll_prev_med_q8 = -2048;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->ll_lead_frames == 0u && st->ll_brake_frames == 0u &&
+          st->ll_damp_frames == 0u &&
+          rs32(rec_at(g_layout_k[0]), 0x3B4u) == ref_raw.disp_fused_q8[0] - 32,
+          "nikkor immunity failed damp=%u disp=%d",
+          st->ll_damp_frames, rs32(rec_at(g_layout_k[0]), 0x3B4u));
+
+    /* 10e: Tier C 3-win high-conf cluster rescue + 0.75x damped drive on Viltrox */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+    mock_setup_layout(NULL, NULL, 0x3E700, 3u);
+    set_rec_curve(g_layout_k[0], g_good_L, g_good_R);
+    set_rec_curve(g_layout_k[1], g_good_L, g_good_R);
+    set_rec_curve(g_layout_k[2], g_good_L, g_good_R);
+    for (i = 0u; i < 16u; i++) {
+        uint32_t gr = (g_cell_row[i] + 3u) * 29u + g_cell_col[i];
+        w32(rec_at(g_layout_k[i]), 0x004u, 0u);
+        w32(rec_at(g_layout_k[i]), 0x028u, 0u);
+        w16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * gr, 3u);
+        mock_grid_e(gr, 0x000Fu);
+    }
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    {
+        uint32_t g0 = (g_cell_row[0] + 3u) * 29u + g_cell_col[0];
+        uint32_t g3 = (g_cell_row[3] + 3u) * 29u + g_cell_col[3];
+        CHECK(st->active_tierbc_redbox_frames == 1u &&
+              st->active_redbox_frames == 1u &&
+              st->active_redbox_wins == 3u &&
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0) < 3u &&
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g3) == 3u,
+              "tier C 3-win rescue failed tbc=%u rb=%u wins=%u D0=%u D3=%u",
+              st->active_tierbc_redbox_frames, st->active_redbox_frames,
+              st->active_redbox_wins,
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0),
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g3));
+    }
+
+    printf("NPD 05.11 Lead-Lag comm-delay compensator & Tier B/C rescue PASS\n");
+}
+
 int main(int argc, char **argv)
 {
     const char *parity_path;
@@ -1918,9 +2052,10 @@ int main(int argc, char **argv)
         test_aperture_rejection();
         test_active_writeback();
         test_viltrox_lens_and_support_mask();
+        test_leadlag_and_tierbc();
         test_parser_showcase();
     }
-    printf("R0510 NPD viltrox PASS checks=%d failures=%d\n",
+    printf("R0511 NPD leadlag PASS checks=%d failures=%d\n",
            g_checks, g_failures);
     return (g_failures == 0) ? 0 : 1;
 }

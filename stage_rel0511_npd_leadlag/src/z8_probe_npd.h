@@ -66,7 +66,7 @@
 #define Z8P_NPD_SHADOW_MAGIC             0x3148534Eu /* "NSH1" */
 #define Z8P_NPD_SHADOW_END_MAGIC         0x35444E45u /* "END5" */
 #define Z8P_NPD_SHADOW_FRAME_MAGIC       0x35384853u /* "SH85" */
-#define Z8P_NPD_SHADOW_VERSION           3u
+#define Z8P_NPD_SHADOW_VERSION           4u
 
 /* Private 80 KiB RW window offsets. */
 #define Z8P_NPD_WS_OFF                   0x00000u
@@ -152,7 +152,12 @@
 #define Z8P_NPD_H_LENS_DETECT_FLAGS      0x264u /* u32 source bitmask     */
 #define Z8P_NPD_H_LENS_MAKE              0x268u /* char[8] EXIF LensMake  */
 #define Z8P_NPD_H_LENS_MODEL             0x270u /* char[48] EXIF LensModel */
-#define Z8P_NPD_H_RESERVED               0x2A0u /* ..0x3FF zero           */
+/* 05.11.00 Lead-Lag comm-delay compensator & Tier B/C rescue telemetry */
+#define Z8P_NPD_H_LL_LEAD_FRAMES         0x2A0u /* u32 predictive lead    */
+#define Z8P_NPD_H_LL_BRAKE_FRAMES        0x2A4u /* u32 approach braking   */
+#define Z8P_NPD_H_LL_DAMP_FRAMES         0x2A8u /* u32 overshoot damping  */
+#define Z8P_NPD_H_ACTIVE_TIERBC_REDBOX   0x2ACu /* u32 Tier B/C rescues   */
+#define Z8P_NPD_H_RESERVED               0x2B0u /* ..0x3FF zero           */
 
 #define Z8P_NPD_LENS_PROF_NIKKOR         0u
 #define Z8P_NPD_LENS_PROF_VILTROX_135    1u
@@ -189,6 +194,10 @@
 #define Z8P_NPD_FR_FLAG_REDBOX           0x02u
 #define Z8P_NPD_FR_FLAG_H20_BURST        0x04u
 #define Z8P_NPD_FR_FLAG_SPARSE_REDBOX    0x08u
+#define Z8P_NPD_FR_FLAG_TIERBC_REDBOX    0x10u
+#define Z8P_NPD_FR_FLAG_LL_LEAD          0x20u
+#define Z8P_NPD_FR_FLAG_LL_BRAKE         0x40u
+#define Z8P_NPD_FR_FLAG_LL_DAMP          0x80u
 
 /* 8 B per-window tuple offsets. */
 #define Z8P_NPD_WT_MODE_D                0u /* u8 (mode<<4)|(state_D&0xF) */
@@ -317,6 +326,13 @@ typedef struct z8p_npd_shadow_state {
     uint32_t lens_root_sig[4];
     uint8_t  lens_make[8];
     uint8_t  lens_model[48];
+    uint64_t ll_prev_ts;
+    int32_t  ll_prev_med_q8;
+    uint32_t ll_have_prev;
+    uint32_t ll_lead_frames;
+    uint32_t ll_brake_frames;
+    uint32_t ll_damp_frames;
+    uint32_t active_tierbc_redbox_frames;
 } z8p_npd_shadow_state_t;
 
 _Static_assert(sizeof(z8p_npd_shadow_state_t) <= 1024u,
