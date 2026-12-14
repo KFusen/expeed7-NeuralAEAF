@@ -3341,6 +3341,10 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state)
 
 void z8p_np2k_poll(z8p_control_t *c)
 {
+#if !Z8P_NP2K_CARD_LOG_ENABLED
+    (void)c;
+    return;
+#else
     uint8_t *dma = z8p_get_dma();
     z8p_np2k_state_t *s;
     z8p_np2k_file_t *f;
@@ -3388,6 +3392,7 @@ void z8p_np2k_poll(z8p_control_t *c)
     s->last_mode = mode;
     d->last_written_mode = mode;
     d->last_write_cv_lo = (uint32_t)now;
+#endif /* Z8P_NP2K_CARD_LOG_ENABLED */
 }
 
 #endif /* Z8P_NP2K_ENABLED */

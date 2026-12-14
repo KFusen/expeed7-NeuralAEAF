@@ -12040,6 +12040,44 @@ static void test_rel0482_bird_clean_merge(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* 04.83.00 clean-daily: host toggle stays active for every host suite */
+/* ------------------------------------------------------------------ */
+static void test_rel0483_clean_daily(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_state_t *st;
+    uint32_t calls0;
+
+    memset(z8p_test_control, 0, 16384u);
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    b2_setup();
+    np2k_setup_v2();
+    c->cntfrq = 1000000000ull;
+    c->r16.lv_on = 1u;
+    z8p_test_cv = 1000000000ull;
+    st = (z8p_np2k_state_t *)(void *)(z8p_test_dma + Z8P_NP2K_STATE_OFF);
+
+    /* 04.83 host builds keep Z8P_NP2K_CARD_LOG_ENABLED == 1 so every
+     * existing NP2K serializer/parser test keeps its full contract; only
+     * the release firmware build compiles the card writer out. */
+    CHECK(Z8P_NP2K_CARD_LOG_ENABLED == 1,
+          "host NP2K card-log toggle=%d", (int)Z8P_NP2K_CARD_LOG_ENABLED);
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.last_1f_count = 1u;
+    c->np2k_dual.h1_hits = 1u;
+    calls0 = g_card_fs_calls;
+    z8p_np2k_poll(c);
+    CHECK(st->writes == 1u && c->np2k_dual.writes == 1u &&
+          g_card_fs_calls > calls0,
+          "0483 host poll writes=%u dual=%u calls=%u/%u",
+          st->writes, c->np2k_dual.writes, calls0, g_card_fs_calls);
+    g_card_fs_calls = 0u;
+    printf("R0483 clean-daily PASS host-toggle=1 NP2K-card-log-active; "
+           "firmware build Z8P_NP2K_CARD_LOG_ENABLED=0 silent card\n");
+}
+
+/* ------------------------------------------------------------------ */
 /* Release 04.53.00: zero card FS emission, RAM logic unchanged        */
 /* ------------------------------------------------------------------ */
 #if !Z8P_CARD_LOGS_ENABLED
@@ -12117,6 +12155,7 @@ int main(int argc, char **argv)
     test_rel0480_h20_pressure_guard();
     test_rel0481_h20_fast_reacq();
     test_rel0482_bird_clean_merge();
+    test_rel0483_clean_daily();
     printf("r20_clean_dual_host checks=%d failures=%d %s\n",
            g_checks, g_failures, (g_failures == 0) ? "PASS" : "FAIL");
     return (g_failures == 0) ? 0 : 1;
@@ -12147,6 +12186,7 @@ int main(int argc, char **argv)
     test_rel0480_h20_pressure_guard();
     test_rel0481_h20_fast_reacq();
     test_rel0482_bird_clean_merge();
+    test_rel0483_clean_daily();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();
@@ -12222,6 +12262,7 @@ int main(int argc, char **argv)
     test_rel0480_h20_pressure_guard();
     test_rel0481_h20_fast_reacq();
     test_rel0482_bird_clean_merge();
+    test_rel0483_clean_daily();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();

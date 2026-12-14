@@ -45,6 +45,16 @@
 #define Z8P_NP2K_ENABLED 1
 #endif
 
+/* 04.83.00 clean-daily: firmware builds compile the Z8BRNP2K.BIN card
+ * serializer out completely (card-logged probe only in host tests). */
+#ifndef Z8P_NP2K_CARD_LOG_ENABLED
+#ifdef Z8_PROBE_HOST_TEST
+#define Z8P_NP2K_CARD_LOG_ENABLED 1
+#else
+#define Z8P_NP2K_CARD_LOG_ENABLED 0
+#endif
+#endif
+
 #define Z8P_NP2K_FILE_BYTES   2048u
 /* 04.66: the retired PPL 4 KiB workspace at DMA+0x7000 is the only window
  * that never overlaps a live 96x64 NV12 crop (ends at 0x6F44). */

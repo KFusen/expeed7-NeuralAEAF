@@ -1,52 +1,19 @@
 #!/usr/bin/env python3
-"""Phase R19 (04.82.00) Part C: real Z8 RTOS + fresh 8 GiB FAT32 card.
+"""Phase R19 (04.83.00) Part C: real Z8 RTOS + fresh 8 GiB FAT32 card.
 
-Boots dist-release-0453/Z_8_0452.bin (04.52.rJ) on the real Z8 RTOS image
-under WSL QEMU 11.1.1 with a fresh 8 GiB virtual FAT32 NVMe card.
+04.83.00 clean-daily: boots `dist-probe-0483-clean-daily/Z_8_0483.bin` on the
+real Z8 RTOS image under WSL QEMU 11.1.1 with a fresh 8 GiB virtual FAT32 NVMe
+card.  The firmware must leave **ZERO** Z8BR* files on the card while every
+live EL1 subsystem (H1 People 0x713 / Bird 0x725, H2 0x1F capture + skip[2]=1
++ UPIN, H3 0x20 capture + skip[3]=1, FUS1 People/Bird, L2 Table[09], 13 hooks,
+stock sites and model checks) stays 100% active and bit-identical to C 4.82.
 
-Proves the boot path:
-  * Z8BRprob spawns on publish #5 in normal RTOS task context;
-  * the worker runs the ARM64 2.52M Slim 10/10 (CRC 0x084F2EA9);
-  * A:\\Z8BRBOT.BIN (892 B) and A:\\Z8BRL2.BIN are written on FAT32;
-  * the read-only L2 dumper allocates its private image and writes a
-    CRC32-valid L2AF container without faulting;
-  * ZERO Z8BR_CR*.BIN and ZERO Z8BR_DUMP.BIN files are written.
-
-Proves the AF6B telemetry path:
-  * 12 real z8p_af_try_apply frames + 6 body-only R1+R2 frames bring
-    applied_frames above the 15-frame file gate;
-  * the real Z8BRprob worker writes A:\\Z8BRAF.BIN (576 B), parsed PASS.
-
-Proves the R9 read-only taps on the live -smp 4 RTOS:
-  * all NINE live hook words decode to their exact trampoline VAs;
-    0x40695D28 / 0x40695D40 are stock 0xD29A1608 and the retired R7 GUI
-    theme site 0x4032DE68 is stock 0xD2957209 (not a branch);
-  * the real 0x40DFF66C mode tap is executed for People (mode 0) and
-    Animal (mode 1);
-  * the Hook #6 at 0x410F2F38 is executed as the real trampoline: x26 is
-    a private Bird ctx, w20 == 2, w24 is the alias count and the caller
-    [orig_sp + 0x78] word is the private 26-slot cand26 array (the
-    trampoline's own `ldr x3, [sp, #0x178]` supplies it);
-  * the real worker poll writes A:\\Z8BR_B2P.BIN (27,668 B, Z8BRB2P6),
-    parsed PASS with stage_r10/parse_b2p.py (IEEE CRC32, R9 0x890 ReID
-    section with the R8B1 cand26-rescue / LiveView block and the R9
-    0x880..0x890 decode-reject tail, class table 0xA029D7230);
-  * the R8 read-only 5-word defocus telemetry at 0xA029EA0C0 and its
-    "R8L1" L2 header block, plus the live lv_frames counter.
-
-The post-QEMU card is checked with ``fsck.fat -n`` (exit 0) and the four
-camera-created production 8.3 files (Z8BRBOT.BIN / Z8BRAF.BIN / Z8BRL2.BIN /
-Z8BR_B2P.BIN) are extracted, CRC32-checked and parsed.  Only the probe's
-private control page and its private heap images are injected; no Nikon
-image/AF/UI buffer is written.
-
-FAT32 note: the Z8 RTOS FAT32 file service creates only 8.3 directory
-entries.  The three evidence basenames are 9 characters, so the firmware
-writes ``Z8BRBOT.BIN`` / ``Z8BRAF.BIN`` / ``Z8BRL2.BIN`` on this volume and
-the harness adds standard LFN aliases ``Z8BR_BOOT.BIN`` / ``Z8BR_AF6B.BIN`` /
-``Z8BR_L2AF.BIN`` to the exact same directory entries before extraction.
-File first-cluster, length and bytes are unchanged; ``fsck.fat`` validates
-the LFN entries.  Z8BR_B2P.BIN is already 8.3 and needs no alias.
+Where earlier releases parsed the card-emitted Z8BRNP2K.BIN, this release reads
+the equivalent `c->np2k_dual` control page fields and `z8p_np2k_live_t` DMA
+telemetry directly over GDB, and proves the silent-card contract
+(`z8br_files == []`, `unexpected == []`, `fsck_exit == 0`, np2k writes == 0).
+Only the probe's private control page and its private heap images are injected;
+no Nikon image/AF/UI buffer is written.
 """
 from __future__ import annotations
 
@@ -101,13 +68,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0482-bird-clean-merge" / "MANIFEST.json"
-LINK_JSON = HERE.parent / "build_rel0482_bird_clean_merge" / "z8_probe_link.json"
+MANIFEST = ROOT / "dist-probe-0483-clean-daily" / "MANIFEST.json"
+LINK_JSON = HERE.parent / "build_rel0483_clean_daily" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.82.00"
+IDENTITY = "04.83.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -1029,15 +996,24 @@ def inject_np2k_dual(g, symbols: dict, read_cv_va: int):
         call_hook_site(g, 0x40FE76A8, 0x40FE76AC, {}, B2_STACK_TOP)
         ipu_cnt_after = struct.unpack("<H", g.read_bytes(desc1f_va, 2))[0]
 
-        # H2 Test 2: is_np2k==1 (ELF3 0x1F) captures 3 boxes & zeroes desc1f count
+        # H2 Test 2: is_np2k==1 (ELF3 0x1F) captures 3 boxes, sets skip[2]=1
+        # (exact H2_x0 = frame_ctx + 0x29A8 with frame_ctx == h1_last_ctx) and
+        # zeroes desc1f count.
+        qtest_write_bytes(g, ctx_va + 0x2732, b"\x00")
         qtest_write_bytes(g, np2k + 0x3F0, struct.pack("<I", 1))
-        call_hook_site(g, 0x40FE76A8, 0x40FE76AC, {}, B2_STACK_TOP)
+        call_hook_site(g, 0x40FE76A8, 0x40FE76AC,
+                       {0: ctx_va + 0x29A8}, B2_STACK_TOP)
         elf1f_cnt_after = struct.unpack("<H", g.read_bytes(desc1f_va, 2))[0]
+        h2_skip2 = g.read_bytes(ctx_va + 0x2732, 1)[0]
 
-        # H3 Test: is_np2k==1 (ELF3 0x20) captures 2 boxes & zeroes desc20 count
+        # H3 Test: is_np2k==1 (ELF3 0x20) captures 2 boxes, sets skip[3]=1
+        # (exact H3_x0 = frame_ctx + 0x29F8) and zeroes desc20 count.
+        qtest_write_bytes(g, ctx_va + 0x2733, b"\x00")
         qtest_write_bytes(g, np2k + 0x5B8, struct.pack("<I", 1))
-        call_hook_site(g, 0x40FE7E68, 0x40FE7E6C, {}, B2_STACK_TOP)
+        call_hook_site(g, 0x40FE7E68, 0x40FE7E6C,
+                       {0: ctx_va + 0x29F8}, B2_STACK_TOP)
         elf20_cnt_after = struct.unpack("<H", g.read_bytes(desc20_va, 2))[0]
+        h3_skip3 = g.read_bytes(ctx_va + 0x2733, 1)[0]
 
         # 04.68 live direct fusion on the linked code.  Feed one fresh 0x1F
         # People frame (P0 head + eye) and one fresh 0x20 Bird frame, then
@@ -1159,6 +1135,8 @@ def inject_np2k_dual(g, symbols: dict, read_cv_va: int):
         "h2_ipu_cnt_untouched": ipu_cnt_after,
         "h2_elf1f_cnt_zeroed": elf1f_cnt_after,
         "h3_elf20_cnt_zeroed": elf20_cnt_after,
+        "h2_skip2": h2_skip2,
+        "h3_skip3": h3_skip3,
         "h1_expect_ctx": hex(ctx_va),
         "h1_expect_frame": hex(frame_va),
         "h1_expect_cfg": hex(cfg_va),
@@ -1689,17 +1667,17 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0482-bird-clean-merge" / "Z_8_0482.bin")
+                    default=ROOT / "dist-probe-0483-clean-daily" / "Z_8_0483.bin")
     ap.add_argument("--card", type=pathlib.Path, default=None)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
     ap.add_argument("--out", type=pathlib.Path, default=None)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0482_bird_clean_merge_partC.json")
+                    default=HERE / "stage_rel0483_clean_daily_partC.json")
     args = ap.parse_args()
 
     if args.out is None:
-        out = pathlib.Path(f"/tmp/z8_partC_0482_out_{os.getpid()}")
+        out = pathlib.Path(f"/tmp/z8_partC_0483_out_{os.getpid()}")
     else:
         out = args.out
     out = out.resolve()
@@ -1707,7 +1685,7 @@ def main() -> int:
         raise SystemExit(f"output exists: {out}")
     fresh_card = args.fresh_card
     if args.card is None:
-        card = pathlib.Path(f"/tmp/z8_partC_0482_card_{os.getpid()}.raw")
+        card = pathlib.Path(f"/tmp/z8_partC_0483_card_{os.getpid()}.raw")
         fresh_card = True
     else:
         card = args.card
@@ -1719,11 +1697,11 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0482.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0483.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0482.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0483.bin"]["sha256"]))
 
     stock_seed = None
     if fresh_card:
@@ -1761,6 +1739,7 @@ def main() -> int:
     ctl = {}
     injection = af_cycle = body_cycle = veto_cycle = b2_injection = None
     np2k_dual_obs = {}
+    np2k_live_obs = {}
     elf3_obs: dict = {}
     probe = probe_tail = alias = b""
     hook_words = {}
@@ -1806,28 +1785,66 @@ def main() -> int:
             int(symbols["z8p_read_cv"]["va"], 16),
             injection["result_va_int"])
         b2_injection = inject_b2(g, symbols, ctl)
-        # 04.68.00 calibrated dual-skeleton NP2K: exercise linked H1/H2/H3 on EL1
-        # then let live CPU1 emit Z8BRNP2K.BIN v2 (2048 B) onto FAT32 card.
+        # 04.83 clean-daily calibrated dual-skeleton NP2K: exercise linked
+        # H1/H2/H3 on EL1, then resume the live RTOS.  The silent firmware
+        # never emits Z8BRNP2K.BIN; verify writes stay 0 and read the live
+        # np2k_dual / np2k_live control/DMA fields directly over GDB.
         np2k_dual_obs = inject_np2k_dual(g, symbols, int(symbols["z8p_read_cv"]["va"], 16))
         ctl = control_dict(g.read_bytes(CONTROL_VA, 0x4000))
         # Resume the real RTOS so CPU1 publishes, the Gear engine polls and
-        # the B2 taps run.  No file wait: the release worker never writes.
+        # the B2 taps run.  No file wait: the silent release worker never writes.
         for _it in range(24):
             g.qmp.command("cont")
             time.sleep(2)
             g.qmp.command("stop")
             ctl = control_dict(g.read_bytes(CONTROL_VA, 0x4000))
-            np2k_writes = u32(g.read_bytes(NP2K_DMA_VA + 0x7804, 4), 0)
-            if _it in (0, 2, 5, 11, 23) or np2k_writes >= 1:
+            np2k_writes = u32(g.read_bytes(CONTROL_VA + 0x1A0 + 0x54, 4), 0)
+            if _it in (0, 2, 5, 11, 23):
                 print(f"resume[{_it}]: slim_hb={ctl['slim_heartbeat']} "
                       f"lv_on={ctl['p0_lv_on']} np2k_w={np2k_writes} "
                       f"l2_cnt={ctl['l2_count']} t9_w={ctl['l2_t9_writes']}",
                       flush=True)
             if (ctl["l2_count"] >= 1 and ctl["publish_calls"] >= 5 and
-                    ctl["l2_t9_writes"] >= 3 and np2k_writes >= 1):
+                    ctl["l2_t9_writes"] >= 3):
                 break
         ctl_raw = g.read_bytes(CONTROL_VA, 0x4000)
         ctl = control_dict(ctl_raw)
+        # 04.83 silent-card direct EL1 telemetry read (no card file parse):
+        # c->np2k_dual @ control+0x1A0 and z8p_np2k_live_t @ DMA+0x7900.
+        dual_raw = ctl_raw[0x1A0:0x1A0 + 0x2C8]
+        live_raw = g.read_bytes(NP2K_DMA_VA + 0x7900, 0x700)
+        state_raw = g.read_bytes(NP2K_DMA_VA + 0x7800, 8)
+        np2k_live_obs = {
+            "magic": u32(live_raw, 0x000),
+            "fuse": list(struct.unpack_from("<18I", live_raw, 0x2C4)),
+            "skm": list(struct.unpack_from("<23I", live_raw, 0x478)),
+            "hz60": list(struct.unpack_from("<7I", live_raw, 0x4D4)),
+            "upin": list(struct.unpack_from("<7I", live_raw, 0x4F0)),
+            "up73": list(struct.unpack_from("<5I", live_raw, 0x544)),
+            "sp74_flags": u32(live_raw, 0x578),
+            "sp74_bkt_mismatch": u32(live_raw, 0x57C),
+            "sp74_buf2_va": u64(live_raw, 0x580),
+            "sp74_box": list(struct.unpack_from("<6H", live_raw, 0x588)),
+            "sp74_h1_vsync_saves": u32(live_raw, 0x678),
+            "dual": {
+                "h1_hits": u32(dual_raw, 0x008),
+                "h1_launch_1f": u32(dual_raw, 0x010),
+                "h1_launch_20": u32(dual_raw, 0x014),
+                "h2_hits": u32(dual_raw, 0x018),
+                "h3_hits": u32(dual_raw, 0x020),
+                "np2k_ptr0": u64(dual_raw, 0x000),
+                "stream_w": u32(dual_raw, 0x040),
+                "stream_h": u32(dual_raw, 0x044),
+                "last_1f_count": u32(dual_raw, 0x04C),
+                "last_20_count": u32(dual_raw, 0x050),
+                "writes": u32(dual_raw, 0x054),
+                "peak_score_1f": struct.unpack_from("<H", dual_raw, 0x2BE)[0],
+                "peak_score_20": struct.unpack_from("<H", dual_raw, 0x2C0)[0],
+                "diag_flags": u32(dual_raw, 0x2C4),
+            },
+            "state_magic": u32(state_raw, 0x0),
+            "state_writes": u32(state_raw, 0x4),
+        }
         probe = g.read_bytes(PROBE_VA, int(manifest["probe"]["bytes"]))
         probe_tail = g.read_bytes(PROBE_VA + int(manifest["probe"]["bytes"]),
                                   PROBE_RESERVE - int(manifest["probe"]["bytes"]))
@@ -1901,50 +1918,17 @@ def main() -> int:
                  if pathlib.PurePosixPath(p).name.upper() == ppl_name]
     np2k_files = [p for p in z8br
                   if pathlib.PurePosixPath(p).name.upper() == np2k_name]
-    legacy_z8br = [p for p in z8br
-                   if p not in ppl_files and p not in np2k_files]
+    # 04.83 clean-daily silent card: only the harness-seeded stock Nikon
+    # entries are allowed; ZERO Z8BR* files may exist.
     allow = {"NIKON001.DSC", "DCIM", "DCIM/100NZ8",
-             "DCIM/100NZ8/_DSC0001.JPG", "NIKON", "NIKON/Z_8", ppl_name,
-             np2k_name}
+             "DCIM/100NZ8/_DSC0001.JPG", "NIKON", "NIKON/Z_8"}
     unexpected = sorted(set(entries) - allow)
-    # The dedicated 4 KiB portrait probe is the ONE allowed Z8BR file.
-    ppl_ok = False
-    ppl_bytes = b""
-    if ppl_files:
-        try:
-            fat32.extract(card, ppl_name, out / ppl_name)
-            ppl_bytes = (out / ppl_name).read_bytes()
-            ppl_ok = (len(ppl_bytes) == 4096 and
-                      ppl_bytes[:8] == b"Z8PPL001" and
-                      ppl_bytes[0x10:0x18] == b"04.64.00" and
-                      int.from_bytes(ppl_bytes[0xFFC:0x1000], "little") ==
-                      (binascii.crc32(ppl_bytes[:0xFFC]) & 0xFFFFFFFF))
-        except Exception:  # noqa: BLE001
-            ppl_ok = False
-    np2k_ok = False
-    np2k_bytes = b""
-    np2k_parsed = None
-    if np2k_files:
-        try:
-            fat32.extract(card, np2k_name, out / np2k_name)
-            np2k_bytes = (out / np2k_name).read_bytes()
-            sys.path.insert(0, str(HERE.parent))
-            import parse_z8brnp2k_v2 as np2k_v2  # noqa: E402
-            np2k_parsed = np2k_v2.parse(np2k_bytes)
-            np2k_ok = (len(np2k_bytes) == 2048 and
-                       np2k_parsed["header"]["version"] == 2 and
-                       np2k_parsed["crc32"]["ok"] is True)
-        except Exception:  # noqa: BLE001
-            np2k_ok = False
-    # Raw byte scan: no LEGACY Z8BR telemetry name may survive even in an
-    # orphaned cluster.  Z8BRPPL.BIN is the sole allowed probe name.
-    legacy_bytes = (b"Z8BRBOT.BIN", b"Z8BRAF.BIN", b"Z8BRL2.BIN",
-                    b"Z8BR_B2P.BIN", b"Z8BR_BOOT.BIN", b"Z8BR_AF6B.BIN",
-                    b"Z8BR_L2AF.BIN", b"Z8BR_CR", b"Z8BR_DUMP.BIN")
+    # Raw byte scan: no Z8BR* card string may survive even in an orphaned
+    # cluster or deleted directory entry.
     try:
         with open(card, "rb") as fh:
             with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-                z8br_bytes = any(mm.find(s) != -1 for s in legacy_bytes)
+                z8br_bytes = mm.find(b"Z8BR") != -1
     except Exception:  # noqa: BLE001
         z8br_bytes = True
 
@@ -1987,11 +1971,14 @@ def main() -> int:
         "zero_files_ok": ctl["files_ok"] == 0,
         "zero_files_fail": ctl["files_fail"] == 0,
         "zero_dumps": ctl["dumps"] == 0,
-        "zero_z8br_card_files": not legacy_z8br,
+        "zero_z8br_card_files": z8br == [],
         "zero_z8br_card_bytes": not z8br_bytes,
-        "ppl_probe_retired": len(ppl_files) == 0,
-        "np2k_probe_file_ok": bool(np2k_files) and np2k_ok,
-        "np2k_probe_single": len(np2k_files) == 1,
+        "ppl_probe_file_absent": len(ppl_files) == 0,
+        "np2k_probe_file_absent": len(np2k_files) == 0,
+        "np2k_dual_writes_zero": np2k_live_obs["dual"]["writes"] == 0,
+        "np2k_dma_state_untouched": (
+            np2k_live_obs["state_magic"] == 0 and
+            np2k_live_obs["state_writes"] == 0),
         "np2k_v2_h1_inject_ok": (
             np2k_dual_obs["h1_ppl_mask"] == "0x713" and
             np2k_dual_obs["h1_ppl_w8"] == "0x713" and
@@ -2001,6 +1988,9 @@ def main() -> int:
             np2k_dual_obs["h2_ipu_cnt_untouched"] == 3 and
             np2k_dual_obs["h2_elf1f_cnt_zeroed"] == 0 and
             np2k_dual_obs["h3_elf20_cnt_zeroed"] == 0),
+        "np2k_v2_skip_flags_ok": (
+            np2k_dual_obs["h2_skip2"] == 1 and
+            np2k_dual_obs["h3_skip3"] == 1),
         "np2k_v2_h1_diag_ok": (
             np2k_dual_obs["diag"]["h1_last_ctx"] ==
             int(np2k_dual_obs["h1_expect_ctx"], 16) and
@@ -2032,41 +2022,30 @@ def main() -> int:
             np2k_dual_obs["upstream"]["done4"] == 1 and
             np2k_dual_obs["upstream"]["bkt_cnts"] == [1, 1, 1, 0, 1] and
             np2k_dual_obs["upstream"]["pose_guard"] == [0, 0, 1]),
-        "np2k_v2_fus1_parsed_ok": (
-            np2k_parsed is not None and
-            np2k_parsed.get("fuse", {}).get("present") is True and
-            np2k_parsed["fuse"]["ppl_synth_p4"] >= 1 and
-            np2k_parsed["fuse"]["bird_refine_p3"] >= 1 and
-            np2k_parsed.get("skm", {}).get("present") is True and
-            np2k_parsed.get("hz60", {}).get("present") is True and
-            np2k_parsed.get("upin", {}).get("present") is True and
-            np2k_parsed["upin"]["up_inject_total"] >= 1 and
-            np2k_parsed["upin"]["up_inject_odd60"] >= 1 and
-            np2k_parsed.get("up73", {}).get("present") is True and
-            np2k_parsed.get("sp74", {}).get("present") is True and
-            np2k_parsed["sp74"]["magic"] == 0x34375053 and
-            np2k_parsed.get("pd74", {}).get("present") is True and
-            np2k_parsed["pd74"]["magic"] == 0x34374450),
-        "np2k_v2_parsed_fields_ok": (
-            np2k_parsed is not None and
-            np2k_parsed["h1"]["hits"] >= 2 and
-            np2k_parsed["h1"]["launch_1f"] >= 1 and
-            np2k_parsed["h1"]["launch_20"] >= 1 and
-            np2k_parsed["h1"]["np2k_ptr0"] == 0x0E19421800 and
-            np2k_parsed["h1"]["stream_w"] == 384 and
-            np2k_parsed["h1"]["stream_h"] == 256 and
-            np2k_parsed["h2"]["count"] == 3 and
-            np2k_parsed["h3"]["count"] == 2 and
-            np2k_parsed["diag"]["present"] is True and
-            np2k_parsed["diag"]["peak_score_1f"] >= 912 and
-            np2k_parsed["diag"]["peak_score_20"] >= 881),
+        "np2k_live_fus1_upin_ok": (
+            np2k_live_obs["magic"] == 0x564C504E and
+            np2k_live_obs["fuse"][2] >= 1 and
+            np2k_live_obs["fuse"][11] >= 1 and
+            np2k_live_obs["upin"][1] >= 1 and
+            np2k_live_obs["upin"][2] >= 1),
+        "np2k_live_dual_fields_ok": (
+            np2k_live_obs["dual"]["h1_hits"] >= 2 and
+            np2k_live_obs["dual"]["h1_launch_1f"] >= 1 and
+            np2k_live_obs["dual"]["h1_launch_20"] >= 1 and
+            np2k_live_obs["dual"]["np2k_ptr0"] == 0x0E19421800 and
+            np2k_live_obs["dual"]["stream_w"] == 384 and
+            np2k_live_obs["dual"]["stream_h"] == 256 and
+            np2k_live_obs["dual"]["last_1f_count"] == 3 and
+            np2k_live_obs["dual"]["last_20_count"] == 2 and
+            np2k_live_obs["dual"]["peak_score_1f"] >= 912 and
+            np2k_live_obs["dual"]["peak_score_20"] >= 881),
         "elf3_tables_exact": elf3_obs.get("ok") is True,
         "card_only_stock_nikon": not unexpected,
         "fsck_exit_0": fsck["fsck_exit"] == 0,
         "fsck_no_errors": fsck["fsck_exit"] == 0,
 
         # ---- firmware / runtime identity -----------------------------
-        "runtime_identity_04_72_00": runtime_id == IDENTITY.encode(),
+        "runtime_identity_04_83_00": runtime_id == IDENTITY.encode(),
         # ---- 04.72 Pure Hardware NPU+IPU: CPU1 service live, CPU2 untouched --
         "cpu1_service_task_live": (ctl["slim_task_id"] != 0 and
                                    ctl["slim_smp_spawned"] == 1 and
@@ -2102,20 +2081,20 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0482-bird-clean-merge-partC/v1",
+        "schema": "z8-probe-0483-clean-daily-partC/v1",
         "status": status,
-        "stage": "REL0482_BIRD_CLEAN_MERGE_NP2K",
+        "stage": "REL0483_CLEAN_DAILY_NP2K",
         "part": "C",
         "np2k_dual_el1": np2k_dual_obs,
-        "np2k_v2_parsed": np2k_parsed,
+        "np2k_live_el1": np2k_live_obs,
         "elf3": elf3_obs,
         "firmware": {"path": str(args.firmware), "bytes": args.firmware.stat().st_size,
                      "sha256": firmware_sha, "identity": IDENTITY},
         "runtime_identity": runtime_id.decode("ascii", "replace"),
         "card": {"path": str(card), "seed": stock_seed,
                  "entries": sorted(entries),
-                 "z8br_files": z8br, "ppl_probe_ok": ppl_ok, "unexpected": unexpected,
-                 "fsck": fsck},
+                 "z8br_files": z8br, "ppl_probe_ok": False,
+                 "unexpected": unexpected, "fsck": fsck},
         "control": ctl,
         "control_after_boot": after_boot,
         "control_before_injection": control_before_injection,

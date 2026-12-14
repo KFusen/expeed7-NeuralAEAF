@@ -1,27 +1,26 @@
 #!/usr/bin/env bash
-# 04.82.00 Bird-Clean-Merge Dual-Skeleton Concurrent NeuPro-S test firmware build.
+# 04.83.00 Clean-Daily Silent Dual-Skeleton Concurrent NeuPro-S firmware build.
 #
-# Clean clone of the real-Z8-verified 04.64.00 pipeline with:
-#   * the legacy Z8BRPPL.BIN card serializer disabled in firmware (host tests
-#     keep it enabled), freeing ~5.5 KiB of the first 128 KiB cave;
-#   * H1/H2/H3 + H13 concurrent NP2K hooks (13 hooks total);
-#   * Z8BRNP2K.BIN v2 (2,048 B) dual-skeleton capture;
-#   * 04.80 closed-loop silicon DDR-pressure pacing on high-pressure H20
-#     frames (pure-stock 0x703 relief frames, strict 1-on/1-off);
-#   * 04.81 exact same-frame d0_0 0x1F relay at Hook #13, 350 ms up_lock
-#     release, Tier 3 Face (880/900/920) unlock and Tier 4 48 px confirm;
-#   * 04.82 Bird H3 skip[3]=1 (frame_ctx + 0x2733) mirror of the 04.79 H2
-#     People fix, stopping Nikon's two Vehicle memset + association passes.
+# Clean daily-use build based 100% on the proven C 4.82 runtime with ALL
+# CFexpress/SD card logging disabled:
+#   * legacy Z8BRPPL.BIN / Z8BR_BOOT / Z8BR_AF6B / Z8BRL2 / Z8BR_B2P writers
+#     stay compiled out (Z8P_CARD_LOGS_ENABLED=0, Z8P_ENABLE_DUMP_WRITES=0);
+#   * Z8BRNP2K.BIN v2 serializer is compiled out in firmware
+#     (Z8P_NP2K_CARD_LOG_ENABLED=0); host suites keep it enabled;
+#   * Z8BRNP2K.BIN path string and z8p_card_emit are dead-code eliminated
+#     from the linked probe by --gc-sections;
+#   * every C 4.82 real-time AF / tracking / H1 / H2 / H3 / Hook #13 / UPIN /
+#     FUS1 / L2 behavior stays bit-for-bit identical (13 hooks total).
 #
 # Only the first 128 KiB cave 0x40BA0000..0x40BC0000 is ever written; the
 # second 128 KiB 0x40BC0000..0x40BE0000 stays 0 B.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0482_bird_clean_merge/src
-OUT=build_rel0482_bird_clean_merge
-STAGE=stage_rel0482_bird_clean_merge
-DIST=../../dist-probe-0482-bird-clean-merge
+SRC=stage_rel0483_clean_daily/src
+OUT=build_rel0483_clean_daily
+STAGE=stage_rel0483_clean_daily
+DIST=../../dist-probe-0483-clean-daily
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -37,7 +36,7 @@ CF=(
 # Firmware-only: 04.72 Pure Hardware NPU+IPU  EALL CPU neural networks (Slim,
 # VetoNet-64, land5), the NEON inference engine, and the retired Z8BRPPL.BIN
 # serializer are compiled out.  Host suites keep all of them enabled.
-FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0 -DZ8P_CPU_AI_ENABLED=0)
+FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0 -DZ8P_CPU_AI_ENABLED=0 -DZ8P_CARD_LOGS_ENABLED=0 -DZ8P_ENABLE_DUMP_WRITES=0u -DZ8P_NP2K_CARD_LOG_ENABLED=0)
 NCF=(
   -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
   -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -193,7 +192,7 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0482_bird_clean_merge_asm_audit.json" \
+  --json "$OUT/stage_rel0483_clean_daily_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
 
@@ -209,9 +208,20 @@ fi
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0482_bird_clean_merge_link_audit.json" \
+  --json "$OUT/stage_rel0483_clean_daily_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
+
+echo "== 04.83 silent-card probe contract =="
+if grep -aqE 'Z8BRNP2K\.BIN|Z8BRPPL\.BIN' "$OUT/z8_probe_linked.bin"; then
+  echo "FAILED: card path string present in release probe"
+  exit 1
+fi
+if aarch64-linux-gnu-nm "$OUT/z8_probe.elf" | grep -qE '(^|[[:space:]])z8p_card_emit$'; then
+  echo "FAILED: z8p_card_emit symbol present in release probe"
+  exit 1
+fi
+echo "silent-card probe PASS: no Z8BRNP2K.BIN/Z8BRPPL.BIN string, no z8p_card_emit symbol"
 
 echo "== host core test =="
 ASAN_OPTIONS=detect_leaks=0 "$OUT/test_z8_probe_host" \
@@ -306,6 +316,14 @@ rc7=$?
 echo "$rc7" > "$OUT/dual_host_test.exit"
 tail -8 "$OUT/dual_host_test.log"
 
+for hlog in host_test.log rel_host_test.log dual_host_test.log; do
+  if ! grep -q "R0483 clean-daily PASS" "$OUT/$hlog"; then
+    echo "FAILED: missing 'R0483 clean-daily PASS' marker in $OUT/$hlog"
+    exit 1
+  fi
+done
+echo "04.83 host marker PASS: R0483 clean-daily PASS in host/rel/dual logs"
+
 if [ "$(cat "$OUT/host_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/af_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/p0_test.exit")" != "0" ] || \
@@ -327,15 +345,15 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 04.82.00 Bird-Clean-Merge firmware (dist-probe-0482-bird-clean-merge) =="
+echo "== pack 04.83.00 Clean-Daily firmware (dist-probe-0483-clean-daily) =="
 mkdir -p "$DIST"
-python3 "$STAGE/pack_0482_bird_clean_merge.py" --out-dir "$DIST" \
+python3 "$STAGE/pack_0483_clean_daily.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
 tail -30 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0482_bird_clean_merge_verify.json" \
+  --json "$STAGE/stage_rel0483_clean_daily_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0

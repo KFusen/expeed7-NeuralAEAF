@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Independent 04.82.00 (`C 4.82`) bird-clean-merge dual-skeleton NP2K audit.
+"""Independent 04.83.00 (`C 4.83`) clean-daily silent dual-skeleton audit.
 
-Re-derives every release, contract, hook, cave, sanitizer, and embedded qdata
-invariant directly from `dist-probe-0482-bird-clean-merge/Z_8_0482.bin`,
-official `Z_8_0311.bin`, and proven real-Z8 base `Z_8_0464.bin`.
+Re-derives every release, contract, hook, cave, sanitizer, embedded qdata and
+silent-card invariant directly from
+`dist-probe-0483-clean-daily/Z_8_0483.bin`, official `Z_8_0311.bin`, and
+proven real-Z8 base `Z_8_0464.bin`.
 """
 from __future__ import annotations
 
@@ -29,10 +30,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0482-bird-clean-merge" / "Z_8_0482.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0482-bird-clean-merge" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0482-bird-clean-merge" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0482-bird-clean-merge" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0483-clean-daily" / "Z_8_0483.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0483-clean-daily" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0483-clean-daily" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0483-clean-daily" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -40,11 +41,11 @@ OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
 
-BUILD_DIR = HERE.parent / "build_rel0482_bird_clean_merge"
+BUILD_DIR = HERE.parent / "build_rel0483_clean_daily"
 PROBE_BIN = BUILD_DIR / "z8_probe_linked.bin"
 PROBE_LINK = BUILD_DIR / "z8_probe_link.json"
-PROBE_ASM = BUILD_DIR / "stage_rel0482_bird_clean_merge_asm_audit.json"
-PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0482_bird_clean_merge_link_audit.json"
+PROBE_ASM = BUILD_DIR / "stage_rel0483_clean_daily_asm_audit.json"
+PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0483_clean_daily_link_audit.json"
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_link.json"
 
@@ -63,9 +64,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "04.82.00"
-PUBLIC = "04.82"
-EG_NAME = "eg2070_048200.bi"
+IDENTITY = "04.83.00"
+PUBLIC = "04.83"
+EG_NAME = "eg2070_048300.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -176,7 +177,7 @@ STOCK_SITES = {
 CARD_STRINGS = (b"Z8BRB2P6", b"Z8R5REID", b"R19T", b"Z8BRL2AF", b"Z8BRAF6B",
                 b"Z8BRBOT.BIN", b"Z8BRAF.BIN", b"Z8BRL2.BIN",
                 b"Z8BR_B2P.BIN", b"Z8BR_DUMP.BIN", b"Z8BR_CR",
-                b"Z8BRPPL.BIN")
+                b"Z8BRPPL.BIN", b"Z8BRNP2K.BIN")
 
 
 def sha(data: bytes) -> str:
@@ -281,11 +282,11 @@ def main() -> int:
     pkg = open_lax(raw)
     eg = pkg.eg
     check("eg_bytes_81807711", len(eg) == EG_LEN, len(eg))
-    check("eg_name_eg2070_048200_bi", pkg.modules[2]["name"] == EG_NAME,
+    check("eg_name_eg2070_048300_bi", pkg.modules[2]["name"] == EG_NAME,
           pkg.modules[2]["name"])
-    check("identity_runtime_04_82_00",
+    check("identity_runtime_04_83_00",
           eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
-    check("identity_trailer_04_82_00",
+    check("identity_trailer_04_83_00",
           eg[TRAILER_ID_OFF:TRAILER_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
     check("eg_crc16", binascii.crc_hqx(eg, 0) == 0)
 
@@ -308,8 +309,8 @@ def main() -> int:
     )
     check("outer_all_module_crc_and_sha", mod_ok)
 
-    # Public display version "04.82" (C 4.82)
-    check("public_version_words_04_82",
+    # Public display version "04.83" (C 4.83)
+    check("public_version_words_04_83",
           eg[PUB_VER_OFF:PUB_VER_END] == public_words(PUBLIC),
           eg[PUB_VER_OFF:PUB_VER_END].hex())
 
@@ -405,17 +406,21 @@ def main() -> int:
             i += 1
     check("diff_vs_0464_only_allowed_spans", not stray, stray[:8])
 
-    # Card strings in probe: ONLY A:\Z8BRNP2K.BIN and B:\Z8BRNP2K.BIN
+    # 04.83 silent-card contract: ZERO Z8BR* card path strings in the probe.
     _np2k_a = b"A:\\Z8BRNP2K.BIN"
     _np2k_b = b"B:\\Z8BRNP2K.BIN"
-    _resid = probe.replace(_np2k_a, b"").replace(_np2k_b, b"")
-    check("release_only_np2k_card_paths",
+    check("release_no_z8brnp2k_card_path",
+          b"Z8BRNP2K.BIN" not in probe and _np2k_a not in probe
+          and _np2k_b not in probe)
+    check("release_zero_card_path_strings",
           all(s not in probe for s in CARD_STRINGS)
-          and probe.count(_np2k_a) == 1 and probe.count(_np2k_b) == 1
-          and b".BIN" not in _resid and b"A:\\" not in _resid and b"B:\\" not in _resid)
+          and b".BIN" not in probe and b"A:\\" not in probe
+          and b"B:\\" not in probe)
 
-    # All 12 hooks verified
+    # All 13 hooks verified
     symbols = link["symbols"]
+    check("release_no_z8p_card_emit_symbol",
+          "z8p_card_emit" not in symbols)
     hook_ok = True
     hook_records = []
     for va, kind, name in HOOKS:
@@ -474,14 +479,17 @@ def main() -> int:
         ("host_r0472", "host_test.log", "R0472 tree+upstream PASS"),
         ("host_r0473", "host_test.log", "R0473 a7R6-clean-tree PASS"),
         ("host_r0482", "host_test.log", "R0482 bird-clean-merge PASS"),
+        ("host_r0483", "host_test.log", "R0483 clean-daily PASS"),
         ("rel_host_r0471", "rel_host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("rel_host_r0472", "rel_host_test.log", "R0472 tree+upstream PASS"),
         ("rel_host_r0473", "rel_host_test.log", "R0473 a7R6-clean-tree PASS"),
         ("rel_host_r0482", "rel_host_test.log", "R0482 bird-clean-merge PASS"),
+        ("rel_host_r0483", "rel_host_test.log", "R0483 clean-daily PASS"),
         ("dual_host_r0471", "dual_host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("dual_host_r0472", "dual_host_test.log", "R0472 tree+upstream PASS"),
         ("dual_host_r0473", "dual_host_test.log", "R0473 a7R6-clean-tree PASS"),
         ("dual_host_r0482", "dual_host_test.log", "R0482 bird-clean-merge PASS"),
+        ("dual_host_r0483", "dual_host_test.log", "R0483 clean-daily PASS"),
         ("af_test_log", "af_test.log", "failures=0 PASS"),
         ("rel_af_test_log", "rel_af_test.log", "failures=0 PASS"),
         ("p0_test_log", "p0_test.log", "failures=0 PASS"),
@@ -517,7 +525,12 @@ def main() -> int:
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0482.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0483.bin"]["sha256"] == sha(raw))
+    check("manifest_silent_card",
+          man.get("silent_card", {}).get("enabled") is True
+          and man.get("silent_card", {}).get("np2k_card_log_enabled") == 0
+          and man.get("silent_card", {}).get("probe_z8brnp2k_string_present") is False
+          and man.get("silent_card", {}).get("probe_card_emit_symbol_present") is False)
     check("manifest_qdata_sha_match",
           man["qdata"]["people_0x1f"]["sha256"] == p_info["sha256"]
           and man["qdata"]["bird_0x20"]["sha256"] == b_info["sha256"])
@@ -529,12 +542,15 @@ def main() -> int:
           and pa["hook_count"] == 13
           and pa["second_cave_zero"] is True
           and pa["elf3_tables_verified"] is True
-          and pa["public_display_version"] == PUBLIC)
+          and pa["public_display_version"] == PUBLIC
+          and pa.get("silent_card") is True
+          and pa.get("probe_z8brnp2k_string_present") is False
+          and pa.get("probe_card_emit_symbol_present") is False)
 
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0482-bird-clean-merge-verify/v1",
+        "schema": "z8-probe-0483-clean-daily-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw), "identity": IDENTITY,
                     "eg_name": EG_NAME, "public_version": PUBLIC},
@@ -550,7 +566,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0482_BIRD_CLEAN_MERGE verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0483_CLEAN_DAILY verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("FAILED:", failed)

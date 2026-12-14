@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release 04.68.00 linked-probe audit.
+"""Release 04.83.00 clean-daily linked-probe audit.
 
 Re-derives every cave invariant from build_rel0453/z8_probe_linked.bin and
 build_rel0453/z8_probe_link.json:
@@ -81,22 +81,16 @@ NP2K_PATH_B = b"B:\\Z8BRNP2K.BIN"
 
 
 def _no_legacy_card_paths(probe: bytes) -> bool:
-    """04.64.00: the ONLY card strings allowed are the dedicated 4 KiB
-    portrait probe and the 1 KiB NP2K probe paths.  Legacy Z8BR telemetry
-    paths/magics stay absent."""
+    """04.83.00 clean-daily: ZERO card path/file strings may survive in the
+    release firmware probe.  The NP2K and PPL serializers are compiled out
+    and every Z8BR* file writer is absent."""
     if any(s in probe for s in CARD_FILE_STRINGS):
         return False
-    # 04.66 firmware retires the legacy Z8BRPPL.BIN serializer: only the
-    # Z8BRNP2K.BIN v2 path pair may survive.
-    if probe.count(PPL_PATH_A) != 0 or probe.count(PPL_PATH_B) != 0:
-        return False
-    for a, b in ((NP2K_PATH_A, NP2K_PATH_B),):
-        if probe.count(a) != 1 or probe.count(b) != 1:
+    for s in (PPL_PATH_A, PPL_PATH_B, NP2K_PATH_A, NP2K_PATH_B):
+        if s in probe:
             return False
-    residue = probe
-    residue = residue.replace(NP2K_PATH_A, b"").replace(NP2K_PATH_B, b"")
-    return (b".BIN" not in residue and b"A:\\" not in residue and
-            b"B:\\" not in residue)
+    return (b".BIN" not in probe and b"A:\\" not in probe and
+            b"B:\\" not in probe and b"Z8BRNP2K.BIN" not in probe)
 
 
 def blob(doc, data, name, n):
@@ -107,10 +101,10 @@ def blob(doc, data, name, n):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0482_bird_clean_merge" /
+                    default=HERE.parent / "build_rel0483_clean_daily" /
                     "z8_probe_linked.bin")
     ap.add_argument("--link", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0482_bird_clean_merge" /
+                    default=HERE.parent / "build_rel0483_clean_daily" /
                     "z8_probe_link.json")
     ap.add_argument("--base-bin", type=pathlib.Path,
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
@@ -119,7 +113,7 @@ def main() -> int:
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
                     "z8_probe_link.json")
     ap.add_argument("--offsets", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0482_bird_clean_merge" / "offsets.txt")
+                    default=HERE.parent / "build_rel0483_clean_daily" / "offsets.txt")
     ap.add_argument("--json", type=pathlib.Path, default=None)
     args = ap.parse_args()
 
@@ -150,7 +144,7 @@ def main() -> int:
                 "z8p_np2k_reset",
                 "z8p_static_af_decide", "z8p_static_af_damp",
                 "z8p_af_damp_gain", "z8p_rev_brake_hook",
-                "z8p_np2k_build", "z8p_np2k_poll",
+                "z8p_np2k_poll",
                 "z8p_h1_safe_launch", "z8p_h2_people_capture",
                 "z8p_h3_bird_capture", "z8p_s2_should_skip")
     checks = {
@@ -182,6 +176,12 @@ def main() -> int:
         "l2_b2_card_writers_inlined_noop": ("z8p_b2_write" not in syms and
                                            "z8p_l2_write" not in syms),
         "release_no_card_path_strings": _no_legacy_card_paths(probe),
+        "release_z8brnp2k_path_absent": (NP2K_PATH_A not in probe and
+                                         NP2K_PATH_B not in probe and
+                                         b"Z8BRNP2K.BIN" not in probe),
+        "release_z8brppl_path_absent": (PPL_PATH_A not in probe and
+                                        PPL_PATH_B not in probe),
+        "z8p_card_emit_absent": "z8p_card_emit" not in syms,
         "release_no_card_telemetry_magics": not any(m in probe
                                                     for m in CARD_MAGICS),
         "long_names_absent": not any(n in probe for n in LONG_NAMES),
@@ -214,10 +214,12 @@ def main() -> int:
             "land5_retired": True,
             "neon_engine_retired": True,
         },
-        "card_logs": "compiled out (Z8P_RELEASE_NO_CARD_LOGS=1)",
+        "card_logs": ("compiled out (Z8P_RELEASE_NO_CARD_LOGS=1, "
+                      "Z8P_CARD_LOGS_ENABLED=0, Z8P_NP2K_CARD_LOG_ENABLED=0)"),
         "card_path_strings_in_probe": 0,
         "ppl_probe_paths": [],
-        "np2k_probe_paths": ["A:\\Z8BRNP2K.BIN", "B:\\Z8BRNP2K.BIN"],
+        "np2k_probe_paths": [],
+        "silent_card": True,
     }
     if args.json is not None:
         args.json.parent.mkdir(parents=True, exist_ok=True)
