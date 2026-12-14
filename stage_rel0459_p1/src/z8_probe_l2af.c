@@ -562,6 +562,11 @@ static void l2_static_capture(z8p_control_t *c)
         return;
     }
 
+#if Z8P_CARD_LOGS_ENABLED || defined(Z8_PROBE_HOST_TEST) || \
+    defined(Z8_PROBE_PARTB_TEST)
+    /* 04.59.00 first-cave reclaim: release mode never allocates the L2
+     * card image (buf_ptr == 0, the early return above), so the copy
+     * branch is dead in the firmware and stays only in the harness. */
     {
         uint8_t *base = (uint8_t *)(uintptr_t)st->buf_ptr;
 
@@ -583,6 +588,7 @@ static void l2_static_capture(z8p_control_t *c)
             }
         }
     }
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -1560,11 +1566,17 @@ int z8p_l2_poll(z8p_control_t *c)
     l2_static_capture(c);
     (void)z8p_l2_adapt_poll(c);
     if (st->count == 0u) {
-        /* Zero-filled snapshots, exact MAX snapshot count/length. */
+        /* Zero-filled snapshots, exact MAX snapshot count/length.  The
+         * counters stay identical in release; only the compiled-out writer
+         * call is skipped. */
         st->count = Z8P_L2_MAX_SNAPS;
         st->last_snap_cv = cv;
+#if Z8P_CARD_LOGS_ENABLED || defined(Z8_PROBE_HOST_TEST) || \
+    defined(Z8_PROBE_PARTB_TEST)
         (void)z8p_l2_write(c);
+#endif
     }
+    (void)cv;
     return 0;
 }
 #endif /* full vs minimal L2 telemetry */

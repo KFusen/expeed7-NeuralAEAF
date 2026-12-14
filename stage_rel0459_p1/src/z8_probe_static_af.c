@@ -98,6 +98,7 @@ int z8p_static_af_decide(uint32_t abs_err_q8, int32_t signed_err_q8,
     /* Case 1: inside the continuous aperture-linked deadband. */
     if (abs_err_q8 <= db || cur_sign == 0) {
         c->r16.static_af_sign = 0;
+        z8p_ppl_count(Z8P_PPLC_H4HOLDS);
         return Z8P_STATIC_AF_HOLD;
     }
 
@@ -118,6 +119,8 @@ int z8p_static_af_decide(uint32_t abs_err_q8, int32_t signed_err_q8,
                      (elapsed <= SA_AGREE_MS);
         c->r16.static_af_sign = (int8_t)cur_sign;
         c->r16.static_af_ms = cur_ms;
+        if (agreed) z8p_ppl_count(Z8P_PPLC_H4DAMPS);
+        else z8p_ppl_count(Z8P_PPLC_H4HOLDS);
         return agreed ? Z8P_STATIC_AF_DAMPED : Z8P_STATIC_AF_HOLD;
     }
 }

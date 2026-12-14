@@ -208,8 +208,8 @@ typedef struct r19_grid {
     uint32_t row0;       /* visual-box grid row 0..16                      */
     uint32_t col0;       /* visual-box grid col 0..28                      */
     int32_t  vals[9];    /* live ctx+0x73930 defocus values, valid cells   */
-    uint8_t  has_center; /* 04.58.00: exact (dr==0,dc==0) cell is valid     */
-    int32_t  center_val; /* 04.58.00: its live defocus value               */
+    uint8_t  has_center; /* 04.59.00: exact (dr==0,dc==0) cell is valid     */
+    int32_t  center_val; /* 04.59.00: its live defocus value               */
 } r19_grid_t;
 
 /* Map (cx,cy) in 1024x680 preview pixels onto the 17x29 Nikon grid with
@@ -313,7 +313,7 @@ static int32_t r19_vote_core(uint32_t n, const uint8_t *buf, int32_t m,
             if (v >= band_lo && v <= band_hi) sup++;
         }
         if (people_center_mode != 0u) {
-            /* 04.58.00 Upgrade 2: the exact center eye cell carries x3
+            /* 04.59.00 Upgrade 2: the exact center eye cell carries x3
              * weight (its 8 points plus +2 support = +24); any other
              * cluster in the same People frame is a neighbouring
              * tree-trunk / off-eye cluster and pays -8. */
@@ -399,9 +399,10 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
 {
     z8p_control_t *c = z8p_get_control();
     z8p_r19_vote_t *v;
-    int32_t key0, keyn, t = 0;
+    int32_t key0, keyn, t = 0, t_ppl = 0, t_use = 0;
     int64_t spread64;
-    uint32_t spread, m_u, have_g = 0u, pcm = 0u;
+    uint32_t spread, m_u, have_g = 0u, pcm = 0u, ppl_now = 0u;
+    uint32_t ppl_lane = 0u;
     r19_grid_t g;
 
     if (c == 0 || c->magic != Z8P_B2P_CTL_MAGIC) return m;
@@ -460,6 +461,12 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
         v->n2_sum += spread;
     }
 
+#if Z8P_CARD_LOGS_ENABLED || defined(Z8_PROBE_HOST_TEST) || \
+    defined(Z8_PROBE_PARTB_TEST)
+    /* 04.59.00 first-cave reclaim: T_split shadow vote + spread
+     * histogram are card telemetry.  Release keeps the exact live
+     * T (and the new People half-T) vote, which prepares the grid
+     * on demand below. */
     if (t > 0 && t != 0x7FFFFFFF) {
         uint32_t bin;
         int32_t t_split;
@@ -508,33 +515,49 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
         }
     }
 
-    /* Live rank override stays conservatively at stock T. */
+#endif
+    /* Live rank override: stock T for Bird and every non-People class
+     * (100% bit-exact).  04.59.00 Fix #4 adds a People-only half-T lane:
+     * when the live class is People (1) and the exact center grid cell is
+     * valid, a spread in (T/2, T] is voted with band t_ppl = max(T>>1,0x400)
+     * instead of being passed through to Nikon.  A spread > T keeps the
+     * proven full-T band.  No division anywhere. */
     if (t <= 0 || t == 0x7FFFFFFF ||
         (c->flags & Z8P_R19_DISABLE) != 0u) {
         return r19_vote_pass(v, buf, m_u);
     }
+    t_ppl = t >> 1;
+    if (t_ppl < 0x400) t_ppl = 0x400;
+    ppl_now = (z8p_r20_vis_class(c) == 1u) ? 1u : 0u;
     if (spread64 <= (int64_t)t) {
-        return r19_vote_pass(v, buf, m_u);
+        /* Only the People half-T lane can vote here. */
+        if (ppl_now == 0u || spread64 <= (int64_t)t_ppl) {
+            return r19_vote_pass(v, buf, m_u);
+        }
+        t_use = t_ppl;
+        ppl_lane = 1u;
+    } else {
+        t_use = t;
+        v->splits++;
     }
-
-    v->splits++;
     if (have_g == 0u) {
-        /* Defensive: a live split implies spread > T >= T_split, so the
-         * shadow block above already prepared the grid.  Keep this branch
-         * only for an impossible t/T_split combination. */
         r19_grid_prepare(c, ctx, &g);
         v->vote_grid_cells_last =
             (g.count & 0xFFu) | ((g.row0 & 0xFFu) << 8) |
             ((g.col0 & 0xFFu) << 16);
         if (g.count > 0u) v->vote_grid_ok++;
     }
-    pcm = ((z8p_r20_vis_class(c) == 1u) &&
-           (g.has_center != 0u)) ? 1u : 0u;
+    pcm = (ppl_now != 0u && g.has_center != 0u) ? 1u : 0u;
+    if (ppl_lane != 0u && pcm == 0u) return r19_vote_pass(v, buf, m_u);
     {
-        int32_t k = r19_vote_core(n, buf, m, t, &g,
+        int32_t k = r19_vote_core(n, buf, m, t_use, &g,
                                   v->prev_pos, v->prev_valid, pcm);
         int32_t out = r19_key(buf, (uint32_t)k);
-        if (k != m) v->overrides++;
+        if (ppl_lane != 0u) z8p_ppl_count(Z8P_PPLC_H7SPLIT);
+        if (k != m) {
+            v->overrides++;
+            if (ppl_lane != 0u) z8p_ppl_count(Z8P_PPLC_H7OVER);
+        }
         v->prev_pos = out;
         v->prev_valid = 1u;
         v->last_out = out;
@@ -577,6 +600,19 @@ int32_t z8p_r19_err_coast(int32_t raw_err, uint64_t g)
     } else {
         if (raw_err < st->min_err) st->min_err = raw_err;
         if (raw_err > st->max_err) st->max_err = raw_err;
+    }
+
+    /* 04.59.00 Fix #4: People burst must never freeze two frames.  During a
+     * 20 fps People burst a 2-frame hold is 100 ms of stale error, so class 1
+     * takes raw_err straight through.  Bird / Animal / every other class keep
+     * the exact proven occlusion-coast decision below. */
+    if (z8p_r20_vis_class(c) == 1u) {
+        if (st->run > 0u) st->releases++;
+        st->run = 0u;
+        st->prev_err = raw_err;
+        st->prev_valid = 1u;
+        st->last_out = raw_err;
+        return raw_err;
     }
 
     /* Live visual box via the proven seqlock.  Missing or first-frame data
@@ -651,6 +687,14 @@ static int r19_bird_geom_ok(const uint8_t *rec)
 
 void z8p_r19_bird_note(z8p_control_t *c, const uint8_t *r)
 {
+#if !Z8P_CARD_LOGS_ENABLED && !defined(Z8_PROBE_HOST_TEST) && \
+    !defined(Z8_PROBE_PARTB_TEST)
+    /* 04.59.00 first-cave reclaim: the Bird mode-2 reject-reason mask is
+     * pure card telemetry.  Its consumer is the compiled-out B2P file;
+     * the firmware keeps the zero-initialised field and nothing else. */
+    (void)c; (void)r;
+    return;
+#else
     uint32_t mode, mask = 0u;
     const uint8_t *rec0;
 
@@ -667,6 +711,7 @@ void z8p_r19_bird_note(z8p_control_t *c, const uint8_t *r)
     if (r19_ld32(rec0 + 0x10u) != 2u) mask |= 1u << 4;
     if (r19_bird_geom_ok(rec0) == 0) mask |= 1u << 5;
     if (mask != 0u) c->r19.bird_reject_mask |= mask;
+#endif
 }
 
 /* ------------------------------------------------------------------ */

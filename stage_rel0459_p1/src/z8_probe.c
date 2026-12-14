@@ -1227,6 +1227,76 @@ int z8p_card_write(const char *path, const uint8_t *buf, uint32_t len)
     return write_file(path, buf, len);
 }
 
+/* 04.59.00 Feature #5: dedicated 4 KiB portrait probe writer.
+ *
+ * write_file() above stays compiled out for every legacy card log
+ * (Z8P_CARD_LOGS_ENABLED == 0).  This tiny helper is the ONLY FAT32 emission
+ * in the release build and it is gated by Z8P_PPL_PROBE_ENABLED, the CPU1
+ * write policy in z8p_ppl_poll() and the 4 s / 8 write caps. */
+#if Z8P_PPL_PROBE_ENABLED
+static void ppl_put32le(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+/* 04.59.00 Feature #5: dedicated 4 KiB portrait probe writer.
+ *
+ * write_file() above stays compiled out for every legacy card log
+ * (Z8P_CARD_LOGS_ENABLED == 0).  This is the ONLY FAT32 emission in the
+ * release build; it runs only after the CPU1 policy in z8p_ppl_poll() has
+ * proven >= 500 ms of People silence, the 4 s gap and the 8-write cap. */
+int z8p_ppl_write_file(struct z8p_control *c)
+{
+    uint8_t *ws = z8p_ppl_ws();
+    uint8_t *dst = Z8P_DMA;
+    const char *paths[2] = {"A:\\Z8BRPPL.BIN",
+                                         "B:\\Z8BRPPL.BIN"};
+    uint32_t i, written, crc, writes, now_ms, proof;
+    uint64_t now_cv, f;
+    int p, fd, wrc, crcrc, ok = 0;
+
+    if (c == 0 || ws == 0 || dst == 0 || dst == ws) return 0;
+    for (i = 0u; i < Z8P_PPL_FILE_BYTES; i++) dst[i] = ws[i];
+
+    now_cv = z8p_read_cv();
+    f = c->cntfrq ? c->cntfrq : 62500000ull;
+    now_ms = (uint32_t)((now_cv * 1000ull) / f);
+    writes = *(const volatile uint32_t *)(const void *)
+        (ws + Z8P_PPL_H_WRITES) + 1u;
+    proof = *(const volatile uint32_t *)(const void *)(ws + Z8P_PPL_H_PROOF);
+    if (writes == 1u) proof = 1u;
+    *(volatile uint32_t *)(void *)(ws + Z8P_PPL_H_WRITES) = writes;
+    *(volatile uint32_t *)(void *)(ws + Z8P_PPL_H_LAST_WRITE) = now_ms;
+    *(volatile uint32_t *)(void *)(ws + Z8P_PPL_H_PROOF) = proof;
+    ppl_put32le(dst + Z8P_PPL_H_CNTFRQ, c->cntfrq);
+    ppl_put32le(dst + Z8P_PPL_H_WRITES, writes);
+    ppl_put32le(dst + Z8P_PPL_H_PROOF, proof);
+    ppl_put32le(dst + Z8P_PPL_H_BOOT_CV, (uint32_t)c->b2p.boot_cv);
+    ppl_put32le(dst + Z8P_PPL_H_BOOT_CV + 4u,
+                (uint32_t)(c->b2p.boot_cv >> 32));
+    ppl_put32le(dst + Z8P_PPL_H_WRITE_CV, (uint32_t)now_cv);
+    ppl_put32le(dst + Z8P_PPL_H_WRITE_CV + 4u, (uint32_t)(now_cv >> 32));
+    crc = z8p_crc32(dst, Z8P_PPL_FOOTER_OFF);
+    ppl_put32le(dst + Z8P_PPL_FOOTER_OFF, crc);
+
+    for (p = 0; p < 2 && ok == 0; p++) {
+        (void)Z8P_REMOVE(paths[p]);
+        fd = Z8P_CREATE(paths[p], 0x20u);
+        if (fd < 0) continue;
+        Z8P_CLEAN(dst, Z8P_PPL_FILE_BYTES);
+        written = 0u;
+        wrc = Z8P_WRITE(fd, dst, Z8P_PPL_FILE_BYTES, &written);
+        crcrc = Z8P_CLOSE(fd);
+        ok = (wrc == 0 && written == Z8P_PPL_FILE_BYTES && crcrc == 0)
+                 ? 1 : 0;
+    }
+    return ok;
+}
+#endif /* Z8P_PPL_PROBE_ENABLED */
+
 void z8p_clean_invalidate(const void *buf, uint32_t len)
 {
 #ifdef Z8_PROBE_HOST_TEST
@@ -1562,6 +1632,7 @@ static void z8p_slim_task(void *arg)
 
     (void)arg;
     ctl_init();
+    z8p_ppl_init();
     my_epoch = c->r16.epoch;
     z8p_enable_fp();
     m = read_mpidr();
@@ -1667,12 +1738,38 @@ static void z8p_slim_task(void *arg)
                 z8p_af_clear_ff(c);
             }
             /* Shadow People/Animal land5: no active Bird frame, so this is
-             * the only owner of the CPU1 scratch on this iteration. */
-            sleep_ms = (z8p_b2_people_task(c, 0u) != 0) ?
-                           Z8P_ACTIVE_SLOW_SLEEP_MS : Z8P_IDLE_SLEEP_MS;
+             * the only owner of the CPU1 scratch on this iteration.
+             *
+             * 04.59.00 Fix #2: real People work runs at the same 1 ms Bird
+             * cadence.  A fresh mode 0 snapshot that produced no new work
+             * (the land5 task's O(1) gen compare) polls at 4 ms for ~5 ms
+             * end-to-end eye latency; 100 ms sleep is reserved for a People
+             * stream that has been silent for > 250 ms. */
+            if (z8p_b2_people_task(c, 0u) != 0) {
+                sleep_ms = Z8P_PEOPLE_ACTIVE_SLEEP_MS;
+                z8p_ppl_count(Z8P_PPLC_FAST);
+            } else {
+                uint64_t sn_cv = c->b2p.people_snap[0].cv;
+                uint64_t now_cv, win, skew2;
+                z8p_dmb();
+                now_cv = z8p_read_cv();
+                win = (f / 1000ull) * (uint64_t)Z8P_PEOPLE_WARM_WINDOW_MS;
+                skew2 = z8p_skew_ticks(f);
+                if (sn_cv != 0ull &&
+                    z8p_age_ok(now_cv, sn_cv, win, skew2) != 0) {
+                    sleep_ms = Z8P_PEOPLE_WARM_SLEEP_MS;
+                    z8p_ppl_count(Z8P_PPLC_WARM);
+                } else {
+                    sleep_ms = Z8P_IDLE_SLEEP_MS;
+                    z8p_ppl_count(Z8P_PPLC_IDLE);
+                }
+            }
         }
+#if Z8P_CARD_LOGS_ENABLED || defined(Z8_PROBE_HOST_TEST) || \
+    defined(Z8_PROBE_PARTB_TEST)
         /* AF6B (576 B, <=2 writes) is the only periodic card traffic. */
         (void)z8p_af_file_try(c);
+#endif
         /* Stage L2-P1: <=250 ms read-only Layer-2 snapshot opportunity.  All
          * reads are direct/validated DDR loads; the hot AF hooks are untouched. */
         (void)z8p_l2_poll(c);
@@ -1681,6 +1778,8 @@ static void z8p_slim_task(void *arg)
          * runs every ~18 ms while a bird is active, so this is the required
          * ~25 ms cadence; it is zero-blocking and never touches the AF hooks. */
         (void)z8p_l2_adapt_poll(c);
+        /* 04.59.00 Feature #5: CPU1-only, burst-safe 4 KiB probe writer. */
+        z8p_ppl_poll(c);
         z8p_sleep_ms(sleep_ms);
     }
 }
@@ -1760,9 +1859,12 @@ void z8p_worker(void *arg)
 #if Z8P_ENABLE_CROP_DUMPS
         crop_try(c);
 #endif
+#if Z8P_CARD_LOGS_ENABLED || defined(Z8_PROBE_HOST_TEST) || \
+    defined(Z8_PROBE_PARTB_TEST)
         /* AF6B is the only periodic telemetry file: 576 B, at most twice,
          * at least 10 s apart, after >= 15 applied frames. */
         (void)z8p_af_file_try(c);
+#endif
         /* Stage L2-P1: read-only L2 snapshot opportunity in the legacy worker
          * too, so a CPU1 spawn failure never disables the telemetry. */
         (void)z8p_l2_poll(c);

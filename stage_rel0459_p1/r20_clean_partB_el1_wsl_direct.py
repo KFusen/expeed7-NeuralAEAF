@@ -82,24 +82,24 @@ HOOK6_SRC = HERE / "r20_clean_partB_hook7.S"
 START_SRC = HERE / "r20_clean_partB_start.S"
 SERVO_SRC = HERE / "src" / "stage_r21_servo.S"
 REV_SRC = HERE / "src" / "stage_r22_rev.S"
-MOCK_BIN = HERE.parent / "build_rel0458_r1" / "mock" / "z8_probe_linked.bin"
-MOCK_LINK = HERE.parent / "build_rel0458_r1" / "mock" / "z8_probe_link.json"
+MOCK_BIN = HERE.parent / "build_rel0459_p1" / "mock" / "z8_probe_linked.bin"
+MOCK_LINK = HERE.parent / "build_rel0459_p1" / "mock" / "z8_probe_link.json"
 L2_PARSER = HERE / "src" / "parse_l2af.py"
 AF_PARSER = HERE / "src" / "parse_z8br_af6b.py"
 B2_PARSER = HERE / "parse_b2p.py"
 CR1_SRC = HERE.parent / "real_z8_capture_04_crop_c4" / "Z8BR_CR1.BIN"
 CROP_X0 = 494
 CROP_Y0 = 288
-FIRMWARE = ROOT / "dist-release-0458-r1" / "Z_8_0458.bin"
-MANIFEST = ROOT / "dist-release-0458-r1" / "MANIFEST.json"
+FIRMWARE = ROOT / "dist-probe-0459-p1" / "Z_8_0459.bin"
+MANIFEST = ROOT / "dist-probe-0459-p1" / "MANIFEST.json"
 FW_BYTES = 99_051_117
 FW_SHA = ""   # validated against MANIFEST.json at run time
 PROBE_BYTES = 0
 PROBE_SHA = ""
 # Production (non-mock) release probe pinned by pack_r20_clean.py.
-PROD_PROBE_BYTES = 130_520
-PROD_PROBE_SHA = "4843c863a7c4d2a533232a1286e214ce75999b4b60931d3052dd7fc28011fe22"
-PROD_PROBE_INSNS = 14_955
+PROD_PROBE_BYTES = 130_840
+PROD_PROBE_SHA = "1c502b34c19c7d592bf037534bbf27a755652da7e9c6f9b1882e21c136f658d3"
+PROD_PROBE_INSNS = 15_029
 
 CONTROL_VA = 0xA101D4000
 STATUS_VA = 0xA1021A800
@@ -192,6 +192,14 @@ S = {
     "r458_path_a_reject": 1070, "r458_p0_pub": 1071,
     "r458_p0_anchor": 1072, "r458_bark_no_p4": 1073,
     "r458_h7_people": 1074, "r458_h7_bird": 1075,
+    "r459_delta_refine": 1076, "r459_delta_synth": 1077,
+    "r459_p1_flag512": 1078, "r459_p1_ew8": 1079,
+    "r459_fresh60_reject": 1080, "r459_fresh59_accept": 1081,
+    "r459_h9_micro": 1082, "r459_h9_twelve": 1083,
+    "r459_h7_halft_people": 1084, "r459_h7_halft_bird": 1085,
+    "r459_h8_people": 1086, "r459_h8_bird": 1087,
+    "r459_ppl_file": 1088, "r459_ppl_guard": 1089,
+    "r459_ppl_writes": 1090,
     "p0_tcb_50": 911, "p0_tcb_live": 912, "p0_tcb_dead": 913,
     "p0_hb_live": 914, "p0_hb_frozen_dead": 915,
     "p0_lv_t9_keep": 918, "p0_lv_adapt_writes": 919,
@@ -683,6 +691,11 @@ def build_stub(out: pathlib.Path, symbols: dict):
         "Z8P_R19_VIS_BOX_VA": sym("z8p_r19_vis_box"),
         "Z8P_R19_VIS_GEAR_DB_VA": sym("z8p_r19_vis_gear_db"),
         "Z8P_R19_RESET_VA": sym("z8p_r19_reset"),
+        "Z8P_PPL_INIT_VA": sym("z8p_ppl_init"),
+        "Z8P_PPL_PEOPLE_VA": sym("z8p_ppl_people"),
+        "Z8P_PPL_INFER_VA": sym("z8p_ppl_infer"),
+        "Z8P_PPL_POLL_VA": sym("z8p_ppl_poll"),
+        "Z8P_PPL_WRITE_FILE_VA": sym("z8p_ppl_write_file"),
     "Z8P_R19_ANIMAL_ACTIVE_VA": sym("z8p_r19_animal_is_active"),
     "Z8P_R19_ANIMAL_APPLY_VA": sym("z8p_r19_animal_try_apply"),
     "Z8P_R19_ANIMAL_CPU0_VA": sym("z8p_r19_animal_cpu0"),
@@ -809,8 +822,8 @@ def main() -> int:
     fw = FIRMWARE.read_bytes()
     if (len(fw) != FW_BYTES or
             sha(fw) != manifest["package"]["sha256"] or
-            manifest.get("identity") != "04.58.00"):
-        raise SystemExit("04.58.00 firmware identity mismatch")
+            manifest.get("identity") != "04.59.00"):
+        raise SystemExit("04.59.00 firmware identity mismatch")
     link = json.loads(MOCK_LINK.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     probe = MOCK_BIN.read_bytes()
@@ -853,8 +866,8 @@ def main() -> int:
     ]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True)
-    report = {"schema": "z8-release-0458-r1-partB/v1",
-              "status": "FAIL", "stage": "REL0458_R1_PEOPLE_EYE", "part": "B"}
+    report = {"schema": "z8-probe-0459-p1-partB/v1",
+              "status": "FAIL", "stage": "REL0459_P1_PEOPLE_EYE", "part": "B"}
     guard = {"tripped": None}
     stop_guard = threading.Event()
     qlog = out / "qemu-debug.log"
@@ -1540,7 +1553,7 @@ def main() -> int:
                         "z8_probe_elf.disasm.txt")
         disasm_hits = []
         disasm_present = 0
-        build_dir = HERE.parent / "build_rel0458_r1"
+        build_dir = HERE.parent / "build_rel0459_p1"
         for name in disasm_names:
             p = build_dir / name
             if p.exists() and p.stat().st_size > 4_000:
@@ -1804,6 +1817,34 @@ def main() -> int:
         checks["r458_hook7_people_center_x3"] = (
             int(st["r458_h7_people"]) == 1)
         checks["r458_hook7_bird_unchanged"] = int(st["r458_h7_bird"]) == 1
+        checks["r459_delta_refine_translation_invariant"] = (
+            int(st["r459_delta_refine"]) == 1)
+        checks["r459_delta_synth_translation_invariant"] = (
+            int(st["r459_delta_synth"]) == 1)
+        checks["r459_p1_body_flag512_anchor"] = (
+            int(st["r459_p1_flag512"]) == 1)
+        checks["r459_p1_body_ew8"] = int(st["r459_p1_ew8"]) == 1
+        checks["r459_freshness_60ms"] = (
+            int(st["r459_fresh60_reject"]) == 1 and
+            int(st["r459_fresh59_accept"]) == 1)
+        checks["r459_hook9_micro_reversal_floor"] = (
+            int(st["r459_h9_micro"]) == 1)
+        checks["r459_hook9_exact_12_brakes"] = (
+            int(st["r459_h9_twelve"]) == 1)
+        checks["r459_hook7_people_half_T"] = (
+            int(st["r459_h7_halft_people"]) == 1)
+        checks["r459_hook7_bird_half_T_unchanged"] = (
+            int(st["r459_h7_halft_bird"]) == 1)
+        checks["r459_hook8_people_no_freeze"] = (
+            int(st["r459_h8_people"]) == 1)
+        checks["r459_hook8_bird_still_holds"] = (
+            int(st["r459_h8_bird"]) == 1)
+        checks["r459_ppl_4096_magic_crc"] = (
+            int(st["r459_ppl_file"]) == 1)
+        checks["r459_ppl_burst_write_guard"] = (
+            int(st["r459_ppl_guard"]) == 1)
+        checks["r459_ppl_writes_once"] = (
+            int(st["r459_ppl_writes"]) == 1)
         checks["r20_highres_track"] = int(st["r20_track"]) == 1
         checks["r20_highres_prev_synth"] = int(st["r20_synth"]) == 3
         checks["r20_highres_step_ran"] = (int(st["r20_step"]) & 2) == 2

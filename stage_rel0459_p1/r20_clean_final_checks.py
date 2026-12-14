@@ -21,23 +21,23 @@ ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 from r20_clean_pkg import open_package  # noqa: E402
 
-DIST = ROOT / "dist-release-0458-r1"
-PKG = DIST / "Z_8_0458.bin"
+DIST = ROOT / "dist-probe-0459-p1"
+PKG = DIST / "Z_8_0459.bin"
 MANIFEST = DIST / "MANIFEST.json"
 AUDIT = DIST / "packer_audit.json"
 SUMS = DIST / "SHA256SUMS.txt"
 NOTES = DIST / "RELEASE_NOTES.md"
-BUILD = HERE.parent / "build_rel0458_r1"
+BUILD = HERE.parent / "build_rel0459_p1"
 
 EG_LEN = 81_807_711
 PACKAGE_BYTES = 99_051_117
-EG_NAME = "eg2070_045800.bi"
-IDENTITY = "04.58.00"
-PROBE_BYTES = 130_520
-PROBE_SHA = "4843c863a7c4d2a533232a1286e214ce75999b4b60931d3052dd7fc28011fe22"
-PROBE_INSNS = 14_955
+EG_NAME = "eg2070_045900.bi"
+IDENTITY = "04.59.00"
+PROBE_BYTES = 130_840
+PROBE_SHA = "1c502b34c19c7d592bf037534bbf27a755652da7e9c6f9b1882e21c136f658d3"
+PROBE_INSNS = 15_029
 PACKAGE_SHA = \
-    "96ead09242b2a45ccfa60a2acc37d1391a9f622645f700b3266fc5e55e6d123e"
+    "0af1f58ec6bc52fd030bad92eb1b0ce2203380f73a7c43a672554f1c9bd8556b"
 RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
@@ -84,20 +84,20 @@ def main() -> int:
        IDENTITY.encode())
     ck("eg_crc16", binascii.crc_hqx(eg, 0) == 0)
     ck("public_display_4_56", eg[PUB_VER_OFF:PUB_VER_OFF + 12] ==
-       public_words("04.58"))
-    ck("public_word_eb2a04", u32(eg, 0xEB2A04) == 0x52800709)
+       public_words("04.59"))
+    ck("public_word_eb2a04", u32(eg, 0xEB2A04) == 0x52800729)
     ck("manifest_identity", man.get("identity") == IDENTITY)
     ck("manifest_eg_name", man.get("eg_name") == EG_NAME)
-    ck("manifest_output", "Z_8_0458.bin" in (man.get("outputs") or {}))
+    ck("manifest_output", "Z_8_0459.bin" in (man.get("outputs") or {}))
     ck("packer_audit_pass", aud.get("status") == "PASS")
     ck("notes_identity", IDENTITY in NOTES.read_text(encoding="utf-8"))
-    ck("notes_public_4_56", "C 4.58" in NOTES.read_text(encoding="utf-8"))
+    ck("notes_public_4_56", "C 4.59" in NOTES.read_text(encoding="utf-8"))
 
     # ---- probe / cave / control --------------------------------------
     probe = (BUILD / "z8_probe_linked.bin").read_bytes()
     link = json.loads((BUILD / "z8_probe_link.json").read_text())
-    asm = json.loads((BUILD / "stage_rel0458_r1_asm_audit.json").read_text())
-    lnk = json.loads((BUILD / "stage_rel0458_r1_link_audit.json").read_text())
+    asm = json.loads((BUILD / "stage_rel0459_p1_asm_audit.json").read_text())
+    lnk = json.loads((BUILD / "stage_rel0459_p1_link_audit.json").read_text())
     ck("probe_bytes", len(probe) == PROBE_BYTES)
     ck("probe_sha256", sha(probe) == PROBE_SHA)
     ck("probe_le_131072", len(probe) <= 131_072)
@@ -142,7 +142,7 @@ def main() -> int:
     def log(name: str) -> str:
         return (BUILD / name).read_text(errors="ignore")
 
-    ck("host_core_1043", "checks=1043 failures=0 PASS" in log("host_test.log"))
+    ck("host_core_1104", "checks=1104 failures=0 PASS" in log("host_test.log"))
     ck("host_af_1038", "checks=1038 failures=0 PASS" in log("af_test.log"))
     ck("host_p0_143", "checks=143 failures=0 PASS" in log("p0_test.log"))
     ck("host_r20_pass", "failures=0 PASS" in log("r20_test.log") and
@@ -155,7 +155,7 @@ def main() -> int:
     ck("host_reversal_brake_pass",
        "Reversal Brake PASS" in log("rev_test.log") and
        "failures=0 PASS" in log("rev_test.log"))
-    ck("release_host_131", "checks=131 failures=0 PASS" in
+    ck("release_host_192", "checks=192 failures=0 PASS" in
        log("rel_host_test.log"))
     ck("release_af_231", "checks=231 failures=0 PASS" in
        log("rel_af_test.log"))
@@ -229,7 +229,7 @@ def main() -> int:
     ck("partC_rev_brake_bl", pcc.get("rev_brake_site_bl") is True)
 
     # ---- independent verify ------------------------------------------
-    ver = json.loads((HERE / "stage_rel0458_r1_verify.json").read_text())
+    ver = json.loads((HERE / "stage_rel0459_p1_verify.json").read_text())
     ck("verify_pass", ver.get("status") == "PASS" and
        ver.get("failed") == [])
 
@@ -237,24 +237,24 @@ def main() -> int:
     repack_root = BUILD / "repack_check"
     if repack_root.exists():
         shutil.rmtree(repack_root)
-    tgt = repack_root / "dist-release-0458-r1"
+    tgt = repack_root / "dist-probe-0459-p1"
     tgt.mkdir(parents=True)
     r = subprocess.run([sys.executable, str(HERE / "pack_r20_clean.py"),
                         "--out-dir", str(tgt)],
                        capture_output=True, text=True)
     ck("repack_rc", r.returncode == 0)
-    ck("repack_byte_identical", (tgt / "Z_8_0458.bin").is_file() and
-       (tgt / "Z_8_0458.bin").read_bytes() == raw)
+    ck("repack_byte_identical", (tgt / "Z_8_0459.bin").is_file() and
+       (tgt / "Z_8_0459.bin").read_bytes() == raw)
     shutil.rmtree(repack_root, ignore_errors=True)
 
     failed = sorted(k for k, v in checks.items() if not v)
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-release-0458-r1-final-checks/v1",
+        "schema": "z8-probe-0459-p1-final-checks/v1",
         "status": status,
         "identity": IDENTITY,
         "package": {"bytes": len(raw), "sha256": sha(raw),
-                    "eg_name": EG_NAME, "public_display": "04.58"},
+                    "eg_name": EG_NAME, "public_display": "04.59"},
         "probe": {"bytes": len(probe), "sha256": sha(probe),
                   "spare": lnk["probe"]["spare_bytes"],
                   "limit": 131_072},
@@ -263,7 +263,7 @@ def main() -> int:
         "total": len(checks),
         "failed": failed,
     }
-    out = HERE / "stage_rel0458_r1_final_checks.json"
+    out = HERE / "stage_rel0459_p1_final_checks.json"
     out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"FINAL {status}: {report['passed']}/{report['total']} checks, "
           f"package={len(raw)} sha256={sha(raw)}")

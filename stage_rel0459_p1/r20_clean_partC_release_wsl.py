@@ -101,12 +101,12 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-release-0458-r1" / "MANIFEST.json"
+MANIFEST = ROOT / "dist-probe-0459-p1" / "MANIFEST.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.58.00"
+IDENTITY = "04.59.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -679,6 +679,45 @@ def call_guest_ret(g, fn_va: int, x0: int = 0, x1: int = 0) -> int:
         g.rsp(f"Z1,{saved_pc:x},4")
         g.rsp(f"P0={x0.to_bytes(8, 'little').hex()}")
         g.rsp(f"P1={x1.to_bytes(8, 'little').hex()}")
+        g.rsp(f"P1e={saved_pc.to_bytes(8, 'little').hex()}")
+        g.rsp(f"P20={fn_va.to_bytes(8, 'little').hex()}")
+        stop = g.rsp("c", expect_ok=False, accept_stop=True)
+        if not (stop.startswith("T") or stop.startswith("S")):
+            raise RuntimeError(f"leaf call did not stop: {stop!r}")
+        g.rsp(f"z1,{saved_pc:x},4")
+        removed = True
+        pc_now = int.from_bytes(bytes.fromhex(gdb_reg_hex(g, 32)), "little")
+        if pc_now != saved_pc:
+            raise RuntimeError(
+                f"leaf returned to {pc_now:#x}, expected {saved_pc:#x}")
+        raw = bytes.fromhex(gdb_reg_hex(g, 0))
+        return int.from_bytes(raw, "little")
+    finally:
+        if not removed:
+            try:
+                g.rsp(f"z1,{saved_pc:x},4")
+            except Exception:
+                pass
+        for index, value in saved.items():
+            g.rsp(f"P{index:x}={value}")
+        g.rsp(f"P20={saved_pc_hex}")
+        g.rsp(f"P21={saved_cpsr_hex}")
+
+
+def call_guest_ret_args(g, fn_va: int, args) -> int:
+    """Call a short function from a stopped CPU with x0..x3 preset."""
+    g.rsp("Hg0")
+    saved = {i: gdb_reg_hex(g, i) for i in range(31)}
+    saved_pc_hex = gdb_reg_hex(g, 32)
+    saved_cpsr_hex = gdb_reg_hex(g, 33)
+    saved_pc = int.from_bytes(bytes.fromhex(saved_pc_hex), "little")
+    if saved_pc == 0:
+        raise RuntimeError("GDB saved PC is zero")
+    removed = False
+    try:
+        g.rsp(f"Z1,{saved_pc:x},4")
+        for i, value in enumerate(args[:4]):
+            g.rsp(f"P{i}={int(value).to_bytes(8, 'little').hex()}")
         g.rsp(f"P1e={saved_pc.to_bytes(8, 'little').hex()}")
         g.rsp(f"P20={fn_va.to_bytes(8, 'little').hex()}")
         stop = g.rsp("c", expect_ok=False, accept_stop=True)
@@ -1330,7 +1369,7 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-release-0458-r1" / "Z_8_0458.bin")
+                    default=ROOT / "dist-probe-0459-p1" / "Z_8_0459.bin")
     ap.add_argument("--card", type=pathlib.Path, required=True)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
@@ -1350,11 +1389,11 @@ def main() -> int:
         encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0458.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0459.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0458.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0459.bin"]["sha256"]))
 
     stock_seed = None
     if args.fresh_card:
@@ -1515,14 +1554,36 @@ def main() -> int:
     entries = {f["path"]: bool(f.get("directory")) for f in files}
     z8br = [p for p in entries
             if pathlib.PurePosixPath(p).name.upper().startswith("Z8BR")]
+    ppl_name = "Z8BRPPL.BIN"
+    ppl_files = [p for p in z8br
+                 if pathlib.PurePosixPath(p).name.upper() == ppl_name]
+    legacy_z8br = [p for p in z8br if p not in ppl_files]
     allow = {"NIKON001.DSC", "DCIM", "DCIM/100NZ8",
-             "DCIM/100NZ8/_DSC0001.JPG", "NIKON", "NIKON/Z_8"}
+             "DCIM/100NZ8/_DSC0001.JPG", "NIKON", "NIKON/Z_8", ppl_name}
     unexpected = sorted(set(entries) - allow)
-    # Raw byte scan: not even an orphaned/unlinked cluster may contain Z8BR.
+    # The dedicated 4 KiB portrait probe is the ONE allowed Z8BR file.
+    ppl_ok = False
+    ppl_bytes = b""
+    if ppl_files:
+        try:
+            fat32.extract(card, ppl_name, out / ppl_name)
+            ppl_bytes = (out / ppl_name).read_bytes()
+            ppl_ok = (len(ppl_bytes) == 4096 and
+                      ppl_bytes[:8] == b"Z8PPL001" and
+                      ppl_bytes[0x10:0x18] == b"04.59.00" and
+                      int.from_bytes(ppl_bytes[0xFFC:0x1000], "little") ==
+                      (binascii.crc32(ppl_bytes[:0xFFC]) & 0xFFFFFFFF))
+        except Exception:  # noqa: BLE001
+            ppl_ok = False
+    # Raw byte scan: no LEGACY Z8BR telemetry name may survive even in an
+    # orphaned cluster.  Z8BRPPL.BIN is the sole allowed probe name.
+    legacy_bytes = (b"Z8BRBOT.BIN", b"Z8BRAF.BIN", b"Z8BRL2.BIN",
+                    b"Z8BR_B2P.BIN", b"Z8BR_BOOT.BIN", b"Z8BR_AF6B.BIN",
+                    b"Z8BR_L2AF.BIN", b"Z8BR_CR", b"Z8BR_DUMP.BIN")
     try:
         with open(card, "rb") as fh:
             with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-                z8br_bytes = mm.find(b"Z8BR") != -1
+                z8br_bytes = any(mm.find(s) != -1 for s in legacy_bytes)
     except Exception:  # noqa: BLE001
         z8br_bytes = True
 
@@ -1567,8 +1628,10 @@ def main() -> int:
         "zero_files_ok": ctl["files_ok"] == 0,
         "zero_files_fail": ctl["files_fail"] == 0,
         "zero_dumps": ctl["dumps"] == 0,
-        "zero_z8br_card_files": not z8br,
+        "zero_z8br_card_files": not legacy_z8br,
         "zero_z8br_card_bytes": not z8br_bytes,
+        "ppl_probe_file_ok": (not ppl_files) or ppl_ok,
+        "ppl_probe_single": len(ppl_files) <= 1,
         "card_only_stock_nikon": not unexpected,
         "fsck_exit_0": fsck["fsck_exit"] == 0,
         "fsck_no_errors": fsck["fsck_exit"] == 0,
@@ -1611,16 +1674,16 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-release-0458-r1-partC/v1",
+        "schema": "z8-probe-0459-p1-partC/v1",
         "status": status,
-        "stage": "REL0458_R1_PEOPLE_EYE",
+        "stage": "REL0459_P1_PEOPLE_EYE",
         "part": "C",
         "firmware": {"path": str(args.firmware), "bytes": args.firmware.stat().st_size,
                      "sha256": firmware_sha, "identity": IDENTITY},
         "runtime_identity": runtime_id.decode("ascii", "replace"),
         "card": {"path": str(card), "seed": stock_seed,
                  "entries": sorted(entries),
-                 "z8br_files": z8br, "unexpected": unexpected,
+                 "z8br_files": z8br, "ppl_probe_ok": ppl_ok, "unexpected": unexpected,
                  "fsck": fsck},
         "control": ctl,
         "control_after_boot": after_boot,

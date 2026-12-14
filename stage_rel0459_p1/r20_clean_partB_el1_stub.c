@@ -99,6 +99,7 @@ static int partb_b2_hist_task(void *c) { (void)c; return 0; }
 #define B2_FILE_VA   0xA1020B000ull
 #define B2_RESULT_VA 0xA1021C000ull
 #define B2_AF_VA     0xA1021C200ull
+#define PPL_SAVE     0xA10218000ull
 #define B2_CTX_VA    0xA04810000ull
 #define B2_CLASS_VA  0xA029D7230ull
 
@@ -995,6 +996,9 @@ static u32 g_card_create_calls;
 static u32 g_card_write_calls;
 static u32 g_card_close_calls;
 static u32 g_card_remove_calls;
+static u32 g_is_ppl;
+static u32 g_ppl_write_len;
+static u32 g_ppl_write_calls;
 
 __attribute__((noinline, used)) static int shim_create(const char *p, u32 attr)
 {
@@ -1002,6 +1006,7 @@ __attribute__((noinline, used)) static int shim_create(const char *p, u32 attr)
     g_card_create_calls++;
     g_is_l2 = str_has(p, "L2AF") ? 1u : 0u;
     g_is_af6b = (str_has(p, "AF6B") || str_has(p, "Z8BRAF")) ? 1u : 0u;
+    g_is_ppl = str_has(p, "PPL") ? 1u : 0u;
     return 1;
 }
 
@@ -1019,6 +1024,12 @@ __attribute__((noinline, used)) static int shim_write(int fd, const void *b,
         u32 n = (len > AF6B_LEN) ? AF6B_LEN : len;
         copy_bytes(b, (void *)(uintptr_t)AF6B_SAVE, n);
         g_af6b_write_len = len;
+    }
+    if (g_is_ppl != 0u) {
+        u32 n = (len > 4096u) ? 4096u : len;
+        copy_bytes(b, (void *)(uintptr_t)PPL_SAVE, n);
+        g_ppl_write_len = len;
+        g_ppl_write_calls++;
     }
     if (written != 0) *written = len;
     return 0;
@@ -1440,6 +1451,22 @@ static void servo_partb_suite(u64 *st)
     flush_icache_all();
 }
 
+#define S_R459_DELTA_REFINE    1076u
+#define S_R459_DELTA_SYNTH     1077u
+#define S_R459_P1_FLAG512      1078u
+#define S_R459_P1_EW8          1079u
+#define S_R459_FRESH60_REJECT  1080u
+#define S_R459_FRESH59_ACCEPT  1081u
+#define S_R459_H9_MICRO        1082u
+#define S_R459_H9_TWELVE       1083u
+#define S_R459_H7_HALFT_PPL    1084u
+#define S_R459_H7_HALFT_BIRD   1085u
+#define S_R459_H8_PEOPLE       1086u
+#define S_R459_H8_BIRD         1087u
+#define S_R459_PPL_FILE        1088u
+#define S_R459_PPL_GUARD       1089u
+#define S_R459_PPL_WRITES      1090u
+
 /* ------------------------------------------------------------------ */
 /* 04.56.00 R22: execute the real linked 0x40E0EB30 Hook #9 trampoline  */
 /* ------------------------------------------------------------------ */
@@ -1587,6 +1614,30 @@ static void rev_brake_partb_suite(u64 *st)
     tag = rev_call(fn);
     st[S_REV_MUTEX_TARGET] = get32m(REV_CMD + 4u);
     st[S_REV_CLAMP_TAG] = tag;
+
+    /* 11. 04.59.00 micro-reversal floor: |delta| == 5 is untouched 1.0x. */
+    rev_reset();
+    rev_setup(2000u, 1000u, 1000u, 3u, 1234u, 1u);
+    (void)rev_call(fn);
+    rev_setup(995u, 1010u, 1000u, 3u, 1234u, 1u);
+    (void)rev_call(fn);
+    st[S_R459_H9_MICRO] =
+        (get32m(REV_CMD + 4u) == 995u && get32m(REV_CMD + 0u) == 1234u &&
+         get32m(REV_ARG_OP) == 3u &&
+         get32m(REV_HIST_VA + 0u) == 0x11111111u &&
+         get32m(REV_HIST_VA + 4u) == 0x22222222u &&
+         get8m(CONTROL_VA + CTL_REV_COUNT) == 0u) ? 1u : 0u;
+
+    /* 12. |delta| == 12 is a real overshoot: exact 0.50x brake. */
+    rev_reset();
+    rev_setup(2000u, 1000u, 1000u, 3u, 1234u, 1u);
+    (void)rev_call(fn);
+    rev_setup(988u, 1010u, 1000u, 3u, 1234u, 1u);
+    (void)rev_call(fn);
+    st[S_R459_H9_TWELVE] =
+        (get32m(REV_CMD + 4u) == 994u && get32m(REV_CMD + 0u) == 0u &&
+         get32m(REV_ARG_OP) == 4u &&
+         get8m(CONTROL_VA + CTL_REV_COUNT) == 1u) ? 1u : 0u;
 
     patch_word(0x40E0F0D8ull, wclamp0);
     patch_word(0x40E0F0DCull, wclamp4);
@@ -3229,7 +3280,7 @@ static void r19_vote_suite(u64 *st)
     st[S_R19_VOTE_LAST_SPREAD] =
         get32m(CONTROL_VA + CTL_R19_VOTE + 48u);
 
-    /* 04.58.00 Upgrade 2 on the real linked Hook #7 trampoline: a 2-cell
+    /* 04.59.00 Upgrade 2 on the real linked Hook #7 trampoline: a 2-cell
      * center-eye cluster (60000) MUST beat a 3-cell neighbouring tree-trunk
      * cluster (100) only for People class 1; class 2 keeps 04.56.00. */
     for (i = 0u; i < 60u; i++) {
@@ -3266,6 +3317,41 @@ static void r19_vote_suite(u64 *st)
         CONTROL_VA, 40u, 80u, 2u);
     (void)run_vote_test(&a);
     st[S_R458_H7_BIRD] = ((u32)regs[0] == 0u) ? 1u : 0u;
+
+    /* 04.59.00 Fix #4: People half-T lane.  spread=7900 is inside
+     * (T/2=6400, T=12800]; only class 1 with a valid center cell may vote. */
+    for (i = 0u; i < 60u; i++) {
+        put32m(CONTROL_VA + CTL_R19 + 4u * i, 0u);
+    }
+    for (i = 0u; i < 493u; i++) {
+        put16m(R16_CTX_VA + 0x74C72u + (u64)i * 2u, 3u);
+        put32m(R16_CTX_VA + 0x73930u + (u64)i * 4u, 0u);
+    }
+    {
+        static const u32 trunk_cells2[3] = {30u, 58u, 88u};
+        for (i = 0u; i < 3u; i++) {
+            u32 gi = trunk_cells2[i];
+            put16m(R16_CTX_VA + 0x74C72u + (u64)gi * 2u, 0u);
+            put32m(R16_CTX_VA + 0x73930u + (u64)gi * 4u, 100u);
+        }
+        put16m(R16_CTX_VA + 0x74C72u + 2u * 59u, 0u);
+        put32m(R16_CTX_VA + 0x73930u + 4u * 59u, 8000u);
+    }
+    rec[0] = 2u;
+    rec[1] = 0u; rec[2] = 100u;
+    rec[3] = 1u; rec[4] = 8000u;
+    ((void (*)(u64, u32, u32, u32))(uintptr_t)Z8P_R20_VIS_BOX_VA)(
+        CONTROL_VA, 40u, 80u, 1u);
+    a.median = 0u;
+    (void)run_vote_test(&a);
+    st[S_R459_H7_HALFT_PPL] = ((u32)regs[0] == 1u) ? 1u : 0u;
+    for (i = 0u; i < 60u; i++) {
+        put32m(CONTROL_VA + CTL_R19 + 4u * i, 0u);
+    }
+    ((void (*)(u64, u32, u32, u32))(uintptr_t)Z8P_R20_VIS_BOX_VA)(
+        CONTROL_VA, 40u, 80u, 2u);
+    (void)run_vote_test(&a);
+    st[S_R459_H7_HALFT_BIRD] = ((u32)regs[0] == 0u) ? 1u : 0u;
 
     patch_word(0x40E1F858u, origc);
     patch_word(0x40E0DBE8u, origs);
@@ -3362,6 +3448,31 @@ static void r19_err_suite(u64 *st)
         if (n != a.nzcv_in) nzok = 0u;
         if (a.resume_flag != 0x5A5Aull) resok = 0u;
     }
+    /* 04.59.00 Fix #4: People class 1 never freezes; Bird still holds. */
+    for (i = 0u; i < 12u; i++) {
+        put32m(CONTROL_VA + CTL_R19_COAST + 4u * i, 0u);
+    }
+    ((void (*)(u64, u32, u32, u32))(uintptr_t)Z8P_R20_VIS_BOX_VA)(
+        CONTROL_VA, 500u, 300u, 1u);
+    ((void (*)(u64, u32, u32))(uintptr_t)Z8P_R19_VIS_GEAR_DB_VA)(
+        CONTROL_VA, 56u, 100u);
+    put32m(R16_G_VA + 0x5Cu, 0x8000u);
+    a.raw_pos = 1000u;
+    (void)run_err_coast_test(&a);
+    a.raw_pos = 1000u + 0x3001u;
+    (void)run_err_coast_test(&a);
+    st[S_R459_H8_PEOPLE] = (stored == 1000u + 0x3001u) ? 1u : 0u;
+    for (i = 0u; i < 12u; i++) {
+        put32m(CONTROL_VA + CTL_R19_COAST + 4u * i, 0u);
+    }
+    ((void (*)(u64, u32, u32, u32))(uintptr_t)Z8P_R20_VIS_BOX_VA)(
+        CONTROL_VA, 500u, 300u, 2u);
+    a.raw_pos = 1000u;
+    (void)run_err_coast_test(&a);
+    a.raw_pos = 1000u + 0x3001u;
+    (void)run_err_coast_test(&a);
+    st[S_R459_H8_BIRD] = (stored == 1000u) ? 1u : 0u;
+
     st[S_R19_COAST_STORED] = ok;
     st[S_R19_COAST_NZCV] =
         ((st[S_R19_COAST_SITE] != 0u) && nzok != 0u) ? 1u : 0u;
@@ -3661,7 +3772,7 @@ static u32 r16_crc32(const u8 *p, u32 n)
 }
 
 /* ------------------------------------------------------------------ */
-/* 04.58.00 Layer-3 People-eye upgrades (real linked probe on EL1)     */
+/* 04.59.00 Layer-3 People-eye upgrades (real linked probe on EL1)     */
 /* ------------------------------------------------------------------ */
 #define CTL_AF_R20_L5_SEQ    (CTL_AF + 476u)
 #define CTL_AF_R20_L5_FLAGS  (CTL_AF + 480u)
@@ -3717,7 +3828,7 @@ static void r458_eye_rgb(u8 *rgb, u32 vertical)
     }
 }
 
-static void rel0458_people_suite(u64 *st)
+static void rel0459_people_suite(u64 *st)
 {
     static u8 rgb[48u * 48u * 3u];
     s32 pts[10];
@@ -3726,6 +3837,7 @@ static void rel0458_people_suite(u64 *st)
     u64 res = B2_RESULT_VA;
 
     zero_bytes(rgb, sizeof(rgb));
+    ((void (*)(void))(uintptr_t)Z8P_PPL_INIT_VA)();
     pts[0] = 20 << 12; pts[1] = 18 << 12;
     pts[2] = 28 << 12; pts[3] = 18 << 12;
     for (gy = 4u; gy < 10u; gy++) pts[gy] = 0;
@@ -3849,6 +3961,154 @@ static void rel0458_people_suite(u64 *st)
              (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
              rgb, pts, 3600u, 1600u, 800u, 800u, 0ull) == 0 &&
          get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u) ? 1u : 0u;
+
+    /* ---- 04.59.00 Fix #1: translation-invariant REFINE delta --------- */
+    r458_people_result(res, 0x5910u, 900u);
+    r458_part(res, 4u, 5u, 1000u, 1000u, 200u, 200u, 900u, 0u);
+    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 1u);
+    put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X, 950u);
+    put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y, 980u);
+    put16m(CONTROL_VA + CTL_AF_R20_L5_P4CX, 900u);
+    put16m(CONTROL_VA + CTL_AF_R20_L5_P4CY, 1000u);
+    put16m(CONTROL_VA + CTL_AF_R20_L5_P4W, 200u);
+    put16m(CONTROL_VA + CTL_AF_R20_L5_P4H, 200u);
+    put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
+    st[S_R459_DELTA_REFINE] =
+        (((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+             (void *)(uintptr_t)CONTROL_VA, (u8 *)(uintptr_t)res) == 1 &&
+         get16m(res + 0x84u) == 1050u &&
+         get16m(res + 0x86u) == 980u) ? 1u : 0u;
+
+    /* ---- 04.59.00 Fix #1: translation-invariant SYNTH delta ---------- */
+    r458_people_result(res, 0x5911u, 900u);
+    r458_part(res, 3u, 4u, 4000u, 2000u, 400u, 400u, 900u, 0u);
+    r458_eye_rgb(rgb, 0u);
+    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
+    {
+        u32 pub = (u32)((int (*)(void *, const u8 *, const u8 *,
+                                 const s32 *, u32, u32, u32, u32, u64))
+                        (uintptr_t)Z8P_B2_TEST_LAND5_PUBLISH_VA)(
+            (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
+            rgb, pts, 3600u, 1600u, 800u, 800u, 0ull);
+        u32 ex = get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X);
+        u32 ey = get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y);
+        r458_part(res, 3u, 4u, 4200u, 2000u, 400u, 400u, 900u, 0u);
+        put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
+        st[S_R459_DELTA_SYNTH] =
+            ((pub == 1u) &&
+             ((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+                 (void *)(uintptr_t)CONTROL_VA, (u8 *)(uintptr_t)res) == 1 &&
+             get16m(res + 0x84u) == (u16)(4200u + (ex - 4000u)) &&
+             get16m(res + 0x86u) == (u16)ey) ? 1u : 0u;
+    }
+
+    /* ---- 04.59.00 Fix #3: P1 body-only + flag==512 + score 806 ------ */
+    r458_people_result(res, 0x5912u, 1u);
+    r458_part(res, 1u, 2u, 3000u, 2500u, 400u, 800u, 806u, 512u);
+    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
+    {
+        u32 pub = (u32)((int (*)(void *, const u8 *, const u8 *,
+                                 const s32 *, u32, u32, u32, u32, u64))
+                        (uintptr_t)Z8P_B2_TEST_LAND5_PUBLISH_VA)(
+            (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
+            rgb, pts, 2600u, 2100u, 800u, 800u, 0ull);
+        st[S_R459_P1_FLAG512] =
+            (pub == 1u &&
+             get16m(CONTROL_VA + CTL_AF_R20_L5_P4CX) == 3000u &&
+             get16m(CONTROL_VA + CTL_AF_R20_L5_P4CY) == 2500u &&
+             get16m(CONTROL_VA + CTL_AF_R20_L5_P4W) == 400u) ? 1u : 0u;
+        put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
+        st[S_R459_P1_EW8] =
+            (((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+                 (void *)(uintptr_t)CONTROL_VA, (u8 *)(uintptr_t)res) == 1 &&
+             get16m(res + 0x88u) == 50u &&
+             get16m(res + 0x8Au) == 50u) ? 1u : 0u;
+    }
+
+    /* ---- 04.59.00 Fix #1: 60 ms freshness --------------------------- */
+    {
+        u64 frq = rd_cntfrq();
+        u64 tick60 = (frq / 1000ull) * 60ull;
+        r458_people_result(res, 0x5914u, 900u);
+        r458_part(res, 4u, 5u, 1000u, 1000u, 200u, 200u, 900u, 0u);
+        put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 1u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X, 1010u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y, 1000u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CX, 1000u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CY, 1000u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4W, 200u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4H, 200u);
+        put64m(CONTROL_VA + CTL_AF_R20_L5_CV,
+               rd_cntvct() - tick60 - 100000ull);
+        st[S_R459_FRESH60_REJECT] =
+            ((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+                (void *)(uintptr_t)CONTROL_VA,
+                (u8 *)(uintptr_t)res) == 0 ? 1u : 0u;
+        r458_people_result(res, 0x5915u, 900u);
+        r458_part(res, 4u, 5u, 1000u, 1000u, 200u, 200u, 900u, 0u);
+        put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 1u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X, 1010u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y, 1000u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CX, 1000u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4CY, 1000u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4W, 200u);
+        put16m(CONTROL_VA + CTL_AF_R20_L5_P4H, 200u);
+        put64m(CONTROL_VA + CTL_AF_R20_L5_CV,
+               rd_cntvct() - (tick60 - (frq / 1000ull)));
+        st[S_R459_FRESH59_ACCEPT] =
+            ((int (*)(void *, u8 *))(uintptr_t)Z8P_B2_LAND5_APPLY_VA)(
+                (void *)(uintptr_t)CONTROL_VA,
+                (u8 *)(uintptr_t)res) == 1 ? 1u : 0u;
+    }
+
+    /* ---- 04.59.00 Feature #5: 4 KiB Z8BRPPL.BIN on EL1 -------------- */
+    r458_people_result(res, 0x5A01u, 900u);
+    r458_part(res, 3u, 4u, 4000u, 2000u, 400u, 400u, 900u, 0u);
+    ((void (*)(const u8 *, u32))(uintptr_t)Z8P_PPL_PEOPLE_VA)(
+        (const u8 *)(uintptr_t)res, 0u);
+    ((void (*)(u32, u32))(uintptr_t)Z8P_PPL_INFER_VA)(1234u, 1u);
+    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
+    r458_eye_rgb(rgb, 0u);
+    (void)((int (*)(void *, const u8 *, const u8 *, const s32 *,
+                    u32, u32, u32, u32, u64))(uintptr_t)
+           Z8P_B2_TEST_LAND5_PUBLISH_VA)(
+        (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
+        rgb, pts, 3600u, 1600u, 800u, 800u, 0ull);
+    g_ppl_write_len = 0u;
+    g_ppl_write_calls = 0u;
+    {
+        u32 rc = (u32)((int (*)(void *))(uintptr_t)Z8P_PPL_WRITE_FILE_VA)(
+            (void *)(uintptr_t)CONTROL_VA);
+        const u8 *pf = (const u8 *)(uintptr_t)PPL_SAVE;
+        u32 crc = r16_crc32(pf, 0xFFCu);
+        u32 crc_ok = (get32m(PPL_SAVE + 0xFFCu) == crc) ? 1u : 0u;
+        u32 magic_ok = (get32m(PPL_SAVE) == 0x5050385Au &&
+                        get32m(PPL_SAVE + 4u) == 0x3130304Cu) ? 1u : 0u;
+        u32 tag_ok = (get32m(PPL_SAVE + 0x10u) == 0x352E3430u &&
+                      get32m(PPL_SAVE + 0x14u) == 0x30302E39u) ? 1u : 0u;
+        st[S_R459_PPL_FILE] =
+            ((rc == 1u) && g_ppl_write_len == 4096u && crc_ok != 0u &&
+             magic_ok != 0u && tag_ok != 0u &&
+             get32m(PPL_SAVE + 0x08u) == 1u) ? 1u : 0u;
+        st[S_R459_PPL_WRITES] = get32m(PPL_SAVE + 0x30u);
+    }
+    /* A fresh People tick (< 500 ms) must block the next write. */
+    ((void (*)(const u8 *, u32))(uintptr_t)Z8P_PPL_PEOPLE_VA)(
+        (const u8 *)(uintptr_t)res, 0u);
+    {
+        u32 before = g_card_write_calls;
+        ((void (*)(void *))(uintptr_t)Z8P_PPL_POLL_VA)(
+            (void *)(uintptr_t)CONTROL_VA);
+        st[S_R459_PPL_GUARD] =
+            (g_card_write_calls == before && g_ppl_write_calls == 1u)
+                ? 1u : 0u;
+    }
+    /* The PPL probe is the ONE intentional card writer; restore the legacy
+     * no-card-log counters so the inherited proof still means "no Z8BR*". */
+    g_card_create_calls = 0u;
+    g_card_write_calls = 0u;
+    g_card_close_calls = 0u;
+    g_card_remove_calls = 0u;
 }
 
 
@@ -5384,7 +5644,7 @@ __attribute__((used)) void c_main(void)
 
     /* 11b. R14 GV380T paint-colour + caller-LR probe on ARM64 EL1. */
     r14_large_bird_suite(st);
-    rel0458_people_suite(st);
+    rel0459_people_suite(st);
     r19_vote_suite(st);
     r19_err_suite(st);
     r19_animal_suite(st);

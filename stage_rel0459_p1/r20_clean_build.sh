@@ -10,10 +10,10 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0458_r1/src
-OUT=build_rel0458_r1
-STAGE=stage_rel0458_r1
-DIST=../../dist-release-0458-r1
+SRC=stage_rel0459_p1/src
+OUT=build_rel0459_p1
+STAGE=stage_rel0459_p1
+DIST=../../dist-probe-0459-p1
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -50,6 +50,7 @@ mkdir -p "$OUT/host_out" "$OUT/af_out" "$OUT/rel_host_out" "$OUT/rel_af_out"
 HOST_SRCS=(
   "$SRC/z8_probe.c" "$SRC/z8_probe_crop.c" "$SRC/z8_probe_af.c"
   "$SRC/z8_probe_l2af.c" "$SRC/z8_probe_b2p.c" "$SRC/z8_probe_r19.c"
+  "$SRC/z8_probe_ppl.c"
   "$SRC/z8_probe_r19_animal.c" "$SRC/z8_probe_r20.c"
   "$SRC/z8_probe_static_af.c"
   "$SRC/z8_probe_blobs.c" "$SRC/z8_probe_host_tile.c"
@@ -82,7 +83,7 @@ gcc "${HOST_CF[@]}" -o "$OUT/test_z8ai_neon" \
   ../c_engine/z8ai_infer.c \
   -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
   > "$OUT/neon_host_build.log" 2>&1 || { cat "$OUT/neon_host_build.log"; exit 1; }
-gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_rev" \
+gcc "${HOST_CF[@]}" -DZ8P_PPL_NO_MODULE=1 -o "$OUT/test_z8_probe_rev" \
   "$SRC/test_z8_probe_rev.c" "$SRC/z8_probe_static_af.c" \
   "$SRC/z8_probe_rev.c" \
   > "$OUT/rev_host_build.log" 2>&1 || { cat "$OUT/rev_host_build.log"; exit 1; }
@@ -123,7 +124,7 @@ echo "== release firmware objects (-Os -mgeneral-regs-only, function sections) =
 for f in z8_probe.c z8_probe_crop.c z8_probe_af.c z8_probe_l2af.c \
          z8_probe_b2p.c z8_probe_blobs.c z8_probe_r19.c \
          z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c \
-         z8_probe_rev.c; do
+         z8_probe_rev.c z8_probe_ppl.c; do
   case "$f" in
     z8_probe_b2p.c) fc=("${CF[@]}" -fno-tree-forwprop) ;;
     *)              fc=("${CF[@]}") ;;
@@ -146,7 +147,7 @@ aarch64-linux-gnu-ld -r --gc-sections -u z8_probe_entry \
   "$OUT/z8_probe_l2af.o" "$OUT/z8_probe_b2p.o" "$OUT/z8_probe_r19.o" \
   "$OUT/z8_probe_r19_animal.o" "$OUT/z8_probe_r20.o" \
   "$OUT/z8_probe_static_af.o" "$OUT/z8_probe_rev.o" \
-  "$OUT/z8ai_infer_neon.o" \
+  "$OUT/z8_probe_ppl.o" "$OUT/z8ai_infer_neon.o" \
   "$OUT/z8_probe_blobs.o" "$OUT/z8_probe_hooks.o" || exit 1
 
 echo "== checked link at 0x40BA0000 (limit 0x40BC0000 = 128 KiB) =="
@@ -168,14 +169,14 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0458_r1_asm_audit.json" \
+  --json "$OUT/stage_rel0459_p1_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
 
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0458_r1_link_audit.json" \
+  --json "$OUT/stage_rel0459_p1_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
 
@@ -273,7 +274,7 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 04.58.00 firmware (dist-release-0458-r1) =="
+echo "== pack 04.59.00 firmware (dist-probe-0459-p1) =="
 mkdir -p "$DIST"
 python3 "$STAGE/pack_r20_clean.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
@@ -281,7 +282,7 @@ tail -25 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0458_r1_verify.json" \
+  --json "$STAGE/stage_rel0459_p1_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0

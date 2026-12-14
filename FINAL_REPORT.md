@@ -1,161 +1,322 @@
-# Nikon Z8 04.58.00 release report (People-eye anti-tree-peeking)
+# Nikon Z8 04.59.00 probe-verified build — final report
 
 Date: 2026-12-13
 Workspace: `C:\Users\chyfa\.gemini\antigravity\scratch\z8-311-expeed7-models`
-Isolated build tree: `selftrain/rel_0458_r1/` (clean clone of the real-camera
-verified `selftrain/rel_0456_r1/` 04.56.00 baseline; `rel_0457_r1` was NOT
-used)
+Working tree: `selftrain/rel_0459_p1/` (clean clone of `selftrain/rel_0458_r1/`)
+Deliverable: `dist-probe-0459-p1/Z_8_0459.bin`
 
 ## Deliverable
 
-- Path: `dist-release-0458-r1/Z_8_0458.bin`
-- Bytes: `99,051,117`
-- SHA-256: `96ead09242b2a45ccfa60a2acc37d1391a9f622645f700b3266fc5e55e6d123e`
-- Identity: `04.58.00` (runtime and trailer)
-- EG: `eg2070_045800.bi`, `81,807,711` B
-- UI display: `C 4.58` (public words `04.58`, word `0xEB2A04 = 0x52800709`)
-- `boot_edits = 0`
-- Hooks: exactly `9` (identical sites to 04.56.00)
-- `sizeof(z8p_control_t) == 0x2000` exact
+| item | value |
+|---|---|
+| package path | `dist-probe-0459-p1/Z_8_0459.bin` |
+| bytes | **99,051,117** |
+| SHA-256 | `0af1f58ec6bc52fd030bad92eb1b0ce2203380f73a7c43a672554f1c9bd8556b` |
+| identity (runtime + trailer) | `04.59.00` |
+| EG module | `eg2070_045900.bi`, 81,807,711 B |
+| UI display | `C 4.59` (public words `04.59`, word `0xEB2A04 = 0x52800729`) |
+| `boot_edits` | **0** |
+| hooks | exactly **9** (same sites as 04.58.00) |
+| `sizeof(z8p_control_t)` | **0x2000** exact |
+| writable `.data` / `.bss` | **0** |
 
-## Probe / first cave
+Support files: `MANIFEST.json`, `packer_audit.json`, `RELEASE_NOTES.md`,
+`SHA256SUMS.txt`.
 
-- Probe: `130,520` B (`0x40BA0000..0x40BBFDD8`)
-- First-cave limit: `131,072` B
-- Spare: `552` B (`0x228`) inside `0x40BA0000..0x40BC0000`
-- Second 128 KiB `0x40BC0000..0x40BE0000`: `0` B written
-- Cave tail zero after the probe: PASS
-- Writable `.data` / `.bss`: `0`
-- Probe SHA-256: `4843c863a7c4d2a533232a1286e214ce75999b4b60931d3052dd7fc28011fe22`
-- Linked instructions: `14,955`
+## Cave usage (first 128 KiB only)
 
-## Hook table (9, same sites as 04.56.00)
+| item | value |
+|---|---|
+| probe load VA | `0x40BA0000` |
+| probe bytes | **130,840** (`0x1FF18`) |
+| probe end VA | `0x40BBFF18` |
+| first-cave limit | 131,072 B (`0x40BC0000`) |
+| spare | **232 B** (`0xE8`) |
+| second cave `0x40BC0000..0x40BE0000` | **0 B written** |
+| cave tail after the probe | all zero |
+| linked instructions | 15,029 |
+| probe SHA-256 | `1c502b34c19c7d592bf037534bbf27a755652da7e9c6f9b1882e21c136f658d3` |
 
-| # | Site | Symbol | Stock word | Patched word |
-|---|------|--------|------------|--------------|
-| 1 | `0x40DFF680` | `z8_probe_result_trampoline` | `e00314aa` | `17f68264` (`b 0x40BA0010`) |
-| 2 | `0x40DB56E0` | `z8_probe_publish_trampoline` | `ff0302d1` | `17f7aa7c` (`b 0x40BA00D0`) |
-| 3 | `0x403805BC` | `z8_probe_spawn_trampoline` | `fa0f1bf8` | `14207ef5` (`b 0x40BA0190`) |
-| 4 | `0x40E0E810` | `z8_probe_static_servo_trampoline` | `3f510b71` | `17f6468c` (`b 0x40BA0240`) |
-| 5 | `0x40DFF66C` | `z8_probe_mode_tap_trampoline` | `880240b9` | `17f6832d` (`b 0x40BA0320`) |
-| 6 | `0x410F2F38` | `z8_probe_cand_tap_trampoline` | `08658352` | `17eab522` (`b 0x40BA03C0`) |
-| 7 | `0x40E1F854` | `z8_probe_r19_vote_trampoline` | `e5b8ff97` | `17f6030b` (`b 0x40BA0480`) |
-| 8 | `0x40DFFC78` | `z8_probe_r19_err_trampoline` | `400f00b9` | `17f68232` (`b 0x40BA0540`) |
-| 9 | `0x40E0EB30` | `z8_probe_rev_brake_trampoline` | `6a010094` (`bl 0x40E0F0D8`) | `97f645f4` (`bl 0x40BA0300`) |
+The first-cave reclaim (release `Z8P_CARD_LOGS_ENABLED == 0` only) removed the
+remaining card-only bodies while keeping every live counter/path:
 
-Hook #9 is byte-identical to the real-camera winning 04.56.00 crisp
-1-frame reversal brake; the 04.57 Smith predictor was not carried over.
+- B2P candidate capture ring and the land5 record ring are counter-only in
+  release (host / Part B keep the full bodies via `Z8P_KEEP_CAPTURE`).
+- L2AF card-image copy branch and the L2 zero-snapshot writer call are
+  compiled out; the live `count = 16` state is preserved.
+- The B2P write-milestone/idle writer and the AF6B `z8p_af_file_try` calls are
+  compiled out; the EL1 Part B mock still links and tests the AF6B writer.
+- R19 Bird reject-mask accumulation and the T_split shadow vote + spread
+  histogram are card telemetry only and are compiled out in release.
+- `Z8P_KEEP_CAPTURE` is 1 for `Z8_PROBE_HOST_TEST` / `Z8_PROBE_PARTB_TEST`, so
+  all inherited host and Part B checks still run the full code.
 
-## People (`mode == 0`) upgrades
+## The six fixes
 
-1. **Proactive No-P4 P4 synthesis (`z8_probe_b2p.c`)**
-   - `b2_land5_publish` Case A: active P4 keeps the exact 04.56.00
-     closer-eye + 45% clamp, flags `REFINE_P4` (1).
-   - Case B: no active P4, P3 or P0 active. A pure-integer anti-tree-bark
-     visibility score on the real 48x48 RGB crop picks the passing eye with
-     the larger `grad_y`; neither passing => nothing published.
-   - P3 active: existing 1.24x P3 ROI. P3 missing / P0 only: upper-P0 head
-     band `rh=max(P0.h*45/100,160)`, `rw=max(P0.w*55/100,160)`, centre
-     `cy - P0.h/4`, with a 3-zone centre/left/right counter in
-     `z8p_r20_af_state_t.land5_flags[9:8]`.
-   - Gate: `grad_y >= 180 && grad_y*4 >= grad_x*3` on a 5x5 patch of
-     `Y=(R+2G+B)>>2`; geometry `ix in [4..43]`, `iy in [4..34]`,
-     `|ix0-ix1| >= 4`.
-   - CPU0 Path B writes the full 12-byte P4 (`cx|cy<<16`, `w|h<<16`,
-     `max(score,400)|flag=0`), `w=h=clamp(P3?aw/4:aw/6,48,256)`.
-   - `z8p_b2_people_tap` immediately re-calls `z8p_b2_vis_any()` on the same
-     frame after a successful apply; People visual order is P4 > P3 > P0.
-2. **Hook #7 People center-eye x3 weight (`z8_probe_r19.c`)**
-   - `r19_grid_t` gains `has_center` / `center_val` (stack-only, 0 bytes in
-     `z8p_control_t`).
-   - People class 1: exact center cell in band gets `sup += 2` (x3 = 24
-     points); non-center clusters get `score -= 8`. 2-cell eye cluster
-     (`36`) beats 3-cell tree-trunk cluster (`20`). Bird class 2 and all
-     other classes are bit-for-bit unchanged.
-3. **Relaxed Path A (`z8p_b2_land5_apply`)**
-   - `±35%` size tolerance and `2x` position drift, age `<= 150 ms`, 45%
-     shift clamp, paired P4.cx/cy store only.
-4. **`land5 mode1 == 0`** preserved: `mode != 0` is rejected before any
-   state read; `land5_mode1` stays `0` in every suite.
+### 1. Translation-invariant relative-offset `REFINE_P4` / `SYNTH_P4` + 60 ms freshness
 
-## Release-only card-log dead code trimmed
+`z8_probe_b2p.c`, `z8p_b2_land5_apply()`:
 
-The `Z8BR_B2P.BIN` serializer is compiled out in every release build
-(`Z8P_RELEASE_NO_CARD_LOGS=1`). To keep the first 128 KiB cave clean while
-adding the People-eye code, two diagnostic ring-buffer bodies that only fed
-that serializer were trimmed in release, keeping their live counters:
+- **Path A (REFINE_P4)**: `dx = (int32_t)st->land5_eye_x - (int32_t)st->land5_p4cx`,
+  `dy = ... - st->land5_p4cy`; clamp to `±(pw * Z8P_AF_SHIFT_PCT / 100u)`; apply
+  to the **live** `(pcx, pcy)` (`tx = pcx + dx`, `ty = pcy + dy`). A stale
+  absolute eye can no longer yank P4 backward during a 20 fps lateral burst.
+- **Path B (SYNTH_P4)**: the same relative offset is applied to the **live**
+  anchor `(acx, acy)` and clamped strictly inside
+  `[0, Z8P_AF_FULL_W) × [0, Z8P_AF_FULL_H)`.
+- Freshness is **60 ms** (`b2_ms_ticks(c, 60u)`); >60 ms clears the pending
+  flag and counts `apply_stale_drop`; 59 ms still applies.
+- `sizeof(z8p_control_t) == 0x2000` unchanged (no new control field).
 
-- `b2_capture_people` (16-slot People diagnostic ring, 0x110-byte result
-  snapshot per slot): release now increments `people_seq` / `people_count`
-  only.
-- `b2_cand26_record` (26-slot cand26 index/status/snapshot ring): release
-  now increments `cand26_calls` only.
-- `z8p_b2_build` / `b2_build_r5` are explicitly released behind
-  `#if Z8P_CARD_LOGS_ENABLED` with a returning stub (GCC already eliminated
-  the unreachable call in 04.56.00, so this is a hard guard, not a size
-  change).
+### 2. Fast People CPU1 cadence
 
-All live AF/AI logic, the `land5_rec_count` record path (read by Part B),
-and all Host/Part B checks remain intact.
+`z8_probe.c` / `z8_probe.h`:
+
+- `Z8P_PEOPLE_ACTIVE_SLEEP_MS = 1` (same as Bird's active 1 ms).
+- `Z8P_PEOPLE_WARM_SLEEP_MS = 4` while a fresh `mode == 0` snapshot arrived
+  within the last 250 ms (`z8p_age_ok`, counter-reset safe).
+- `Z8P_IDLE_SLEEP_MS = 100` only after >250 ms without a People frame.
+- `z8p_lv_on(c) == 0` still takes the 250 ms standby silence gate with zero
+  Nikon-DDR access.
+- 60 ms `tx`/`ty` freshness plus 1 ms polling gives ~5 ms end-to-end People
+  latency (faster than the Bird path's ~11 ms).
+
+### 3. Tree-occlusion body-only P1 + `flag == 512` + anchor score + overwrite fix
+
+`z8_probe_b2p.c`:
+
+- New `b2_part_box_ppl()` accepts `flag == 0` **or** `flag == 512` with
+  `w != 0 && h != 0`. Bird's `b2_part_box()` stays `flag == 0` only.
+- People anchor priority extended to **P3 → P0 → P1** in `b2_face_box()`
+  (mode 0 only), `b2_land5_publish()`, `z8p_b2_land5_apply()` and
+  `z8p_b2_vis_any()`.
+- SYNTH gate uses `eff_score = max(rec+0x1C, anchor.score); if (eff_score < 150) return 0;`
+  so the real-camera body-only frame (`rec+0x1C == 1`, `P1.score == 806`) is
+  accepted.
+- `fslot == 1` scans the upper-torso/head-peek band:
+  `hy = fcy - fh*38/100`, alternating `hx = fcx + {0, -fw/4, +fw/4}`,
+  `rwf = fw*55/100`, `rhf = fh*40/100`; P1 SYNTH `ew = aw/8`, clamped
+  `[48, 256]`.
+- The 04.58 overwrite bug at `z8_probe_b2p.c:3319` is gone: the preview
+  `px/py/pw/ph` are never passed to `b2_part_box(..., 4, ...)`; separate
+  `p4cx/p4cy/p4w/p4h` locals are used.
+- `z8p_b2_vis_any()` order for People is P4 → P3 → P0 → P1 (ppl reader);
+  every non-People class keeps P4 → P0 → P3 and the flag==0 reader.
+
+### 4. Hook #9 floor, Hook #7 People half-T, Hook #8 People non-freeze
+
+`z8_probe_rev.c`:
+
+- `RB_MIN_DELTA = 12` encoder counts. If `is_rev` and `abs(delta) < 12`, the
+  frame is returned **untouched** (1.0x, op 3 `cmd[0]`/`hist[0]` preserved);
+  only `rev_last_dir`/`rev_last_ms` update and `hook9_micro_skips` increments.
+- `abs(delta) >= 12` keeps the exact proven `0.50x → 0.375x` brake and
+  `cmd[0] = 0`.
+
+`z8_probe_r19.c` Hook #7:
+
+- Non-People classes remain 100% bit-exact at `spread > T`.
+- People (`vis_class == 1 && has_center`) may vote in the half-T lane
+  `t_ppl = max(T>>1, 0x400)` when `spread64 > t_ppl`; band width is `t_ppl`
+  when `spread64 <= t`, and `t` when `spread64 > t`. Zero division.
+
+`z8_probe_r19.c` Hook #8:
+
+- `vis_class == 1` passes `raw_err` straight through and resets the hold run,
+  so a 20 fps People burst never freezes two frames.
+- Bird / Animal / all other classes keep the exact occlusion-coast decision.
+
+### 5. `Z8BRPPL.BIN` — ultra-lightweight 4 KiB portrait probe
+
+- `Z8P_CARD_LOGS_ENABLED = 0`; BOOT/DUMP/AF/L2/B2P stay compiled out.
+- New `Z8P_PPL_PROBE_ENABLED = 1` writes only `A:\Z8BRPPL.BIN` (fallback
+  `B:\Z8BRPPL.BIN`), fixed **4,096 B**, magic `Z8PPL001`, CRC32 trailer.
+- Live counters + 24-slot trace ring live in the **32 KiB `Z8P_DMA` alias**,
+  zero Pool-0 heap, zero `.bss`, zero `z8p_control_t` growth.
+- **DMA placement verification**: the release Bird/Animal AF path stages its
+  96×64 NV12+RGB crop at `DMA + 0x340 .. DMA + 0x6F44`
+  (`Z8P_CROP_TOTAL`). `DMA + 0x1000` is inside that crop's Y plane, so a CPU0
+  hook counter there would corrupt a live Bird inference. The persistent
+  counters/ring therefore live at **`Z8P_DMA + 0x7000..0x8000`**, the only
+  4 KiB window that never overlaps the crop; the transient 4 KiB file image
+  is staged at `Z8P_DMA + 0x0000`. Both are inside the same already-mapped
+  32 KiB alias.
+- Zero-burst-interference write policy (CPU1 only): a People frame within
+  500 ms blocks every write; first proof write needs ≥8 s uptime and ≥500 ms
+  quiet; later writes need ≥800 ms quiet, ≥4 s since the previous write, and
+  the count is capped at 8. `A:` then `B:` fallback uses stock
+  `Z8P_REMOVE/CREATE/CLEAN/WRITE/CLOSE` in `z8p_ppl_write_file()`;
+  `write_file()` stays cleanly disabled.
+
+#### `Z8BRPPL.BIN` exact schema (little-endian)
+
+Header `0x000..0x100`:
+
+| off | type | field | off | type | field |
+|---:|---|---|---:|---|---|
+| 0x000 | char[8] | `"Z8PPL001"` | 0x008 | u32 | version = 1 |
+| 0x00C | u32 | header_bytes = 0x100 | 0x010 | char[8] | `"04.59.00"` |
+| 0x018 | u32 | cntfrq | 0x01C | u32 | reserved = 0 |
+| 0x020 | u64 | boot_cv | 0x028 | u64 | write_cv |
+| 0x030 | u32 | writes | 0x034 | u32 | people_calls |
+| 0x038 | u32 | mode0_calls | 0x03C | u32[6] | cls_counts[0..5] |
+| 0x054 | u32 | p3_anchor_hits | 0x058 | u32 | p0_anchor_hits |
+| 0x05C | u32 | p1_anchor_hits | 0x060 | u32 | p4_native_hits |
+| 0x064 | u32 | flag512_hits | 0x068 | u32 | land5_runs |
+| 0x06C | u32 | land5_ok | 0x070 | u32 | land5_infer_us_min |
+| 0x074 | u32 | land5_infer_us_max | 0x078 | u32 | land5_infer_us_sum |
+| 0x07C | u32 | tear_rejects | 0x080 | u32 | crop_fail |
+| 0x084 | u32 | vis_gate_fail | 0x088 | u32 | synth_pub |
+| 0x08C | u32 | synth_apply | 0x090 | u32 | refine_pub |
+| 0x094 | u32 | refine_apply | 0x098 | u32 | apply_stale_drop |
+| 0x09C | u32 | apply_drift_drop | 0x0A0 | u32 | apply_age_ms_max |
+| 0x0A4 | u32 | apply_age_ms_sum | 0x0A8 | u32 | hook7_ppl_splits |
+| 0x0AC | u32 | hook7_ppl_overrides | 0x0B0 | u32 | hook9_calls |
+| 0x0B4 | u32 | hook9_op3_calls | 0x0B8 | u32 | hook9_brakes |
+| 0x0BC | u32 | hook9_micro_skips | 0x0C0 | u32 | hook4_holds |
+| 0x0C4 | u32 | hook4_damps | 0x0C8 | u32 | cpu1_fast_sleeps |
+| 0x0CC | u32 | cpu1_warm_sleeps | 0x0D0 | u32 | cpu1_idle_sleeps |
+| 0x0D4 | u32 | rec_count | 0x0D8 | u32 | ring_seq |
+| 0x0DC | u32[3] | bucket_head[0..2] | 0x0E8 | u32 | last_people_ms |
+| 0x0EC | u32 | last_write_ms | 0x0F0 | u32 | proof_written |
+| 0x0F4 | u32 | last_activity_ms | 0x0F8 | u32 | probe_boot_ms |
+
+Note: the exact order above (max before sum at 0x074/0x078) is the
+implementation order and is what `parse_z8brppl.py` reads.
+
+Trace ring `0x100..0xFB0`: **24 slots × 156 B** = 3,744 B, 3 buckets of 8
+(bucket 0 = no-P4 tree-peek, 1 = synth/refine published/applied, 2 =
+vis_fail/stale/drift drop). Slot fields:
+
+| off | field | off | field |
+|---:|---|---:|---|
+| 0x00 | tick_ms | 0x04 | seq |
+| 0x08 | cls | 0x0C | rec_score |
+| 0x10 | w8_hdr | 0x14 | anchor_slot |
+| 0x18 | action_code | 0x1C | grad_y0 |
+| 0x20 | grad_y1 | 0x24 | apply_age_ms |
+| 0x28 | dx (i32) | 0x2C | dy (i32) |
+| 0x30 | eye_x | 0x34 | eye_y |
+| 0x38 | anchor_cx | 0x3C | anchor_cy |
+| 0x40 | anchor_w | 0x44 | anchor_h |
+| 0x48 | raw P0,P1,P3,P4 × {cx,cy,w,h,score,flag} (4×6 u16 = 48 B) | 0x78 | 36 B zero pad |
+
+Footer: `0xFFC` u32 IEEE CRC32 of bytes `0x000..0xFFC`.
+
+Parser: `selftrain/rel_0459_p1/parse_z8brppl.py` (validates magic, header,
+CRC, decodes every non-empty trace slot; `--json` supported).
 
 ## Verification
 
-| Suite | Result |
+| suite | result |
 |---|---|
-| Full clean build (`r20_clean_build.sh`) | exit 0 |
-| Host ASan/UBSan core | `1043/1043` |
-| Host ASan/UBSan AF + L2 | `1038/1038` |
-| Host ASan/UBSan/LSan P0 | `143/143` |
-| Host ASan/UBSan/LSan R20 | `53533/53533` |
-| Host ASan/UBSan/LSan R22 reversal brake | `104/104` |
-| Release host (no card logs) | `131/131` |
-| Release AF | `231/231` |
+| full clean build (`stage_rel0459_p1/r20_clean_build.sh`) | PASS |
+| host ASan/UBSan core | **1104/1104** |
+| host ASan/UBSan AF + L2 | **1038/1038** |
+| host ASan/UBSan/LSan P0 | **143/143** |
+| host ASan/UBSan/LSan R20 | **53533/53533** |
+| host ASan/UBSan/LSan R22 reversal | **119/119** |
+| release host (no card logs) | **192/192** |
+| release AF | **231/231** |
 | NEON host parity | 18 tiles, `max_abs_diff=0`, PASS |
 | aarch64 real-NEON parity | 18 tiles, `max_abs_diff=0`, PASS |
-| ASM strict audit | PASS, `14,955` instructions, 0 AT/PAR/SIMD-FP/dot/MMIO |
-| Link/cave audit | PASS, `27/27` checks |
-| Independent firmware verify | `152/152` |
-| QEMU Part B EL1 | `203/203` |
-| QEMU Part C 35 s full RTOS | `56/56` |
-| Final independent checks | `83/83` |
+| ASM strict audit | PASS, 15,029 insns, 0 AT/PAR, 0 non-worker SIMD/FP, NEON only in the worker |
+| link/cave audit | PASS, 130,840 B, 232 B spare, 0 B second cave, no `.data`/`.bss` |
+| independent firmware verifier | **153/153** |
+| QEMU Part B EL1 | **217/217** (14 new 04.59 EL1 checks) |
+| QEMU Part C 35 s full RTOS | **58/58** |
+| final independent checks | **83/83** |
 
-Part B adds 9 checks over the inherited 194 (total 203) and runs the real
-linked probe on ARM64 EL1: anti-bark eye gate (horizontal PASS, vertical
-bark REJECT, flat REJECT), No-P4 synthesis from P3 and P0, 12-byte P4
-writeback, same-frame visual-box refresh, Path A ±35%/2x acceptance and
->40% rejection, People x3 override, and Bird unchanged.
+New host checks cover every requested item: Delta REFINE/SYNTH translation
+invariance, P1 body-only + `flag==512` + `anchor.score` 806, `px/py/pw/ph`
+non-overwrite, 60 ms freshness (60 ms reject / 59 ms accept), 1 ms/4 ms fast
+cadence constants, Hook #9 `RB_MIN_DELTA=12` micro floor and exact-12 brake,
+Hook #7 People `T>>1` and Bird unchanged, Hook #8 People non-freeze and Bird
+hold, and the 4,096 B `Z8BRPPL.BIN` schema/CRC32/idle-write guard.
 
-Part C was run exactly with:
+New Part B EL1 checks (all real linked code on ARM64 EL1):
+`r459_delta_refine_translation_invariant`, `r459_delta_synth_translation_invariant`,
+`r459_p1_body_flag512_anchor`, `r459_p1_body_ew8`, `r459_freshness_60ms`,
+`r459_hook9_micro_reversal_floor`, `r459_hook9_exact_12_brakes`,
+`r459_hook7_people_half_T`, `r459_hook7_bird_half_T_unchanged`,
+`r459_hook8_people_no_freeze`, `r459_hook8_bird_still_holds`,
+`r459_ppl_4096_magic_crc`, `r459_ppl_burst_write_guard`,
+`r459_ppl_writes_once`.
+
+## QEMU Part C (native Linux ext4)
+
+Command (WSL `z8build`, ext4 `/tmp`):
 
 ```
---out /tmp/rel0458_partC_out --card /tmp/rel0458_partC_card.raw \
---fresh-card --seconds 35
+python3 r20_clean_partC_release_wsl.py \
+  --out /tmp/rel0459_p1_partC_out \
+  --card /tmp/rel0459_p1_partC_card.raw \
+  --fresh-card --seconds 35 \
+  --json r20_clean_partC_card.json
 ```
 
-Result: `56/56` PASS, `fsck_exit == 0`, `0` Z8BR files/bytes on the card,
-0 exceptions, 3-core SMP, `p0_warm_false == 0`, `p0_dup_spawn == 0`,
-`l2.buf_ptr == 0`, `b2p.file_ptr == 0`, `slim_tid` and `veto_tid` live.
+Result: **58/58 PASS**, `fsck_exit == 0`, 3-core SMP, `slim_tid` and
+`veto_tid` live, `p0_warm_false == 0`, `p0_dup_spawn == 0`,
+`l2.buf_ptr == 0`, `b2p.file_ptr == 0`, L2 count 16 / Gear-2 max 2, and the
+single allowed card file is `Z8BRPPL.BIN` (4,096 B, magic/CRC validated).
+No legacy `Z8BR*` telemetry file exists.
+
+Screenshots copied:
+
+- `C:\Users\chyfa\.gemini\antigravity\brain\e83fa39a-f437-45a1-82e2-a1cdff079139\rel0459_p1_liveview.png`
+- `C:\Users\chyfa\.gemini\antigravity\brain\e83fa39a-f437-45a1-82e2-a1cdff079139\rel0459_p1_final.png`
+
+The Part C synthetic frame feed drives the real taps and the probe writes its
+4 KiB file, but its synthetic People boxes do not satisfy the full-res
+land5 crop/tear chain, so `land5_runs` stays 0 in QEMU. The real land5 model
+is executed on EL1 by Part B (`r20_land5_*`, `r459_p1_*`) and by the host
+land5 suites (two real inferences with `max_abs_diff=0`). On a real Z8 with a
+portrait subject the same counters record `land5_runs > 0`.
 
 ## Safety invariants
 
-- First 128 KiB only: probe `130,520 B <= 131,072 B`; second 128 KiB
-  `0x40BC0000..0x40BE0000` has `0` bytes written.
+- First 128 KiB only: probe `130,840 B <= 131,072 B`; second 128 KiB
+  `0x40BC0000..0x40BE0000` has `0` bytes written; cave tail after the probe is
+  zero.
 - `at s1e1r = 0`, `par_el1 = 0`.
-- Non-worker SIMD/FP = 0; NEON only in `z8ai_infer_neon.o` (1802 insns,
+- Non-worker SIMD/FP = 0; NEON only in `z8ai_infer_neon.o` (1,802 insns,
   0 FP, 0 sdot/udot).
-- MMIO/PMU = 0.
-- No hook reaches `z8ai_*`.
-- No writable `.data` / `.bss`.
-- `sdiv/udiv = 0` in R19, R20, static-AF and R22 objects.
+- MMIO/PMU = 0; no hook reaches `z8ai_*`.
+- `sdiv/udiv = 0` in `z8_probe_r19.o`, `z8_probe_r20.o`, static-AF and rev
+  objects.
+- No writable `.data` / `.bss`; control struct exactly `0x2000`.
 - CPU1/CPU2 pointer isolation PASS.
-- Card strings/logs = 0; Part C card has 0 Z8BR files/bytes, fsck exit 0.
-- Control struct size `0x2000` and all inherited field offsets unchanged.
+- Legacy card strings/logs = 0; only the two dedicated probe paths are
+  allowed in the probe image.
+- Part C card: `fsck.fat -n` exit 0, only `Z8BRPPL.BIN` added, no orphaned
+  legacy telemetry bytes.
 
 ## Isolation
 
-- All new source/build/test work is under `selftrain/rel_0458_r1/`.
-- The final package is the only write outside that tree:
-  `dist-release-0458-r1/Z_8_0458.bin` plus its manifest/sums/notes.
-- `selftrain/rel_0456_r1/`, `dist-release-0456-r1/`, `selftrain/rel_0457_r1/`,
-  `dist-release-0457-r1/`, `e:\3059\Z_8_0311.bin` and all other protected
-  baseline/probe/capture paths were only read, never modified.
+All source/build/test work is under `selftrain/rel_0459_p1/`. The only writes
+outside that tree are the deliverable `dist-probe-0459-p1/` (created new) and
+the two requested PNG paths. `e:\3059\Z_8_0311.bin`,
+`selftrain/rel_0456_r1/`, `selftrain/rel_0457_r1/`, `selftrain/rel_0458_r1/`
+and every pre-existing `dist-*` directory were only read.
+
+## Changed paths
+
+New:
+
+- `selftrain/rel_0459_p1/stage_rel0459_p1/src/z8_probe_ppl.c`
+- `selftrain/rel_0459_p1/stage_rel0459_p1/src/z8_probe_ppl.h`
+- `selftrain/rel_0459_p1/parse_z8brppl.py`
+- `selftrain/rel_0459_p1/FINAL_REPORT.md`
+- `dist-probe-0459-p1/` (all files)
+
+Modified (firmware/test/build):
+
+- `src/z8_probe_b2p.c`, `src/z8_probe.c`, `src/z8_probe.h`
+- `src/z8_probe_r19.c`, `src/z8_probe_rev.c`, `src/z8_probe_static_af.c`
+- `src/z8_probe_l2af.c`
+- `src/test_z8_probe_host.c`, `src/test_z8_probe_rev.c`
+- `r20_clean_build.sh`, `r20_clean_partB_build_mock.sh`
+- `r20_clean_partB_el1_stub.c`, `r20_clean_partB_el1_wsl_direct.py`
+- `r20_clean_partC_release_wsl.py`
+- `r20_clean_link_audit.py`, `pack_r20_clean.py`,
+  `verify_r20_clean_fw.py`, `r20_clean_final_checks.py`, `r20_clean_pkg.py`

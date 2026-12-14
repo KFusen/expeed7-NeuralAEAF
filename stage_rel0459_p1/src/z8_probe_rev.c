@@ -37,6 +37,10 @@ extern uint8_t z8p_test_control[16384];
 
 #define RB_WINDOW_MS 350u
 #define RB_COUNT_MAX 8u
+/* 04.59.00 Fix #4: encoder counts.  A genuine far-to-near hunting overshoot
+ * reverses by far more than 12 counts; a 1..11-count jitter reversal is lens
+ * micro-noise, so it must never halve the step or wipe the op==3 predictor. */
+#define RB_MIN_DELTA 12
 
 void z8p_rev_brake_hook(z8p_servo_out_arg_t *arg)
 {
@@ -60,6 +64,8 @@ void z8p_rev_brake_hook(z8p_servo_out_arg_t *arg)
         return;
 
     op = *arg->drive_op;
+    z8p_ppl_count(Z8P_PPLC_H9CALLS);
+    if (op == 3u) z8p_ppl_count(Z8P_PPLC_H9OP3);
     if (op != 2u && op != 3u && op != 4u) {
         /* HOLD frame: never let a stale Hook #4 flag leak into a later frame. */
         c->r16.static_af_damped_flag = 0u;
@@ -92,6 +98,20 @@ void z8p_rev_brake_hook(z8p_servo_out_arg_t *arg)
              (c->r16.rev_last_dir == (int8_t)(-cur_dir)) &&
              (elapsed <= RB_WINDOW_MS);
 
+    if (is_rev) {
+        /* 04.59.00 Fix #4 micro-reversal floor: |delta| < 12 encoder counts
+         * is lens micro-noise, not a hunting overshoot.  Return the frame
+         * byte-for-byte untouched (1.0x, op==3 cmd[0]/hist[0] preserved) and
+         * only refresh the direction / timestamp history. */
+        int64_t ad = (delta < 0) ? -delta : delta;
+        if (ad < (int64_t)RB_MIN_DELTA) {
+            c->r16.rev_last_dir = cur_dir;
+            c->r16.rev_last_ms = cur_ms;
+            z8p_ppl_count(Z8P_PPLC_H9MICRO);
+            return;
+        }
+    }
+
     if (!is_rev) {
         if (c->r16.rev_last_dir == cur_dir && elapsed <= RB_WINDOW_MS) {
             if (c->r16.rev_same_streak < 255u)
@@ -117,6 +137,7 @@ void z8p_rev_brake_hook(z8p_servo_out_arg_t *arg)
     gain_num = (c->r16.rev_count == 1u) ? 4u : 3u;
     damped = z8p_af_damp_gain(target_pos, cur_pos, gain_num);
     arg->cmd[1] = damped;
+    z8p_ppl_count(Z8P_PPLC_H9BRAKE);
 
     hist = RB_HIST();
     hist[1] = damped;

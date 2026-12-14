@@ -27,6 +27,7 @@
 #include "z8_probe_l2af.h"
 #include "z8_probe_b2p.h"
 #include "z8_probe_r19.h"
+#include "z8_probe_ppl.h"
 
 /* ------------------------------------------------------------------ */
 /* Production release: compile out every SD/CFexpress telemetry file   */
@@ -247,6 +248,14 @@ static inline uint64_t z8p_skew_ticks(uint64_t f)
  * tripping the 25 ms shutter/burst backoff. */
 #define Z8P_ACTIVE_SLEEP_MS      1u
 #define Z8P_ACTIVE_SLOW_SLEEP_MS 25u
+/* 04.59.00 Fix #2: People cadence.  A real People (mode 0) frame that the
+ * land5 task consumed runs the loop at Bird speed (1 ms), beating the Bird
+ * path's ~11 ms end-to-end latency; a fresh mode 0 snapshot that yielded no
+ * work (gen == land5_last_gen, an O(1) integer compare) polls at 4 ms; the
+ * 100 ms idle sleep is used only after > 250 ms with no People frame. */
+#define Z8P_PEOPLE_ACTIVE_SLEEP_MS 1u
+#define Z8P_PEOPLE_WARM_SLEEP_MS   4u
+#define Z8P_PEOPLE_WARM_WINDOW_MS  250u
 #define Z8P_ACTIVE_SLOW_INFER_US 18000u
 #define Z8P_IDLE_SLEEP_MS        100u
 /* Stage 6G-b5 pinned CPU2 VetoNet-64 worker. */

@@ -316,6 +316,51 @@ static void test_shared_helper(void)
     CHECK(ctl()->r16.static_af_damped_flag == 1u, "hook4 flag");
 }
 
+static void test_micro_reversal_floor(void)
+{
+    struct call c;
+
+    /* |delta| == 5 (< RB_MIN_DELTA=12): untouched 1.0x, op3 predictor and
+     * hist preserved, only direction/time history updated. */
+    reset_all();
+    prime_dir(3u, 2000, 1000u, 1000);
+    call_hook(3u, 995, 1010u, 1000, &c, 1234);
+    CHECK(c.cmd[1] == 995, "micro rev target=%d", c.cmd[1]);
+    CHECK(c.cmd[0] == 1234, "micro rev wiped op3 velocity=%d", c.cmd[0]);
+    CHECK(c.op == 3u, "micro rev op=%u", c.op);
+    CHECK(z8p_test_rev_hist[0] == 0x11111111,
+          "micro rev hist0 wiped=%08x", (unsigned)z8p_test_rev_hist[0]);
+    CHECK(z8p_test_rev_hist[1] == 0x22222222,
+          "micro rev hist1 wiped=%08x", (unsigned)z8p_test_rev_hist[1]);
+    CHECK(ctl()->r16.rev_count == 0u, "micro rev count=%u",
+          ctl()->r16.rev_count);
+    CHECK(ctl()->r16.rev_last_dir == -1, "micro rev dir=%d",
+          (int)ctl()->r16.rev_last_dir);
+    CHECK(ctl()->r16.rev_last_ms == 1010u, "micro rev ms=%u",
+          ctl()->r16.rev_last_ms);
+
+    /* |delta| == 12 is a real overshoot: the exact 0.50x brake still fires. */
+    reset_all();
+    prime_dir(3u, 2000, 1000u, 1000);
+    call_hook(3u, 988, 1010u, 1000, &c, 1234);
+    CHECK(c.cmd[1] == 994, "floor brake damped=%d (want 994)", c.cmd[1]);
+    CHECK(c.cmd[0] == 0, "floor brake velocity=%d", c.cmd[0]);
+    CHECK(c.op == 4u, "floor brake op=%u", c.op);
+    CHECK(z8p_test_rev_hist[0] == 0, "floor brake hist0=%d",
+          z8p_test_rev_hist[0]);
+    CHECK(ctl()->r16.rev_count == 1u, "floor brake count=%u",
+          ctl()->r16.rev_count);
+
+    /* 11 counts is still micro-noise; 12 is the exact floor. */
+    reset_all();
+    prime_dir(4u, 2000, 1000u, 1000);
+    call_hook(4u, 989, 1010u, 1000, &c, 0);
+    CHECK(c.cmd[1] == 989 && c.op == 4u, "11-count floor target=%d",
+          c.cmd[1]);
+    CHECK(ctl()->r16.rev_count == 0u, "11-count floor count=%u",
+          ctl()->r16.rev_count);
+}
+
 int main(void)
 {
     test_passthrough_and_bif();
@@ -323,6 +368,7 @@ int main(void)
     test_mutual_exclusion();
     test_ignores_and_failsafe();
     test_shared_helper();
+    test_micro_reversal_floor();
     printf("Reversal Brake PASS checks=%d failures=%d %s\n", g_checks,
            g_failures, g_failures == 0 ? "PASS" : "FAIL");
     return g_failures == 0 ? 0 : 1;

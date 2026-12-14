@@ -44,14 +44,14 @@ BASE_MANIFEST = ROOT / "dist-birdref-af-r6" / "MANIFEST.json"
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
-PROBE_BIN = HERE.parent / "build_rel0458_r1" / "z8_probe_linked.bin"
-PROBE_LINK = HERE.parent / "build_rel0458_r1" / "z8_probe_link.json"
-PROBE_ASM = (HERE.parent / "build_rel0458_r1" /
-             "stage_rel0458_r1_asm_audit.json")
-PROBE_LINK_AUDIT = (HERE.parent / "build_rel0458_r1" /
-                    "stage_rel0458_r1_link_audit.json")
-OUT_DIR = ROOT / "dist-release-0458-r1"
-OUT_NAME = "Z_8_0458.bin"
+PROBE_BIN = HERE.parent / "build_rel0459_p1" / "z8_probe_linked.bin"
+PROBE_LINK = HERE.parent / "build_rel0459_p1" / "z8_probe_link.json"
+PROBE_ASM = (HERE.parent / "build_rel0459_p1" /
+             "stage_rel0459_p1_asm_audit.json")
+PROBE_LINK_AUDIT = (HERE.parent / "build_rel0459_p1" /
+                    "stage_rel0459_p1_link_audit.json")
+OUT_DIR = ROOT / "dist-probe-0459-p1"
+OUT_NAME = "Z_8_0459.bin"
 
 EG_LEN = 81_807_711
 PACKAGE_BYTES = 99_051_117
@@ -71,10 +71,10 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 Z8AF_OFF = 0x00C9F688
 Z8AF_CALL = "5e92cf97"
-IDENTITY = "04.58.00"
+IDENTITY = "04.59.00"
 BASE_IDENTITY = "04.52.r6"
-EG_NAME = "eg2070_045800.bi"
-TEMP_EG_NAME = "eg2070_0458r1.bi"
+EG_NAME = "eg2070_045900.bi"
+TEMP_EG_NAME = "eg2070_0459r1.bi"
 BASE_EG_NAME = "eg2070_0452r6.bi"
 OFFICIAL_EG_NAME = "eg2070_0311b0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools",
@@ -83,11 +83,11 @@ EXPECTED_BASE_SHA = \
     "93e3c47d50671afe8204c4fd1521a068be79971bf89f8e8beafec63358665bdb"
 EXPECTED_OFFICIAL_SHA = \
     "d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96"
-EXPECTED_PROBE_BYTES = 130_520
+EXPECTED_PROBE_BYTES = 130_840
 EXPECTED_PROBE_SHA = \
-    "4843c863a7c4d2a533232a1286e214ce75999b4b60931d3052dd7fc28011fe22"
-EXPECTED_PROBE_SPARE = 552
-EXPECTED_PROBE_INSNS = 14_955
+    "1c502b34c19c7d592bf037534bbf27a755652da7e9c6f9b1882e21c136f658d3"
+EXPECTED_PROBE_SPARE = 232
+EXPECTED_PROBE_INSNS = 15_029
 EXPECTED_S2B_SHA = \
     "fe7c33deec249b6f3d8d977152acb33df758007cb5bc49d2c38f3d16299f94db"
 EXPECTED_S2B_BYTES = 1_543_726
@@ -364,12 +364,12 @@ def main() -> int:
     args = ap.parse_args()
     started = time.time()
 
-    require(args.out_dir.name == "dist-release-0458-r1",
+    require(args.out_dir.name == "dist-probe-0459-p1",
             f"refusing unexpected output dir {args.out_dir}")
     # Idempotent rebuild: an existing release directory may be overwritten only
     # when it contains nothing but this packer's own known deliverables.
     if args.out_dir.exists() and any(args.out_dir.iterdir()):
-        allowed = {"Z_8_0458.bin", "MANIFEST.json", "packer_audit.json",
+        allowed = {"Z_8_0459.bin", "MANIFEST.json", "packer_audit.json",
                    "SHA256SUMS.txt", "RELEASE_NOTES.md"}
         names = {p.name for p in args.out_dir.iterdir()}
         require(names <= allowed,
@@ -529,16 +529,16 @@ def main() -> int:
     require(eg[Z8AF_OFF:Z8AF_OFF + 4].hex() == Z8AF_CALL, "z8af changed")
     # Public display version: the proven 04.52 base carries the exact Nikon
     # instruction triple at 0xEB29FC..0xEB2A08; the ONLY changing word is
-    # 0xEB2A04 (`mov w9, #0x32` -> `mov w9, #0x38`), i.e. "04.52" -> "04.58".
+    # 0xEB2A04 (`mov w9, #0x32` -> `mov w9, #0x39`), i.e. "04.52" -> "04.59".
     require(eg[0xEB29FC:0xEB2A08] == public_words("04.52"),
             "base public display version is not 04.52")
     require(struct.unpack_from("<I", base_eg, 0xEB2A04)[0] == 0x52800649,
             "base 0xEB2A04 is not mov w9,#0x32")
-    eg[0xEB29FC:0xEB2A08] = public_words("04.58")
-    require(eg[0xEB29FC:0xEB2A08] == public_words("04.58"),
-            "public display version is not 04.58")
-    require(struct.unpack_from("<I", eg, 0xEB2A04)[0] == 0x52800709,
-            "0xEB2A04 is not mov w9,#0x38")
+    eg[0xEB29FC:0xEB2A08] = public_words("04.59")
+    require(eg[0xEB29FC:0xEB2A08] == public_words("04.59"),
+            "public display version is not 04.59")
+    require(struct.unpack_from("<I", eg, 0xEB2A04)[0] == 0x52800729,
+            "0xEB2A04 is not mov w9,#0x39")
     eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8] = IDENTITY.encode("ascii")
     eg[TRAILER_ID_OFF:TRAILER_ID_OFF + 8] = IDENTITY.encode("ascii")
     eg[-2:] = b"\0\0"
@@ -638,13 +638,13 @@ def main() -> int:
     tmp.replace(out_path)
 
     manifest = {
-        "schema": "z8-release-0458-r1/v1",
+        "schema": "z8-probe-0459-p1/v1",
         "status": "BUILT",
-        "stage": "REL0458_R1",
+        "stage": "REL0459_P1",
         "gate": "RELEASE_04_58_00_PEOPLE_EYE_SYNTH",
         "generated_at": datetime.now(timezone.utc).astimezone().isoformat(
             timespec="seconds"),
-        "variant": "REL0458-R1-PEOPLE-EYE-SYNTH",
+        "variant": "REL0459-R1-PEOPLE-EYE-SYNTH",
         "identity": IDENTITY,
         "control_size": 0x2000,
         "eg_name": EG_NAME,
@@ -665,7 +665,7 @@ def main() -> int:
             "T/8 shadow depth voting, raw-error coasting and Animal Slim; "
             "04.54.01 adds all-subject visual sync, class-capped Gear 2, "
             "mode-0-only land5 eye writeback and the CPU1-exclusive 1:1 "
-            "96x64 highres rescue; 04.58.00 adds Layer-3 People-eye "
+            "96x64 highres rescue; 04.59.00 adds Layer-3 People-eye "
             "anti-tree-peeking: proactive No-P4 P4 synthesis from P3/P0 with "
             "a 3-zone upper-P0 peek scan, a pure-integer anti-tree-bark eye "
             "visibility gate, relaxed +-35%/2x P4 refine, immediate Hook #7 "
@@ -682,7 +682,7 @@ def main() -> int:
             "second_cave_bytes_written": 0,
         },
         "outputs": {
-            "Z_8_0458.bin": {
+            "Z_8_0459.bin": {
                 "path": str(OUT_DIR / OUT_NAME),
                 "bytes": PACKAGE_BYTES,
                 "sha256": sha(new_raw),
@@ -744,7 +744,7 @@ def main() -> int:
         },
         "p0_autosleep": {
             "identity": IDENTITY,
-            "public_display": "04.58",
+            "public_display": "04.59",
             "no_at_s1e1r": True,
             "no_par_el1": True,
             "null_safe_l2_buf_ptr": True,
@@ -846,7 +846,7 @@ def main() -> int:
     require(len(manifest["models"]) == 7, "expected 7 models")
 
     audit = {
-        "schema": "z8-release-0458-r1-packer-audit/v1",
+        "schema": "z8-probe-0459-p1-packer-audit/v1",
         "status": "PASS",
         "package_bytes": len(new_raw),
         "package_sha256": sha(new_raw),
@@ -877,10 +877,10 @@ def main() -> int:
         "card_logs_compiled_out": True,
         "release_no_card_logs": True,
         "card_path_strings_in_probe": 0,
-        "public_display_version": "04.58",
+        "public_display_version": "04.59",
         "public_version_words": [f"{w:08x}" for w in
                                  struct.unpack("<3I",
-                                               public_words("04.58"))],
+                                               public_words("04.59"))],
         "b2p_serializer_linked": False,
         "p0_no_at_s1e1r": asm_audit["elf"]["at_s1e1r_count"] == 0,
         "p0_no_par_el1": asm_audit["elf"]["par_el1_count"] == 0,
@@ -901,16 +901,16 @@ def main() -> int:
         json.dumps(audit, indent=2) + "\n", encoding="utf-8")
     (args.out_dir / "SHA256SUMS.txt").write_text(
         f"{sha(new_raw)}  {OUT_NAME}\n", encoding="utf-8")
-    notes = f"""# Z8 04.58.00 People-Eye 抗树干偷窥发布 — 发布说明
+    notes = f"""# Z8 04.59.00 People-Eye 抗树干偷窥发布 — 发布说明
 
 > 版本标识：`{IDENTITY}`（运行时 + 包尾部双重身份）
-> 公开展示版本：`C 4.58`
+> 公开展示版本：`C 4.59`
 > EG 模块名：`{EG_NAME}`
 > 包大小：**{len(new_raw):,} 字节**
 > 包 SHA-256：`{sha(new_raw)}`
 > 探针：{len(probe):,} 字节，SHA-256 `{sha(probe)}`
 > 构建基线：`selftrain/rel_0456_r1/`（04.56.00，真实 Z8 验证），
-> 全新隔离克隆到 `selftrain/rel_0458_r1/stage_rel0458_r1/`
+> 全新隔离克隆到 `selftrain/rel_0459_p1/stage_rel0459_p1/`
 
 ## 1. 本版定位
 
@@ -976,7 +976,7 @@ NEON 与 Hook #7/#8、R20 全主体同步 + Gear 2 类别上限 + 1:1 96x64
   ±35%/2x、12 字节 P4 回写、同帧 vis 刷新、People x3 与 Bird 不变。
 - NEON：Host + aarch64 真实 NEON `max_abs_diff == 0`。
 - 汇编/链接/隔离/独立固件校验全部 PASS。
-- QEMU Part B EL1：真实链接探针执行 04.58.00 三项升级及全部
+- QEMU Part B EL1：真实链接探针执行 04.59.00 三项升级及全部
   04.56.00 继承检查。
 - QEMU Part C 全 RTOS（`--seconds 35`，fresh card）：3 核 SMP、
   0 异常、`fsck_exit == 0`、卡上 0 Z8BR 文件/字节。
@@ -984,8 +984,8 @@ NEON 与 Hook #7/#8、R20 全主体同步 + Gear 2 类别上限 + 1:1 96x64
 ## 5. 发布物
 
 ```
-dist-release-0458-r1/
-  Z_8_0458.bin
+dist-probe-0459-p1/
+  Z_8_0459.bin
   SHA256SUMS.txt
   MANIFEST.json
   packer_audit.json
@@ -993,7 +993,7 @@ dist-release-0458-r1/
 ```
 """
     (args.out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
-    print(f"04.58.00 packed: {out_path} bytes={len(new_raw)} "
+    print(f"04.59.00 packed: {out_path} bytes={len(new_raw)} "
           f"sha256={sha(new_raw)}")
     print(f"probe={len(probe)} spare={PROBE_RESERVE - len(probe)} "
           f"hooks={len(HOOKS)} contract={contract.get('status')}")

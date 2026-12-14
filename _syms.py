@@ -1,9 +1,16 @@
-import json
-for tag, path in [('BASE', r'selftrain\rel_0456_r1\build_rel0456_r1\z8_probe_link.json'),
-                  ('NEW', r'selftrain\rel_0458_r1\build_rel0458_r1\z8_probe_link.json')]:
-    d = json.load(open(path))
-    syms = [(int(v['size']), k) for k, v in d['symbols'].items() if v.get('size', 0) >= 300]
-    syms.sort(reverse=True)
-    print('==', tag, d['size'])
-    for s, k in syms[:40]:
-        print(f'{s:6d} {k}')
+import subprocess
+out = subprocess.check_output([
+    'aarch64-linux-gnu-nm', '-S', '--size-sort',
+    'build_rel0459_p1/z8_probe_combined.o'], text=True)
+rows = []
+for line in out.splitlines():
+    parts = line.split()
+    if len(parts) >= 4:
+        try:
+            size = int(parts[1], 16)
+        except ValueError:
+            continue
+        rows.append((size, parts[3]))
+for size, name in sorted(rows, reverse=True):
+    if size >= 100:
+        print(size, name)

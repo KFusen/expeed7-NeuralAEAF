@@ -12,7 +12,7 @@
 set -eu
 cd "$(dirname "$0")"
 SRC=src
-OUT=../build_rel0458_r1/mock
+OUT=../build_rel0459_p1/mock
 mkdir -p "$OUT"
 
 CF=(
@@ -80,7 +80,7 @@ EOF
 for f in z8_probe.c z8_probe_crop.c z8_probe_af.c z8_probe_l2af.c \
          z8_probe_b2p.c z8_probe_blobs.c z8_probe_r19.c \
          z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c \
-         z8_probe_rev.c; do
+         z8_probe_rev.c z8_probe_ppl.c; do
   echo "== $f =="
   case "$f" in
     z8_probe_b2p.c)  tu="$OUT/z8_probe_b2p_partb.c"
@@ -118,6 +118,7 @@ ROOTS=(
   z8p_af_damp_gain z8p_rev_brake_hook
   z8p_b2_test_l5_eye_vis z8p_b2_test_land5_publish
   z8ai_infer z8ai_infer_guarded z8ai_validate
+  z8p_ppl_init z8p_ppl_write_file z8p_ppl_ws z8p_ppl_count z8p_ppl_people z8p_ppl_infer z8p_ppl_poll z8p_ppl_trace
 )
 ROOTARGS=()
 for r in "${ROOTS[@]}"; do ROOTARGS+=(-u "$r"); done
@@ -127,7 +128,7 @@ aarch64-linux-gnu-ld -r --gc-sections "${ROOTARGS[@]}" \
   "$OUT/z8_probe.o" "$OUT/z8_probe_crop.o" "$OUT/z8_probe_af.o" \
   "$OUT/z8_probe_l2af.o" "$OUT/z8_probe_b2p.o" "$OUT/z8_probe_r19.o" \
   "$OUT/z8_probe_r19_animal.o" "$OUT/z8_probe_r20.o" \
-  "$OUT/z8_probe_static_af.o" "$OUT/z8_probe_rev.o" \
+  "$OUT/z8_probe_static_af.o" "$OUT/z8_probe_rev.o" "$OUT/z8_probe_ppl.o" \
   "$OUT/z8ai_infer_neon.o"
 python3 "$SRC/stage4b_link.py" "$OUT/z8_probe_combined.o" \
   --bin "$OUT/z8_probe_linked.bin" --json "$OUT/z8_probe_link.json" \
