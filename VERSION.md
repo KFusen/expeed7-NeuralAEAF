@@ -1,7 +1,7 @@
-# v4.80 — rel_0480_h20_pressure_guard
+# v4.81 — rel_0481_h20_fast_reacq
 
-C 4.80: H20 bus pressure guard & 4th bird damper bypass
+C 4.81: H20 d0_0 same-frame relay & Tier 3/4 fast re-acquisition
 
-- Source files archived: 72 (strictly 0 firmware .bin / build artifacts)
-- To inspect diff vs another release: `git diff <prev_tag>..v4.80`
+- Source files archived: 73 (strictly 0 firmware .bin / build artifacts)
+- To inspect diff vs another release: `git diff <prev_tag>..v4.81`
 - For standalone one-command build on `main`, see `scripts/build_firmware.py`.

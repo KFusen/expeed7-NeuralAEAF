@@ -418,6 +418,11 @@ typedef struct z8p_np2k_live {
     uint8_t  h1_start_was_1f;    /* 1 = last H1 launch was 0x1F, 0 = stock   */
     uint8_t  h1_hp_skip_next;    /* 1 = next pressurized H20 frame -> relief */
     uint8_t  h1_pad80[2];
+    /* 04.81 h20-fast-reacq deferred same-frame d0_0 0x1F relay
+     * (appended so every previously asserted live offset is unchanged). */
+    uint64_t up_pend_fctx;       /* exact frame_ctx of deferred 0x1F frame   */
+    uint32_t up_pend_n;          /* exact box count 1..MAX of boxes_1f       */
+    uint32_t up_d0_relays;       /* deferred d0_0 frames injected at H13     */
 } z8p_np2k_live_t;
 
 _Static_assert(sizeof(z8p_np2k_live_t) <= Z8P_NP2K_LIVE_BYTES,

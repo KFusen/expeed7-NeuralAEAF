@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "repos" / "z8-452v3-toolkit" / "toolkit"))
 
 import z8prores.package as _pkg  # noqa: E402
 
-REL0473_EG_NAME = "eg2070_048000.bi"
+REL0473_EG_NAME = "eg2070_048100.bi"
 _ORIG_REQUIRE = _pkg.require
 
 

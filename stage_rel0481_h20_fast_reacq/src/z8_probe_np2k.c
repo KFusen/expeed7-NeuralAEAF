@@ -694,7 +694,7 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
     /* Locked-target freshness + same-source predicted position, shared by the
      * Tier 1b lone tree-peek eye and the Tier 3 spatial weld. */
     lock_fresh = (live->up_lock_valid != 0u &&
-                  np2k_fresh(c, live->up_lock_cv, 1500u) != 0) ? 1u : 0u;
+                  np2k_fresh(c, live->up_lock_cv, 350u) != 0) ? 1u : 0u;
     if (lock_fresh != 0u) {
         plx = (uint32_t)np2k_clamp_s32(
             (int32_t)live->up_lock_x + ((int32_t)live->up_vel_vx >> 4), 0, 383);
@@ -711,6 +711,10 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
     if (ipu_sched != 0u && done0 == 0u) {
         np2k_inc_pack(&up->up_skip_pack, 8u);
         live->up_eye_streak = (uint8_t)prev_eye_streak;
+        /* 04.81: defer this exact 0x1F skeleton frame to Hook #13, which
+         * runs right after Stage 1 sets done0 = 1 and BEFORE Stage 2. */
+        live->up_pend_fctx = frame_ctx;
+        live->up_pend_n = n;
         return;
     }
 
@@ -912,7 +916,7 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
                     np2k_memzero(&cand, (uint32_t)sizeof(cand));
                     cand.tier = 3u;
                     cand.base_score = (ls < rs) ? ls : rs;
-                    cand.has_face = (has_ear != 0u) ? 1u : 0u;
+                    cand.has_face = 1u;
                     cand.hx = (has_ear != 0u) ? ((mx + ex2) >> 1) : mx;
                     cand.hy = (has_ear != 0u) ? ey2
                                               : ((my > up_dy) ? (my - up_dy) : 0u);
@@ -966,14 +970,14 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
             cand.is_ext = 1u;
             cand.base_score = (sc + (ear_sc != 0u ? ear_sc : elb_sc)) >> 1;
             if (ear_sc != 0u) {
-                cand.hx = eax; cand.hy = eay; cand.has_face = 1u;
+                cand.hx = eax; cand.hy = eay;
             } else {
                 uint32_t dy = ely - sy;
                 uint32_t up_dy = np2k_clamp32((dy * 179u) >> 8, 14u, 52u);
                 cand.hx = (sx + elx) >> 1;
                 cand.hy = (sy > up_dy) ? (sy - up_dy) : 0u;
-                cand.has_face = 0u;
             }
+            cand.has_face = 1u;
             cand.hw = hsz; cand.hh = hsz;
             cand.has_body = 1u;
             cand.bx = sx; cand.by = sy + (hsz >> 1);
@@ -984,7 +988,8 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
     }
 
     /* Tier 4 (04.73 temporal hysteresis): lone head_box (>= 250) confirmed
-     * across >= 2 consecutive frames within 28 px (rejects 1-frame flicker). */
+     * across >= 2 consecutive frames within 48 px (rejects 1-frame flicker;
+     * 04.81 relaxed 28 -> 48 px for fast H20 whip-pan re-acquisition). */
     if (ncand == 0u) {
         uint32_t best_sc = 0u, lx = 0u, ly = 0u, lw = 0u, lh = 0u;
         for (i = 0u; i < n; i++) {
@@ -999,7 +1004,7 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
         if (best_sc != 0u) {
             if (live->up_lone_cv != 0ull &&
                 np2k_fresh(c, live->up_lone_cv, 160u) != 0 &&
-                np2k_dist(lx, ly, live->up_lone_x, live->up_lone_y) <= 28u) {
+                np2k_dist(lx, ly, live->up_lone_x, live->up_lone_y) <= 48u) {
                 if (live->up_lone_streak < 255u) live->up_lone_streak++;
             } else {
                 live->up_lone_streak = 1u;
@@ -1291,7 +1296,8 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
             buckets_va, 0u, 1u, (int32_t)sel.hx, (int32_t)sel.hy,
             (int32_t)sel.hw, (int32_t)sel.hh, off_x, off_y, scale,
             (int32_t)raw_w, (int32_t)raw_h,
-            (sel.tier == 1u) ? 920u : 900u, 0u);
+            (sel.tier == 1u) ? 920u : ((sel.tier == 2u) ? 900u : 880u),
+            0u);
     }
     wrote |= (uint32_t)np2k_bkt_append(
         buckets_va, 2u, 2u, (int32_t)sel.hx, (int32_t)sel.hy,
@@ -1589,6 +1595,10 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
     if (live != 0) {
         live->h1_start_cv_lo = 0u;
         live->h1_start_was_1f = 0u;
+        /* 04.81: a previous frame's deferred 0x1F skeleton must NEVER leak
+         * across frames; every new H1 launch clears the pending relay. */
+        live->up_pend_fctx = 0ull;
+        live->up_pend_n = 0u;
     }
 
     /* 04.68 REAL-Z8 FIX H1: record the entry context immediately and take
@@ -1818,6 +1828,27 @@ uint32_t z8p_s2_should_skip(uint64_t frame_ctx)
             live->native_case1_cv = z8p_read_cv();
         } else {
             live->native_case1_cv = 0ull;
+        }
+    }
+    /* 04.81 exact same-frame d0_0 relay: H2 ran while Stage 1 was still
+     * pending (done0 == 0) and deferred the already-finished 0x1F skeleton.
+     * Hook #13 runs immediately after Stage 1 sets done0 = 1 and BEFORE
+     * 0x40FE6DF0 Stage 2, so relay the exact same-frame skeleton ONLY when
+     * Stage 1 missed (cnt0 == 0 && cnt2 == 0).  Never skip native Stage 2. */
+    if (live->up_pend_fctx != 0ull && live->up_pend_fctx == frame_ctx) {
+        uint32_t pn = live->up_pend_n;
+        live->up_pend_fctx = 0ull;
+        live->up_pend_n = 0u;
+        if (pn != 0u && pn <= Z8P_NP2K_MAX_BOXES &&
+            cnt0 == 0u && cnt2 == 0u) {
+            uint16_t lb_pend[Z8P_NP2K_MAX_BOXES][6];
+            uint32_t before_tot = live->upin.up_inject_total;
+            np2k_memcpy(lb_pend, live->boxes_1f, (uint32_t)sizeof(lb_pend));
+            np2k_upstream_people_inject(c, &c->np2k_dual,
+                                        frame_ctx + 0x29A8ull, pn, lb_pend);
+            if (live->upin.up_inject_total != before_tot) {
+                live->up_d0_relays++;
+            }
         }
     }
     live->hz60.h1_ppl_60hz_bail++;
@@ -3147,7 +3178,7 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state)
             uint32_t s1_min = 0u, s1_max = 0u, s1_last = 0u;
             uint32_t f1_min = 0u, f1_max = 0u, f1_last = 0u;
             uint32_t hp_skips = 0u, stk_min = 0u, stk_max = 0u,
-                     stk_last = 0u;
+                     stk_last = 0u, d0_relays = 0u;
             uint32_t v;
             if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
                 mask_or = live->h1_mask_or;
@@ -3163,6 +3194,7 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state)
                 stk_min = live->s1_stk_min;
                 stk_max = live->s1_stk_max;
                 stk_last = live->s1_stk_last;
+                d0_relays = live->up_d0_relays;
             }
             np2k_set32(h20d + 0u, Z8P_NP2K_H20D_MAGIC);
             np2k_set32(h20d + 4u, mask_or);
@@ -3178,9 +3210,7 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state)
             np2k_set32(h20d + 44u, stk_min);
             np2k_set32(h20d + 48u, stk_max);
             np2k_set32(h20d + 52u, stk_last);
-            v = 0u;
-            (void)np2k_ld32(0xA03757280ull + 0x44ull, &v);
-            np2k_set32(h20d + 56u, v);
+            np2k_set32(h20d + 56u, d0_relays);
             v = 0u;
             (void)np2k_ld32(0xA03757280ull + 0x4Cull, &v);
             np2k_set32(h20d + 60u, v);
