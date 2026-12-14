@@ -20,7 +20,8 @@
 void z8p_r20_map_preview(uint32_t cx, uint32_t cy,
                          uint32_t *px, uint32_t *py);
 
-/* land5 Q12 landmark (0..48*4096 across its 48x48 input) -> FULL-SENSOR
+/* land5 normalized-Q12 landmark (0..4096 == [0,1] across its 48x48 input,
+ * empirically verified on the real Z8 04.61.00 stream) -> FULL-SENSOR
  * 8256x5504 pixel.  (x0,y0,rw,rh) are the 1024x680 PREVIEW crop that the
  * 48x48 sampler actually consumed; the 8x preview->sensor scale is done here
  * with the exact multiply-shifts 129/4096 and 33154/1048576, never `udiv`.

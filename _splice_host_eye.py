@@ -1,13 +1,13 @@
 import pathlib
 
-p = pathlib.Path(r"selftrain/rel_0461_p1/stage_rel0461_p1/src/test_z8_probe_host.c")
+p = pathlib.Path(r"selftrain/rel_0462_p1/stage_rel0462_p1/src/test_z8_probe_host.c")
 lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
-new = pathlib.Path(r"selftrain/rel_0461_p1/_new_host_people_eye.c.txt").read_text(
+new = pathlib.Path(r"selftrain/rel_0462_p1/_new_host_people_eye.c.txt").read_text(
     encoding="utf-8")
 start = None
 end = None
 for i, ln in enumerate(lines):
-    if ln.startswith("static void test_rel0461_people_eye(void)"):
+    if ln.startswith("static void test_rel0462_people_eye(void)"):
         start = i
     if start is not None and ln.startswith("}"):
         end = i

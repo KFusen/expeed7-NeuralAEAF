@@ -6,7 +6,7 @@
  *   1. all-subject b2_vis_any() (People/Animal/Bird/Vehicle/Airplane, never
  *      class 6) and its live vis_class publication;
  *   2. the class-explicit Gear 2 ceiling (0..3 -> 56x104, >=4 -> 72x104);
- *   3. the land5 closer-eye / 45% clamp / mode-0-only P4.cx/cy handoff;
+ *   3. the land5 closer-eye / gentle 25% clamp / People P4.cx/cy handoff;
  *   4. bounded highres_prev prediction + 1:1 96x64 geometry, synthetic
  *      writeback for both mode 1/class 2 and mode 2/class 1, the <=3
  *      synth_run budget, real-frame reset, and the mode-1/2-only throttled
@@ -295,20 +295,20 @@ static void test_gear2_class_cap(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* 3. land5 closer eye / 45% clamp / mode-0-only P4 handoff            */
+/* 3. land5 closer eye / 25% clamp / People P4 handoff            */
 /* ------------------------------------------------------------------ */
-/* Independent double-precision reference for the 04.61.00 BUG #1
+/* Independent double-precision reference for the 04.62.00 BUG #1
  * preview->full-sensor projection (test-only; the firmware stays integer). */
 static uint32_t l5_ref_x(uint32_t x0, uint32_t rw, int32_t qx)
 {
-    double p = (double)x0 + ((double)qx * (double)rw) / 196608.0;
+    double p = (double)x0 + ((double)qx * (double)rw) / 4096.0;
 
     return (uint32_t)(p * (8256.0 / 1024.0) + 0.5);
 }
 
 static uint32_t l5_ref_y(uint32_t y0, uint32_t rh, int32_t qy)
 {
-    double p = (double)y0 + ((double)qy * (double)rh) / 196608.0;
+    double p = (double)y0 + ((double)qy * (double)rh) / 4096.0;
 
     return (uint32_t)(p * (5504.0 / 680.0) + 0.5);
 }
@@ -364,13 +364,13 @@ static void test_land5_target_and_apply(void)
     {
         uint32_t ex = 0u, ey = 0u, rx, ry;
 
-        CHECK(z8p_r20_l5_eye(24 * 4096, 24 * 4096, 400u, 300u, 100u, 100u,
+        CHECK(z8p_r20_l5_eye(2048, 2048, 400u, 300u, 100u, 100u,
                              &ex, &ey) == 1, "BUG1 centre eye rejected");
         CHECK(ex == 3628u,
               "BUG1 eye x=%u want 3628 (450 is the old 8x preview bug)", ex);
         CHECK(ey == 2833u, "BUG1 eye y=%u want 2833", ey);
         for (i = 0u; i < 48u; i++) {
-            int32_t q = (int32_t)i * 4096;
+            int32_t q = (int32_t)((i * 4096u) / 47u);
             rx = l5_ref_x(400u, 100u, q);
             ry = l5_ref_y(300u, 100u, q);
             CHECK(z8p_r20_l5_eye(q, q, 400u, 300u, 100u, 100u,
@@ -379,13 +379,13 @@ static void test_land5_target_and_apply(void)
                   ey + 1u >= ry && ey <= ry + 1u,
                   "BUG1 grid %u eye=%u,%u ref=%u,%u", i, ex, ey, rx, ry);
         }
-        CHECK(z8p_r20_l5_eye(24 * 4096, 0, 1000u, 0u, 100u, 100u,
+        CHECK(z8p_r20_l5_eye(2048, 0, 1000u, 0u, 100u, 100u,
                              &ex, &ey) == 0,
               "BUG1 crop x0+rw > 1024 accepted");
-        CHECK(z8p_r20_l5_eye(0, 24 * 4096, 0u, 600u, 100u, 100u,
+        CHECK(z8p_r20_l5_eye(0, 2048, 0u, 600u, 100u, 100u,
                              &ex, &ey) == 0,
               "BUG1 crop y0+rh > 680 accepted");
-        CHECK(z8p_r20_l5_eye(48 * 4096 + 1, 0, 0u, 0u, 100u, 100u,
+        CHECK(z8p_r20_l5_eye(4097, 0, 0u, 0u, 100u, 100u,
                              &ex, &ey) == 0,
               "BUG1 out-of-range landmark accepted");
     }
@@ -396,36 +396,40 @@ static void test_land5_target_and_apply(void)
      * (4070,2712) is closer to the left eye. */
     mk_people_snap(0u, 1u, 1u, 900u, 1u);
     memset(pts, 0, sizeof(pts));
-    pts[0] = 10 * 4096;
-    pts[1] = 10 * 4096;
-    pts[2] = 14 * 4096;
-    pts[3] = 10 * 4096;
+    pts[0] = 853;
+    pts[1] = 853;
+    pts[2] = 1195;
+    pts[3] = 853;
     CHECK(z8p_b2_test_land5_target(g_snap, pts, px0, py0, prw, prh,
                                    &tx, &ty, &pw, &ph) == 1,
           "land5 target rejected");
-    CHECK(tx == l5_ref_x(px0, prw, pts[0]) &&
-          ty == l5_ref_y(py0, prh, pts[1]),
+    CHECK(tx + 1u >= l5_ref_x(px0, prw, pts[0]) &&
+          tx <= l5_ref_x(px0, prw, pts[0]) + 1u &&
+          ty + 1u >= l5_ref_y(py0, prh, pts[1]) &&
+          ty <= l5_ref_y(py0, prh, pts[1]) + 1u,
           "land5 left-eye target=%u,%u ref=%u,%u", tx, ty,
           l5_ref_x(px0, prw, pts[0]), l5_ref_y(py0, prh, pts[1]));
     CHECK(tx > 3000u, "land5 target x=%u is still preview-space", tx);
     CHECK(pw == 200u && ph == 200u, "land5 p4=%u,%u", pw, ph);
 
-    /* Far right eye + a P4 centre that forces the 45% clamp. */
+    /* Far right eye + a P4 centre that forces the 25% clamp. */
     mk_people_snap(0u, 1u, 1u, 900u, 1u);
     set_part(g_snap + 0x10u, 4u, 4100u, 2712u, 200u, 200u, 900u, 0u);
-    pts[0] = 40 * 4096;
-    pts[1] = 10 * 4096;
-    pts[2] = 45 * 4096;
-    pts[3] = 10 * 4096;
+    pts[0] = 3413;
+    pts[1] = 853;
+    pts[2] = 3840;
+    pts[3] = 853;
     CHECK(z8p_b2_test_land5_target(g_snap, pts, px0, py0, prw, prh,
                                    &tx, &ty, &pw, &ph) == 1,
           "land5 clamp target rejected");
-    CHECK(tx == 4100u + 90u && ty == l5_ref_y(py0, prh, pts[1]),
-          "land5 clamp target=%u,%u want 4190,%u", tx, ty,
+    CHECK(tx == 4100u + 50u &&
+          ty + 1u >= l5_ref_y(py0, prh, pts[1]) &&
+          ty <= l5_ref_y(py0, prh, pts[1]) + 1u,
+          "land5 clamp target=%u,%u want 4150,%u", tx, ty,
           l5_ref_y(py0, prh, pts[1]));
 
     /* Every non-People gate must stay strict; mode 1 / class 1 People is
-     * now a first-class citizen (04.61.00 BUG #2). */
+     * now a first-class citizen (04.62.00 BUG #2). */
     mk_people_snap(1u, 1u, 1u, 900u, 1u);
     CHECK(z8p_b2_test_land5_target(g_snap, pts, px0, py0, prw, prh,
                                    &tx, &ty, &pw, &ph) == 1,
@@ -441,7 +445,7 @@ static void test_land5_target_and_apply(void)
     mk_people_snap(0u, 1u, 0u, 900u, 1u);
     CHECK(z8p_b2_test_land5_target(g_snap, pts, px0, py0, prw, prh,
                                    0, 0, 0, 0) == 0, "valid0 not rejected");
-    /* 04.61.00: People are type-agnostic (live Z8 frames carry 0/1/2/3/7);
+    /* 04.62.00: People are type-agnostic (live Z8 frames carry 0/1/2/3/7);
      * cls == 1 && valid != 0 is the ONLY admission rule. */
     for (i = 0u; i < 5u; i++) {
         mk_people_snap(0u, 1u, 1u, 900u, 1u);
@@ -486,7 +490,7 @@ static void test_land5_target_and_apply(void)
     mk_people_snap(0u, 1u, 1u, 900u, 0u);
     CHECK(z8p_b2_test_land5_target(g_snap, pts, px0, py0, prw, prh,
                                    0, 0, 0, 0) == 0, "P4 off not rejected");
-    pts[0] = 10 * 4096;
+    pts[0] = 853;
     CHECK(z8p_b2_test_land5_target(g_snap, pts, 1000u, 0u, 100u, 100u,
                                    0, 0, 0, 0) == 0,
           "preview crop outside 1024x680 accepted");
@@ -552,13 +556,13 @@ static void test_land5_target_and_apply(void)
           "mode1 class2 Animal changed land5_applied");
 
     printf("R20 land5 handoff PASS exact preview->sensor map, closer eye, "
-           "45%% clamp, 4-byte P4 store, mode1 People on / Animal off\n");
+           "25%% clamp, 4-byte P4 store, mode1 People on / Animal off\n");
 }
 
 /* ------------------------------------------------------------------ */
-/* 3b. 04.61.00 BUG #2/#3 real-Z8-shaped fixtures (3a6ec1c4.bin s=4/6) */
+/* 3b. 04.62.00 BUG #2/#3 real-Z8-shaped fixtures (3a6ec1c4.bin s=4/6) */
 /* ------------------------------------------------------------------ */
-static void test_rel0461_real_fixtures(void)
+static void test_rel0462_real_fixtures(void)
 {
     int32_t pts[10];
     uint8_t rgb[48u * 48u * 3u];
@@ -566,8 +570,8 @@ static void test_rel0461_real_fixtures(void)
     uint8_t *rec;
 
     l5_rgb_human(rgb);
-    pts[0] = 20 * 4096; pts[1] = 18 * 4096;
-    pts[2] = 28 * 4096; pts[3] = 18 * 4096;
+    pts[0] = 1707; pts[1] = 1536;      /* left eye  (20/48, 18/48)        */
+    pts[2] = 2389; pts[3] = 1536;      /* right eye (28/48, 18/48)        */
     for (i = 4u; i < 10u; i++) pts[i] = 0;
 
     /* ---- s=4: REFINE_P4, rec score 1, P4.score 871, P0.fl 512 ---- */
@@ -760,7 +764,7 @@ static void test_rel0461_real_fixtures(void)
     CHECK(z8p_b2_land5_apply(ctl, g_res) == 0,
           "mode1 class2 Animal applied a land5 writeback");
 
-    printf("R0461 real fixtures PASS s=4 REFINE (rec 1/P4 871/P0 512), "
+    printf("R0462 real fixtures PASS s=4 REFINE (rec 1/P4 871/P0 512), "
            "P1 1716x2232 (fpw 213/215), s=6 SYNTH upper-torso P4, "
            "P0>P1>P3 anchor, Animal untouched\n");
 }
@@ -1283,7 +1287,7 @@ int main(void)
     test_vis_any_all_subjects();
     test_gear2_class_cap();
     test_land5_target_and_apply();
-    test_rel0461_real_fixtures();
+    test_rel0462_real_fixtures();
     test_highres_track_and_synth();
     test_cpu1_cpu2_buffer_isolation();
     test_p0_standby();

@@ -248,7 +248,7 @@ static inline uint64_t z8p_skew_ticks(uint64_t f)
  * tripping the 25 ms shutter/burst backoff. */
 #define Z8P_ACTIVE_SLEEP_MS      1u
 #define Z8P_ACTIVE_SLOW_SLEEP_MS 25u
-/* 04.61.00 Fix #2: People cadence.  A real People (mode 0) frame that the
+/* 04.62.00 Fix #2: People cadence.  A real People (mode 0) frame that the
  * land5 task consumed runs the loop at Bird speed (1 ms), beating the Bird
  * path's ~11 ms end-to-end latency; a fresh mode 0 snapshot that yielded no
  * work (gen == land5_last_gen, an O(1) integer compare) polls at 4 ms; the

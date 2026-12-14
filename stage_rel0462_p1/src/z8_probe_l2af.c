@@ -564,7 +564,7 @@ static void l2_static_capture(z8p_control_t *c)
 
 #if Z8P_CARD_LOGS_ENABLED || defined(Z8_PROBE_HOST_TEST) || \
     defined(Z8_PROBE_PARTB_TEST)
-    /* 04.61.00 first-cave reclaim: release mode never allocates the L2
+    /* 04.62.00 first-cave reclaim: release mode never allocates the L2
      * card image (buf_ptr == 0, the early return above), so the copy
      * branch is dead in the firmware and stays only in the harness. */
     {

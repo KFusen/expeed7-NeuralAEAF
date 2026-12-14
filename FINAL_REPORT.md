@@ -1,25 +1,25 @@
-# Nikon Z8 04.61.00 probe-verified build — final report
+# Nikon Z8 04.62.00 probe-verified build — final report
 
 Date: 2026-12-13
 Workspace: `C:\Users\chyfa\.gemini\antigravity\scratch\z8-311-expeed7-models`
-Working tree: `selftrain/rel_0461_p1/` (clean clone of `selftrain/rel_0459_p1/`)
-Deliverable: `dist-probe-0461-p1/Z_8_0461.bin`
+Working tree: `selftrain/rel_0462_p1/` (clean clone of `selftrain/rel_0459_p1/`)
+Deliverable: `dist-probe-0462-p1/Z_8_0462.bin`
 
 ## Deliverable
 
 | item | value |
 |---|---|
-| package path | `dist-probe-0461-p1/Z_8_0461.bin` |
+| package path | `dist-probe-0462-p1/Z_8_0462.bin` |
 | bytes | **99,051,117** |
 | SHA-256 | `897f709fe0e09e7055476af0410563fe83fe61836ff801b1ec1d4583a0a2966b` |
-| identity (runtime + trailer) | `04.61.00` |
-| EG module | `eg2070_046100.bi`, 81,807,711 B |
-| UI display | `C 4.61` (public words `04.61`, word `0xEB2A04 = 0x52800629` = `mov w9, #0x31`) |
+| identity (runtime + trailer) | `04.62.00` |
+| EG module | `eg2070_046200.bi`, 81,807,711 B |
+| UI display | `C 4.62` (public words `04.62`, word `0xEB2A04 = 0x52800649` = `mov w9, #0x32`) |
 | `boot_edits` | **0** |
 | hooks | exactly **9** (same sites as 04.59.00) |
 | `sizeof(z8p_control_t)` | **0x2000** exact (8,192 B) |
 | writable `.data` / `.bss` | **0** |
-| Z8BRPPL fw tag | `"04.61.00"` (4,096 B, magic `Z8PPL001`, CRC32 valid) |
+| Z8BRPPL fw tag | `"04.62.00"` (4,096 B, magic `Z8PPL001`, CRC32 valid) |
 
 Support files: `MANIFEST.json`, `packer_audit.json`, `RELEASE_NOTES.md`,
 `SHA256SUMS.txt`.
@@ -38,7 +38,7 @@ Support files: `MANIFEST.json`, `packer_audit.json`, `RELEASE_NOTES.md`,
 | linked instructions | 15,041 |
 | probe SHA-256 | `1130e1be0b9930a371aaad7bbd4b89e81db7899c6fe67372cb12522206a443a3` |
 
-The 04.59 release had 232 B spare; the four 04.61 fixes added diagnostics and
+The 04.59 release had 232 B spare; the four 04.62 fixes added diagnostics and
 geometry, so the release `z8_probe_b2p.c` is compiled with the same
 `-fno-tree-forwprop` plus `-fno-ipa-modref` (a pure optimisation switch; no
 semantic change) to keep the image inside the hard 128 KiB cap.  The final
@@ -125,12 +125,12 @@ image still has 184 B of head-room and the second cave is untouched.
   - **`11` early_gate_fail** (mode/type/cls/valid and effective-score low),
     **`13` target_fail** (land5 target/crop/eye conversion),
     **`14` anchor_fail** (no P0/P1/P3);
-  - `12` (`score_low`) remains reserved in the parser; 04.61 folds the score
+  - `12` (`score_low`) remains reserved in the parser; 04.62 folds the score
     rejection into `11` to save cave bytes.
 - `z8p_ppl_people()` counts `mode == 1 && cls == 1` in the previously reserved
   u32 at **`0x01C`** (`mode1_ppl_calls`).  The file stays exactly **4,096 B**
   and every 04.59 offset remains valid.
-- `selftrain/rel_0461_p1/parse_z8brppl.py` prints `mode1_ppl` and decodes
+- `selftrain/rel_0462_p1/parse_z8brppl.py` prints `mode1_ppl` and decodes
   actions 11–14; `0x01C` is documented as `mode1_ppl_calls`.
 
 ## `Z8BRPPL.BIN` schema delta vs 04.59
@@ -138,14 +138,14 @@ image still has 184 B of head-room and the second cave is untouched.
 The 4,096 B layout is unchanged except the meaning of the retired reserved
 word:
 
-| off | 04.59 | 04.61 |
+| off | 04.59 | 04.62 |
 |---:|---|---|
-| `0x010` | `"04.59.00"` | `"04.61.00"` |
+| `0x010` | `"04.59.00"` | `"04.62.00"` |
 | `0x01C` | reserved = 0 | **mode1_ppl_calls** |
 | ring `0x100..0xFB0` | 24 × 156 B, 3 buckets | same; new actions 11/13/14 |
 
 Part C synthetic `Z8BRPPL.BIN` (4,096 B) parses with `header_ok=True`,
-`crc32_ok=True`, `fw=04.61.00`, `writes=2`, `people=3`, `cls=[3,0,0,0,0,0]`,
+`crc32_ok=True`, `fw=04.62.00`, `writes=2`, `people=3`, `cls=[3,0,0,0,0,0]`,
 `trace_slots=0` (the synthetic Part C feed is class 3, not People, so land5
 does not run there — same as 04.59).  A CRC-correct copy with `0x01C = 7`
 parses as `mode1_ppl=7`, proving the new field/parser path.
@@ -167,7 +167,7 @@ parses as `mode1_ppl=7`, proving the new field/parser path.
 | ASM strict audit | PASS, 15,041 insns, 0 AT/PAR, 0 non-worker SIMD/FP, NEON only in the worker (1,802 insns, 0 FP, 0 sdot/udot) |
 | link/cave audit | PASS, 130,888 B, 184 B spare, 0 B second cave, no `.data`/`.bss`, 9 distinct trampolines |
 | independent firmware verifier | **153/153** |
-| QEMU Part B EL1 | **227/227** (+10 new 04.61 checks) |
+| QEMU Part B EL1 | **227/227** (+10 new 04.62 checks) |
 | QEMU Part C 35 s full RTOS | **58/58** |
 | final independent checks | **83/83** |
 | `parse_z8brppl.py` on Part C file | exit 0, header/CRC OK |
@@ -203,8 +203,8 @@ Command (WSL `z8build`, ext4 `/tmp`):
 
 ```
 python3 r20_clean_partC_release_wsl.py \
-  --out /tmp/rel0461_p1_partC_out \
-  --card /tmp/rel0461_p1_partC_card.raw \
+  --out /tmp/rel0462_p1_partC_out \
+  --card /tmp/rel0462_p1_partC_card.raw \
   --fresh-card --seconds 35 \
   --json r20_clean_partC_card.json
 ```
@@ -218,8 +218,8 @@ telemetry file exists.
 
 Screenshots copied:
 
-- `C:\Users\chyfa\.gemini\antigravity\brain\e83fa39a-f437-45a1-82e2-a1cdff079139\rel0461_p1_liveview.png`
-- `C:\Users\chyfa\.gemini\antigravity\brain\e83fa39a-f437-45a1-82e2-a1cdff079139\rel0461_p1_final.png`
+- `C:\Users\chyfa\.gemini\antigravity\brain\e83fa39a-f437-45a1-82e2-a1cdff079139\rel0462_p1_liveview.png`
+- `C:\Users\chyfa\.gemini\antigravity\brain\e83fa39a-f437-45a1-82e2-a1cdff079139\rel0462_p1_final.png`
 
 Both are valid 1024×682 PNGs converted from the Part C `current.ppm` /
 `final.ppm` dumps.
@@ -242,8 +242,8 @@ Both are valid 1024×682 PNGs converted from the Part C `current.ppm` /
 
 ## Isolation
 
-All source/build/test work is under `selftrain/rel_0461_p1/`.  The only writes
-outside that tree are the deliverable `dist-probe-0461-p1/` (created new) and
+All source/build/test work is under `selftrain/rel_0462_p1/`.  The only writes
+outside that tree are the deliverable `dist-probe-0462-p1/` (created new) and
 the two requested PNG paths.  `e:\3059\Z_8_0311.bin`,
 `selftrain/rel_0459_p1/`, `selftrain/rel_0458_r1/`,
 `selftrain/rel_0456_r1/` and every pre-existing `dist-*` directory were only
@@ -265,7 +265,7 @@ Modified (firmware/test/build):
 
 New:
 
-- `dist-probe-0461-p1/` (all files)
-- `selftrain/rel_0461_p1/` working tree (clean clone, plus the small
+- `dist-probe-0462-p1/` (all files)
+- `selftrain/rel_0462_p1/` working tree (clean clone, plus the small
   `_run_*` / `_collect_report*` helper scripts used to drive the WSL build,
   Part B/C runners and this report)

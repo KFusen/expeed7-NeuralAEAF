@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent 04.61.00 People-eye package audit.
+"""Independent 04.62.00 People-eye package audit.
 
 Re-derives every release invariant from the shipped package itself (never from
 the packer's beliefs), plus the official 03.11b image, the proven 04.55.00
@@ -47,10 +47,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0461-p1" / "Z_8_0461.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0461-p1" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0461-p1" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0461-p1" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0462-p1" / "Z_8_0462.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0462-p1" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0462-p1" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0462-p1" / "packer_audit.json"
 REL0453 = ROOT / "dist-release-0453" / "Z_8_0453.bin"
 REL0453_R1 = ROOT / "dist-release-0453-r1" / "Z_8_0453.bin"
 REL0453_R2 = ROOT / "dist-diag-0453-r2" / "Z_8_0453.bin"
@@ -63,16 +63,16 @@ BASE_MANIFEST = ROOT / "dist-birdref-af-r6" / "MANIFEST.json"
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
-PROBE_BIN = HERE.parent / "build_rel0461_p1" / "z8_probe_linked.bin"
-PROBE_LINK = HERE.parent / "build_rel0461_p1" / "z8_probe_link.json"
-PROBE_ASM = (HERE.parent / "build_rel0461_p1" /
-             "stage_rel0461_p1_asm_audit.json")
-PROBE_LINK_AUDIT = (HERE.parent / "build_rel0461_p1" /
-                    "stage_rel0461_p1_link_audit.json")
+PROBE_BIN = HERE.parent / "build_rel0462_p1" / "z8_probe_linked.bin"
+PROBE_LINK = HERE.parent / "build_rel0462_p1" / "z8_probe_link.json"
+PROBE_ASM = (HERE.parent / "build_rel0462_p1" /
+             "stage_rel0462_p1_asm_audit.json")
+PROBE_LINK_AUDIT = (HERE.parent / "build_rel0462_p1" /
+                    "stage_rel0462_p1_link_audit.json")
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r6" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r6" / "z8_probe_link.json"
 STAGE_DIR = HERE
-BUILD_DIR = HERE.parent / "build_rel0461_p1"
+BUILD_DIR = HERE.parent / "build_rel0462_p1"
 
 EG_LEN = 81_807_711
 PACKAGE_BYTES = 99_051_117
@@ -81,9 +81,9 @@ PROBE_VA = 0x40BA0000
 PROBE_EG = PROBE_VA - BASE_VA
 PROBE_RESERVE = 0x20000
 PROBE_LIMIT = 131_072
-PROBE_BYTES = 130_888
-PROBE_SPARE = 184
-PROBE_INSNS = 15_038
+PROBE_BYTES = 130_856
+PROBE_SPARE = 216
+PROBE_INSNS = 15_035
 ALIAS_VA = 0x40BC0000
 ALIAS_EG = ALIAS_VA - BASE_VA
 ALIAS_BYTES = 0x20000
@@ -93,7 +93,7 @@ LOADER_END = 0x40BE0000
 RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
-IDENTITY = "04.61.00"
+IDENTITY = "04.62.00"
 BASE_IDENTITY = "04.52.r6"
 R19_IDENTITY = "04.52.rJ"
 REL0453_IDENTITY = "04.53.00"
@@ -103,7 +103,7 @@ REL0454_IDENTITY = "04.54.00"
 REL0454_R1_IDENTITY = "04.54.01"
 REL0455_R1_IDENTITY = "04.55.00"
 REL0460_IDENTITY = "04.60.00"
-EG_NAME = "eg2070_046100.bi"
+EG_NAME = "eg2070_046200.bi"
 BASE_EG_NAME = "eg2070_0452r6.bi"
 R19_EG_NAME = "eg2070_0452rJ.bi"
 OFFICIAL_EG_NAME = "eg2070_0311b0.bi"
@@ -114,7 +114,7 @@ EXPECTED_R19_SHA = \
 EXPECTED_OFFICIAL_SHA = \
     "d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96"
 EXPECTED_PROBE_SHA = \
-    "90a0c1ad381501a4c73da1a8c8e6dd0fdb5ee82532a16015011b95097d65e248"
+    "3ad4bf8076ecd7e85fedfec3cb66f2f9bb783af8030d3c7cca101fc140efc601"
 S2B_SHA = "fe7c33deec249b6f3d8d977152acb33df758007cb5bc49d2c38f3d16299f94db"
 S2B_BYTES = 1_543_726
 BIRD_SPAN = (0x21B00B0, 0x21B00B0 + S2B_BYTES)
@@ -263,7 +263,7 @@ def main() -> int:
     pkg, real_eg_name = load_lax(raw, base_pkg)
     eg = pkg.eg
     check("eg_bytes_81807711", len(eg) == EG_LEN, len(eg))
-    check("eg_name_eg2070_046100_bi", real_eg_name == EG_NAME, real_eg_name)
+    check("eg_name_eg2070_046200_bi", real_eg_name == EG_NAME, real_eg_name)
     check("identity_runtime_04_61_00",
           eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8].decode("ascii", "replace") ==
           IDENTITY)
@@ -290,19 +290,21 @@ def main() -> int:
         mod_ok = mod_ok and sha(body[off:off + n]) == m["sha256"]
     check("outer_all_module_crc_and_sha", mod_ok)
 
-    # ---- public display version "04.61" ----------------------------------
-    check("public_version_words_04_61",
-          eg[PUB_VER_OFF:PUB_VER_OFF + 12] == public_words("04.61"),
+    # ---- public display version "04.62" ----------------------------------
+    check("public_version_words_04_62",
+          eg[PUB_VER_OFF:PUB_VER_OFF + 12] == public_words("04.62"),
           eg[PUB_VER_OFF:PUB_VER_OFF + 12].hex())
-    check("public_version_word_eb2a04_mov_w9_31",
-          u32(eg, 0xEB2A04) == 0x52800629, f"0x{u32(eg, 0xEB2A04):08X}")
+    check("public_version_word_eb2a04_mov_w9_32",
+          u32(eg, 0xEB2A04) == 0x52800649, f"0x{u32(eg, 0xEB2A04):08X}")
     check("base_public_version_was_04_52",
           base_pkg.eg[PUB_VER_OFF:PUB_VER_OFF + 12] == public_words("04.52"))
     check("base_eb2a04_was_mov_w9_32",
           u32(base_pkg.eg, 0xEB2A04) == 0x52800649)
+    # "04.52" -> "04.62" changes only the tens digit; the units '2' and the
+    # `mov w9,#0x32` display word are already identical in the base.
     check("public_version_only_exact_bytes_changed",
           [i for i in range(12)
-           if eg[PUB_VER_OFF + i] != base_pkg.eg[PUB_VER_OFF + i]] == [5, 8])
+           if eg[PUB_VER_OFF + i] != base_pkg.eg[PUB_VER_OFF + i]] == [5])
 
     # ---- bases / provenance ---------------------------------------------
     check("base_bytes", len(base_raw) == PACKAGE_BYTES)
@@ -638,7 +640,7 @@ def main() -> int:
     raf = (BUILD_DIR / "rel_af_test.log").read_text(errors="ignore")
     nh = (BUILD_DIR / "neon_host_test.log").read_text(errors="ignore")
     na = (BUILD_DIR / "neon_a64_test.log").read_text(errors="ignore")
-    check("host_core_1192_pass", "checks=1192 failures=0 PASS" in host)
+    check("host_core_1226_pass", "checks=1226 failures=0 PASS" in host)
     check("host_af_1038_pass", "checks=1038 failures=0 PASS" in af_log)
     check("release_host_zero_card_pass",
           "r20_clean_release_host checks=" in rhost and
@@ -679,7 +681,7 @@ def main() -> int:
     # ---- manifest / packer audit ----------------------------------------
     man = json.loads(FINAL_MANIFEST.read_text(encoding="utf-8"))
     check("manifest_status", man.get("status") == "BUILT")
-    check("manifest_stage", man.get("stage") == "REL0461_P1")
+    check("manifest_stage", man.get("stage") == "REL0462_P1")
     check("manifest_identity", man.get("identity") == IDENTITY)
     check("manifest_eg_name", man.get("eg_name") == EG_NAME)
     check("manifest_package_sha", man.get("package", {}).get("sha256") ==
@@ -692,8 +694,8 @@ def main() -> int:
     check("manifest_card_logs",
           man.get("card_logs", {}).get("release_no_card_logs") is True and
           man.get("card_logs", {}).get("b2p_serializer_linked") is False)
-    check("manifest_output_0461",
-          "Z_8_0461.bin" in (man.get("outputs") or {}))
+    check("manifest_output_0462",
+          "Z_8_0462.bin" in (man.get("outputs") or {}))
     check("manifest_boot_edits", man.get("parameters", {}).get("boot_edits")
           == 0)
     check("manifest_second_cave_zero",
@@ -711,18 +713,18 @@ def main() -> int:
           audit.get("card_path_strings_in_probe") == 0 and
           audit.get("b2p_serializer_linked") is False)
     check("packer_audit_public_version",
-          audit.get("public_display_version") == "04.61")
+          audit.get("public_display_version") == "04.62")
 
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0461-p1-verify/v1",
+        "schema": "z8-probe-0462-p1-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw),
                     "identity": IDENTITY, "eg_name": EG_NAME,
                     "eg_bytes": len(eg), "eg_sha256": sha(eg),
-                    "public_version": "04.61",
-                    "public_words": public_words("04.61").hex()},
+                    "public_version": "04.62",
+                    "public_words": public_words("04.62").hex()},
         "probe": {"bytes": len(probe), "sha256": sha(probe),
                   "spare_first_cave": PROBE_RESERVE - len(probe),
                   "instructions": asm.get("elf", {}).get("instructions")},
@@ -734,7 +736,7 @@ def main() -> int:
             "over_official_03_11": c_off.get("status"),
             "over_proven_04_52_rJ": (
                 "PASS" if r19_upgrade_ok else "FAIL"),
-            "version_ordering": f"04.61.00 > 04.60.00 > 04.57.00 > 04.56.00 > 04.55.00 > 04.54.01 > 04.54.00 > 04.53.02 > 04.53.01 > 04.53.00 > 04.52.rJ > 03.11.b0",
+            "version_ordering": f"04.62.00 > 04.60.00 > 04.57.00 > 04.56.00 > 04.55.00 > 04.54.01 > 04.54.00 > 04.53.02 > 04.53.01 > 04.53.00 > 04.52.rJ > 03.11.b0",
         },
         "card_logs": {"release_no_card_logs": True,
                       "card_path_strings_in_probe": 0,
@@ -746,7 +748,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0461_P1 verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0462_P1 verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("failed:", failed)

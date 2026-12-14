@@ -101,12 +101,12 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0461-p1" / "MANIFEST.json"
+MANIFEST = ROOT / "dist-probe-0462-p1" / "MANIFEST.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.61.00"
+IDENTITY = "04.62.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -1369,7 +1369,7 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0461-p1" / "Z_8_0461.bin")
+                    default=ROOT / "dist-probe-0462-p1" / "Z_8_0462.bin")
     ap.add_argument("--card", type=pathlib.Path, required=True)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
@@ -1389,11 +1389,11 @@ def main() -> int:
         encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0461.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0462.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0461.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0462.bin"]["sha256"]))
 
     stock_seed = None
     if args.fresh_card:
@@ -1570,7 +1570,7 @@ def main() -> int:
             ppl_bytes = (out / ppl_name).read_bytes()
             ppl_ok = (len(ppl_bytes) == 4096 and
                       ppl_bytes[:8] == b"Z8PPL001" and
-                      ppl_bytes[0x10:0x18] == b"04.61.00" and
+                      ppl_bytes[0x10:0x18] == b"04.62.00" and
                       int.from_bytes(ppl_bytes[0xFFC:0x1000], "little") ==
                       (binascii.crc32(ppl_bytes[:0xFFC]) & 0xFFFFFFFF))
         except Exception:  # noqa: BLE001
@@ -1674,9 +1674,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0461-p1-partC/v1",
+        "schema": "z8-probe-0462-p1-partC/v1",
         "status": status,
-        "stage": "REL0461_P1_PEOPLE_EYE",
+        "stage": "REL0462_P1_PEOPLE_EYE",
         "part": "C",
         "firmware": {"path": str(args.firmware), "bytes": args.firmware.stat().st_size,
                      "sha256": firmware_sha, "identity": IDENTITY},

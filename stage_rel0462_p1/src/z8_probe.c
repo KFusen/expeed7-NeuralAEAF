@@ -1227,7 +1227,7 @@ int z8p_card_write(const char *path, const uint8_t *buf, uint32_t len)
     return write_file(path, buf, len);
 }
 
-/* 04.61.00 Feature #5: dedicated 4 KiB portrait probe writer.
+/* 04.62.00 Feature #5: dedicated 4 KiB portrait probe writer.
  *
  * write_file() above stays compiled out for every legacy card log
  * (Z8P_CARD_LOGS_ENABLED == 0).  This tiny helper is the ONLY FAT32 emission
@@ -1242,7 +1242,7 @@ static void ppl_put32le(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)(v >> 24);
 }
 
-/* 04.61.00 Feature #5: dedicated 4 KiB portrait probe writer.
+/* 04.62.00 Feature #5: dedicated 4 KiB portrait probe writer.
  *
  * write_file() above stays compiled out for every legacy card log
  * (Z8P_CARD_LOGS_ENABLED == 0).  This is the ONLY FAT32 emission in the
@@ -1740,7 +1740,7 @@ static void z8p_slim_task(void *arg)
             /* Shadow People/Animal land5: no active Bird frame, so this is
              * the only owner of the CPU1 scratch on this iteration.
              *
-             * 04.61.00 Fix #2: real People work runs at the same 1 ms Bird
+             * 04.62.00 Fix #2: real People work runs at the same 1 ms Bird
              * cadence.  A fresh People snapshot that produced no new work
              * (the land5 task's O(1) gen compare) polls at 4 ms for ~5 ms
              * end-to-end eye latency; 100 ms sleep is reserved for a People
@@ -1788,7 +1788,7 @@ static void z8p_slim_task(void *arg)
          * runs every ~18 ms while a bird is active, so this is the required
          * ~25 ms cadence; it is zero-blocking and never touches the AF hooks. */
         (void)z8p_l2_adapt_poll(c);
-        /* 04.61.00 Feature #5: CPU1-only, burst-safe 4 KiB probe writer. */
+        /* 04.62.00 Feature #5: CPU1-only, burst-safe 4 KiB probe writer. */
         z8p_ppl_poll(c);
         z8p_sleep_ms(sleep_ms);
     }

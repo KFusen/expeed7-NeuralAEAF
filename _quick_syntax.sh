@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 cd "$(dirname "$0")" || exit 1
-SRC=stage_rel0461_p1/src
+SRC=stage_rel0462_p1/src
 CF=(
   -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
   -fno-asynchronous-unwind-tables -fno-unwind-tables

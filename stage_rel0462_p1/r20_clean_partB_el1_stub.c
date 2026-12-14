@@ -1466,7 +1466,7 @@ static void servo_partb_suite(u64 *st)
 #define S_R459_PPL_FILE        1088u
 #define S_R459_PPL_GUARD       1089u
 #define S_R459_PPL_WRITES      1090u
-/* 04.61.00 BUG #1/#2/#3/#4 EL1 evidence. */
+/* 04.62.00 BUG #1/#2/#3/#4 EL1 evidence. */
 #define S_R460_L5_SCALE        1091u
 #define S_R460_L5_REJECT       1092u
 #define S_R460_REFINE_PUB      1093u
@@ -1480,12 +1480,19 @@ static void servo_partb_suite(u64 *st)
 #define S_R460_P0_PRIORITY     1101u
 #define S_R460_EARLY_TRACE     1102u
 #define S_R460_MODE1_COUNTER   1103u
-/* 04.61.00 type-agnostic People evidence. */
+/* 04.62.00 type-agnostic People evidence. */
 #define S_R461_REFINE_TYPES    1104u
 #define S_R461_SYNTH_TYPES     1105u
 #define S_R461_ANIMAL_REJECT   1106u
 #define S_R461_VALID0_REJECT   1107u
 #define S_R461_TRACE_TYPE      1108u
+/* 04.62.00 REAL land5 inference E2E evidence. */
+#define S_R462_E2E_PTS         1109u
+#define S_R462_E2E_EYE_CENTER  1110u
+#define S_R462_E2E_VIS         1111u
+#define S_R462_E2E_SYNTH_PUB   1112u
+#define S_R462_E2E_SYNTH_APP   1113u
+#define S_R462_E2E_TRACE_GRAD  1114u
 
 /* ------------------------------------------------------------------ */
 /* 04.56.00 R22: execute the real linked 0x40E0EB30 Hook #9 trampoline  */
@@ -1635,7 +1642,7 @@ static void rev_brake_partb_suite(u64 *st)
     st[S_REV_MUTEX_TARGET] = get32m(REV_CMD + 4u);
     st[S_REV_CLAMP_TAG] = tag;
 
-    /* 11. 04.61.00 micro-reversal floor: |delta| == 5 is untouched 1.0x. */
+    /* 11. 04.62.00 micro-reversal floor: |delta| == 5 is untouched 1.0x. */
     rev_reset();
     rev_setup(2000u, 1000u, 1000u, 3u, 1234u, 1u);
     (void)rev_call(fn);
@@ -3300,7 +3307,7 @@ static void r19_vote_suite(u64 *st)
     st[S_R19_VOTE_LAST_SPREAD] =
         get32m(CONTROL_VA + CTL_R19_VOTE + 48u);
 
-    /* 04.61.00 Upgrade 2 on the real linked Hook #7 trampoline: a 2-cell
+    /* 04.62.00 Upgrade 2 on the real linked Hook #7 trampoline: a 2-cell
      * center-eye cluster (60000) MUST beat a 3-cell neighbouring tree-trunk
      * cluster (100) only for People class 1; class 2 keeps 04.56.00. */
     for (i = 0u; i < 60u; i++) {
@@ -3338,7 +3345,7 @@ static void r19_vote_suite(u64 *st)
     (void)run_vote_test(&a);
     st[S_R458_H7_BIRD] = ((u32)regs[0] == 0u) ? 1u : 0u;
 
-    /* 04.61.00 Fix #4: People half-T lane.  spread=7900 is inside
+    /* 04.62.00 Fix #4: People half-T lane.  spread=7900 is inside
      * (T/2=6400, T=12800]; only class 1 with a valid center cell may vote. */
     for (i = 0u; i < 60u; i++) {
         put32m(CONTROL_VA + CTL_R19 + 4u * i, 0u);
@@ -3468,7 +3475,7 @@ static void r19_err_suite(u64 *st)
         if (n != a.nzcv_in) nzok = 0u;
         if (a.resume_flag != 0x5A5Aull) resok = 0u;
     }
-    /* 04.61.00 Fix #4: People class 1 never freezes; Bird still holds. */
+    /* 04.62.00 Fix #4: People class 1 never freezes; Bird still holds. */
     for (i = 0u; i < 12u; i++) {
         put32m(CONTROL_VA + CTL_R19_COAST + 4u * i, 0u);
     }
@@ -3792,7 +3799,7 @@ static u32 r16_crc32(const u8 *p, u32 n)
 }
 
 /* ------------------------------------------------------------------ */
-/* 04.61.00 Layer-3 People-eye upgrades (real linked probe on EL1)     */
+/* 04.62.00 Layer-3 People-eye upgrades (real linked probe on EL1)     */
 /* ------------------------------------------------------------------ */
 #define CTL_AF_R20_L5_SEQ    (CTL_AF + 476u)
 #define CTL_AF_R20_L5_FLAGS  (CTL_AF + 480u)
@@ -3848,7 +3855,7 @@ static void r458_eye_rgb(u8 *rgb, u32 vertical)
     }
 }
 
-static void rel0461_people_suite(u64 *st)
+static void rel0462_people_suite(u64 *st)
 {
     static u8 rgb[48u * 48u * 3u];
     s32 pts[10];
@@ -3858,24 +3865,24 @@ static void rel0461_people_suite(u64 *st)
 
     zero_bytes(rgb, sizeof(rgb));
     ((void (*)(void))(uintptr_t)Z8P_PPL_INIT_VA)();
-    pts[0] = 20 << 12; pts[1] = 18 << 12;
-    pts[2] = 28 << 12; pts[3] = 18 << 12;
+    pts[0] = 1707; pts[1] = 1536;
+    pts[2] = 2389; pts[3] = 1536;
     for (gy = 4u; gy < 10u; gy++) pts[gy] = 0;
 
     /* Anti-tree-bark visibility gate. */
     r458_eye_rgb(rgb, 0u);
     gy = ((u32 (*)(const u8 *, s32, s32, s32 *))(uintptr_t)
-          Z8P_B2_TEST_L5_EYE_VIS_VA)(rgb, 24 << 12, 20 << 12, &ok);
+          Z8P_B2_TEST_L5_EYE_VIS_VA)(rgb, 2048, 1707, &ok);
     st[S_R458_EYE_HUMAN] = (gy >= 180u && ok == 1) ? 1u : 0u;
     r458_eye_rgb(rgb, 1u);
     ok = 0;
     (void)((u32 (*)(const u8 *, s32, s32, s32 *))(uintptr_t)
-           Z8P_B2_TEST_L5_EYE_VIS_VA)(rgb, 24 << 12, 20 << 12, &ok);
+           Z8P_B2_TEST_L5_EYE_VIS_VA)(rgb, 2048, 1707, &ok);
     st[S_R458_EYE_BARK] = (ok == 0) ? 1u : 0u;
     zero_bytes(rgb, sizeof(rgb));
     ok = 0;
     (void)((u32 (*)(const u8 *, s32, s32, s32 *))(uintptr_t)
-           Z8P_B2_TEST_L5_EYE_VIS_VA)(rgb, 24 << 12, 20 << 12, &ok);
+           Z8P_B2_TEST_L5_EYE_VIS_VA)(rgb, 2048, 1707, &ok);
     st[S_R458_EYE_FLAT] = (ok == 0) ? 1u : 0u;
 
     /* Case B from P3: publish, then the complete 12-byte P4 writeback. */
@@ -3982,7 +3989,7 @@ static void rel0461_people_suite(u64 *st)
              rgb, pts, 446u, 198u, 100u, 100u, 0ull) == 0 &&
          get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS) == 0u) ? 1u : 0u;
 
-    /* ---- 04.61.00 Fix #1: translation-invariant REFINE delta --------- */
+    /* ---- 04.62.00 Fix #1: translation-invariant REFINE delta --------- */
     r458_people_result(res, 0x5910u, 900u);
     r458_part(res, 4u, 5u, 1000u, 1000u, 200u, 200u, 900u, 0u);
     put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 1u);
@@ -3999,7 +4006,7 @@ static void rel0461_people_suite(u64 *st)
          get16m(res + 0x84u) == 1050u &&
          get16m(res + 0x86u) == 980u) ? 1u : 0u;
 
-    /* ---- 04.61.00 Fix #1: translation-invariant SYNTH delta ---------- */
+    /* ---- 04.62.00 Fix #1: translation-invariant SYNTH delta ---------- */
     r458_people_result(res, 0x5911u, 900u);
     r458_part(res, 3u, 4u, 4000u, 2000u, 400u, 400u, 900u, 0u);
     r458_eye_rgb(rgb, 0u);
@@ -4022,7 +4029,7 @@ static void rel0461_people_suite(u64 *st)
              get16m(res + 0x86u) == (u16)ey) ? 1u : 0u;
     }
 
-    /* ---- 04.61.00 Fix #3: P1 body-only + flag==512 + score 806 ------ */
+    /* ---- 04.62.00 Fix #3: P1 body-only + flag==512 + score 806 ------ */
     r458_people_result(res, 0x5912u, 1u);
     r458_part(res, 1u, 2u, 3000u, 2500u, 400u, 800u, 806u, 512u);
     put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
@@ -4045,7 +4052,7 @@ static void rel0461_people_suite(u64 *st)
              get16m(res + 0x8Au) == 50u) ? 1u : 0u;
     }
 
-    /* ---- 04.61.00 Fix #1: 60 ms freshness --------------------------- */
+    /* ---- 04.62.00 Fix #1: 60 ms freshness --------------------------- */
     {
         u64 frq = rd_cntfrq();
         u64 tick60 = (frq / 1000ull) * 60ull;
@@ -4081,7 +4088,7 @@ static void rel0461_people_suite(u64 *st)
                 (u8 *)(uintptr_t)res) == 1 ? 1u : 0u;
     }
 
-    /* ---- 04.61.00 Feature #5: 4 KiB Z8BRPPL.BIN on EL1 -------------- */
+    /* ---- 04.62.00 Feature #5: 4 KiB Z8BRPPL.BIN on EL1 -------------- */
     r458_people_result(res, 0x5A01u, 900u);
     r458_part(res, 3u, 4u, 4000u, 2000u, 400u, 400u, 900u, 0u);
     ((void (*)(const u8 *, u32))(uintptr_t)Z8P_PPL_PEOPLE_VA)(
@@ -4105,7 +4112,7 @@ static void rel0461_people_suite(u64 *st)
         u32 magic_ok = (get32m(PPL_SAVE) == 0x5050385Au &&
                         get32m(PPL_SAVE + 4u) == 0x3130304Cu) ? 1u : 0u;
         u32 tag_ok = (get32m(PPL_SAVE + 0x10u) == 0x362E3430u &&
-                      get32m(PPL_SAVE + 0x14u) == 0x30302E31u) ? 1u : 0u;
+                      get32m(PPL_SAVE + 0x14u) == 0x30302E32u) ? 1u : 0u;
         st[S_R459_PPL_FILE] =
             ((rc == 1u) && g_ppl_write_len == 4096u && crc_ok != 0u &&
              magic_ok != 0u && tag_ok != 0u &&
@@ -4132,7 +4139,7 @@ static void rel0461_people_suite(u64 *st)
 }
 
 
-static void rel0461_suite(u64 *st)
+static void rel0462_suite(u64 *st)
 {
     static u8 rgb[48u * 48u * 3u];
     s32 pts[10];
@@ -4145,7 +4152,7 @@ static void rel0461_suite(u64 *st)
         st[S_R460_L5_SCALE] =
             (((int (*)(s32, s32, u32, u32, u32, u32, u32 *, u32 *))
               (uintptr_t)Z8P_R20_L5_EYE_VA)(
-                 24 * 4096, 24 * 4096, 400u, 300u, 100u, 100u,
+                 2048, 2048, 400u, 300u, 100u, 100u,
                  &x, &y) == 1 &&
              x == 3628u && y == 2833u) ? 1u : 0u;
         st[S_R460_L5_REJECT] =
@@ -4155,8 +4162,8 @@ static void rel0461_suite(u64 *st)
     }
 
     r458_eye_rgb(rgb, 0u);
-    pts[0] = 20 << 12; pts[1] = 18 << 12;
-    pts[2] = 28 << 12; pts[3] = 18 << 12;
+    pts[0] = 1707; pts[1] = 1536;
+    pts[2] = 2389; pts[3] = 1536;
     for (i = 4u; i < 10u; i++) pts[i] = 0;
 
     /* ---- BUG #3: s=4 REFINE_P4 (rec score 1, P4 871, P0.fl 512) ----- */
@@ -4349,10 +4356,10 @@ static void rel0461_suite(u64 *st)
     g_card_remove_calls = 0u;
 }
 
-/* 04.61.00: People are type-agnostic.  ON REAL EL1 prove that REFINE_P4 and
+/* 04.62.00: People are type-agnostic.  ON REAL EL1 prove that REFINE_P4 and
  * SYNTH_P4 publish+apply for rec.type 0/1/2/3/7 while cls==1 && valid!=0,
  * and that cls==2 (Animal) and valid==0 (idle background) still reject. */
-static void rel0461_type_suite(u64 *st)
+static void rel0462_type_suite(u64 *st)
 {
     static u8 rgb[48u * 48u * 3u];
     s32 pts[10];
@@ -4361,8 +4368,8 @@ static void rel0461_type_suite(u64 *st)
     u32 i, j, t, okr = 1u, oks = 1u, oka = 1u, okv = 1u;
 
     r458_eye_rgb(rgb, 0u);
-    pts[0] = 20 << 12; pts[1] = 18 << 12;
-    pts[2] = 28 << 12; pts[3] = 18 << 12;
+    pts[0] = 1707; pts[1] = 1536;
+    pts[2] = 2389; pts[3] = 1536;
     for (i = 4u; i < 10u; i++) pts[i] = 0;
 
     for (i = 0u; i < 5u; i++) {
@@ -4462,6 +4469,188 @@ static void rel0461_type_suite(u64 *st)
     st[S_R461_SYNTH_TYPES] = oks;
     st[S_R461_ANIMAL_REJECT] = oka;
     st[S_R461_VALID0_REJECT] = okv;
+}
+
+/* 04.62.00 REAL-INFERENCE end-to-end EL1 proof.
+ *
+ * Runs the ACTUAL frozen 5,936 B land5 blob through the probe's real
+ * z8ai_infer_guarded() on a 48x48 horizontal-eye crop and on a vertical
+ * bark crop, then feeds the model's REAL normalized [0,1] Q12 pts[0..3]
+ * (0..4096) straight into b2_l5_eye_vis(), z8p_r20_l5_eye(),
+ * b2_land5_publish() and z8p_b2_land5_apply().  This is exactly the path
+ * that collapsed to (-lim,-lim) / `1597 >> 12 == 0` before 04.62.00. */
+#define Z8P_LAND5_BLOB_BYTES 5936u
+
+static void rel0462_e2e_suite(u64 *st)
+{
+    typedef int (*infer_fn)(const u8 *, u64, const u8 *, s32 *, u8 *, u64,
+                            void *, u32);
+
+    static u8 rgb[48u * 48u * 3u];
+    s32 pts[10];
+    s32 ok = 0;
+    u32 i, rc, ex = 0u, ey = 0u, gy = 0u, cx, cy;
+    u32 ex2 = 0u, ey2 = 0u;
+    u32 pub0 = 0u, app0 = 0u, pub1 = 0u, app1 = 0u;
+    u64 res = B2_RESULT_VA;
+
+    /* ---- A. Human horizontal-eye crop: REAL model inference ---------- */
+    r458_eye_rgb(rgb, 0u);
+    rc = (u32)((infer_fn)(uintptr_t)Z8P_Z8AI_INFER_GUARDED_VA)(
+        (const u8 *)(uintptr_t)Z8P_LAND5_BLOB_VA, Z8P_LAND5_BLOB_BYTES,
+        rgb, pts, (u8 *)(uintptr_t)SCRATCH_VA, 18432u, 0, 0u);
+    st[S_R462_E2E_PTS] =
+        (rc == 0u && pts[0] == 1536 && pts[1] == 1668 &&
+         pts[2] == 2613 && pts[3] == 1681) ? 1u : 0u;
+    for (i = 0u; i < 4u; i++) {
+        if (pts[i] < 0 || pts[i] > 4096) st[S_R462_E2E_PTS] = 0u;
+    }
+
+    /* Normalized -> preview -> full-sensor must hit the crop centre. */
+    {
+        int e0 = ((int (*)(s32, s32, u32, u32, u32, u32, u32 *, u32 *))
+                  (uintptr_t)Z8P_R20_L5_EYE_VA)(
+                     pts[0], pts[1], 400u, 300u, 100u, 100u, &ex, &ey);
+        int e1 = ((int (*)(s32, s32, u32, u32, u32, u32, u32 *, u32 *))
+                  (uintptr_t)Z8P_R20_L5_EYE_VA)(
+                     pts[2], pts[3], 400u, 300u, 100u, 100u, &ex2, &ey2);
+        cx = ((400u + 50u) * 8256u) / 1024u;
+        cy = ((300u + 50u) * 5504u + 340u) / 680u;
+        st[S_R462_E2E_EYE_CENTER] =
+            (e0 == 1 && e1 == 1 &&
+             ex + 150u >= cx && ex <= cx + 150u &&
+             ey + 150u >= cy && ey <= cy + 150u &&
+             ex2 + 150u >= cx && ex2 <= cx + 150u &&
+             ex >= 3300u && ey >= 2500u) ? 1u : 0u;
+    }
+
+    /* Visibility on the model's REAL eye coords; bark must reject. */
+    gy = ((u32 (*)(const u8 *, s32, s32, s32 *))(uintptr_t)
+          Z8P_B2_TEST_L5_EYE_VIS_VA)(rgb, pts[0], pts[1], &ok);
+    {
+        u32 vis_ok = (ok == 1 && gy >= 180u) ? 1u : 0u;
+        s32 ok2 = 0;
+        (void)((u32 (*)(const u8 *, s32, s32, s32 *))(uintptr_t)
+               Z8P_B2_TEST_L5_EYE_VIS_VA)(rgb, pts[2], pts[3], &ok2);
+        if (ok2 != 1) vis_ok = 0u;
+
+        r458_eye_rgb(rgb, 1u);
+        rc = (u32)((infer_fn)(uintptr_t)Z8P_Z8AI_INFER_GUARDED_VA)(
+            (const u8 *)(uintptr_t)Z8P_LAND5_BLOB_VA, Z8P_LAND5_BLOB_BYTES,
+            rgb, pts, (u8 *)(uintptr_t)SCRATCH_VA, 18432u, 0, 0u);
+        ok = 0;
+        gy = ((u32 (*)(const u8 *, s32, s32, s32 *))(uintptr_t)
+              Z8P_B2_TEST_L5_EYE_VIS_VA)(rgb, pts[0], pts[1], &ok);
+        if (rc != 0u || ok != 0 || gy >= 180u) vis_ok = 0u;
+        st[S_R462_E2E_VIS] = vis_ok;
+    }
+
+    /* Weak horizontal texture: vis fails the 180 floor but computes a real
+     * gy; the Z8BRPPL.BIN vis_gate_fail slot must record those exact grads
+     * (04.62.00 Fix #2), not the old hard-coded 0,0. */
+    {
+        u32 x, y, gy0, gy1, head, idx, pub;
+        for (y = 0u; y < 48u; y++) {
+            for (x = 0u; x < 48u; x++) {
+                u8 v = (u8)((((y / 2u) & 1u) != 0u) ? 66u : 64u);
+                u8 *p = rgb + ((u64)y * 48u + x) * 3u;
+                p[0] = v; p[1] = v; p[2] = v;
+            }
+        }
+        ok = 0;
+        gy0 = ((u32 (*)(const u8 *, s32, s32, s32 *))(uintptr_t)
+               Z8P_B2_TEST_L5_EYE_VIS_VA)(rgb, pts[0], pts[1], &ok);
+        ok = 0;
+        gy1 = ((u32 (*)(const u8 *, s32, s32, s32 *))(uintptr_t)
+               Z8P_B2_TEST_L5_EYE_VIS_VA)(rgb, pts[2], pts[3], &ok);
+        r458_people_result(res, 0x6C00u, 900u);
+        r458_part(res, 0u, 1u, 4350u, 2745u, 700u, 500u, 900u, 0u);
+        put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
+        pub = (u32)((int (*)(void *, const u8 *, const u8 *, const s32 *,
+                             u32, u32, u32, u32, u64))(uintptr_t)
+                    Z8P_B2_TEST_LAND5_PUBLISH_VA)(
+            (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
+            rgb, pts, 480u, 310u, 120u, 120u, 0ull);
+        (void)((int (*)(void *))(uintptr_t)Z8P_PPL_WRITE_FILE_VA)(
+            (void *)(uintptr_t)CONTROL_VA);
+        head = get32m(PPL_SAVE + 0xDCu + 2u * 4u);
+        idx = 16u + ((head + 7u) & 7u);
+        st[S_R462_E2E_TRACE_GRAD] =
+            (pub == 0u && get32m(PPL_SAVE + 0xD8u) != 0u && gy0 > 0u && gy0 < 180u &&
+             gy1 > 0u && gy1 < 180u &&
+             get32m(PPL_SAVE + 0x100u + (u64)idx * 156u + 0x18u) == 6u &&
+             get32m(PPL_SAVE + 0x100u + (u64)idx * 156u + 0x1Cu) == gy0 &&
+             get32m(PPL_SAVE + 0x100u + (u64)idx * 156u + 0x20u) == gy1)
+                ? 1u : 0u;
+        g_card_create_calls = 0u;
+        g_card_write_calls = 0u;
+        g_card_close_calls = 0u;
+        g_card_remove_calls = 0u;
+    }
+
+    /* Restore the human crop and use its REAL pts for SYNTH publish. */
+    r458_eye_rgb(rgb, 0u);
+    (void)((infer_fn)(uintptr_t)Z8P_Z8AI_INFER_GUARDED_VA)(
+        (const u8 *)(uintptr_t)Z8P_LAND5_BLOB_VA, Z8P_LAND5_BLOB_BYTES,
+        rgb, pts, (u8 *)(uintptr_t)SCRATCH_VA, 18432u, 0, 0u);
+
+    /* ---- B. SYNTH_P4 from P0 head: publish + apply near centre ------ */
+    r458_people_result(res, 0x6C01u, 900u);
+    r458_part(res, 0u, 1u, 4350u, 2745u, 700u, 500u, 900u, 0u);
+    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
+    pub0 = (u32)((int (*)(void *, const u8 *, const u8 *, const s32 *,
+                         u32, u32, u32, u32, u64))(uintptr_t)
+                 Z8P_B2_TEST_LAND5_PUBLISH_VA)(
+        (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
+        rgb, pts, 480u, 310u, 120u, 120u, 0ull);
+    {
+        u32 f0 = get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS);
+        u32 x0 = get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X);
+        u32 y0 = get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y);
+        put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
+        app0 = (u32)((int (*)(void *, u8 *))(uintptr_t)
+                     Z8P_B2_LAND5_APPLY_VA)(
+            (void *)(uintptr_t)CONTROL_VA, (u8 *)(uintptr_t)res);
+        if (app0 == 1u &&
+            (get16m(res + 0x84u) != (u16)x0 ||
+             get16m(res + 0x86u) != (u16)y0)) app0 = 0u;
+        if (!(pub0 == 1u && f0 == 2u && app0 == 1u &&
+              x0 >= 4350u - 350u && x0 <= 4350u + 350u &&
+              y0 >= 2745u - 250u && y0 <= 2745u + 250u)) {
+            pub0 = 0u;
+        }
+    }
+
+    /* ---- C. SYNTH_P4 from P1 body: upper-torso publish + apply ------ */
+    r458_people_result(res, 0x6C02u, 900u);
+    r458_part(res, 1u, 2u, 4000u, 2750u, 1716u, 2232u, 806u, 512u);
+    put32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS, 0u);
+    pub1 = (u32)((int (*)(void *, const u8 *, const u8 *, const s32 *,
+                         u32, u32, u32, u32, u64))(uintptr_t)
+                 Z8P_B2_TEST_LAND5_PUBLISH_VA)(
+        (void *)(uintptr_t)CONTROL_VA, (const u8 *)(uintptr_t)res,
+        rgb, pts, 440u, 180u, 140u, 120u, 0ull);
+    {
+        u32 f1 = get32m(CONTROL_VA + CTL_AF_R20_L5_FLAGS);
+        u32 x1 = get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_X);
+        u32 y1 = get16m(CONTROL_VA + CTL_AF_R20_L5_EYE_Y);
+        put64m(CONTROL_VA + CTL_AF_R20_L5_CV, rd_cntvct());
+        app1 = (u32)((int (*)(void *, u8 *))(uintptr_t)
+                     Z8P_B2_LAND5_APPLY_VA)(
+            (void *)(uintptr_t)CONTROL_VA, (u8 *)(uintptr_t)res);
+        if (app1 == 1u &&
+            (get16m(res + 0x84u) != (u16)x1 ||
+             get16m(res + 0x86u) != (u16)y1)) app1 = 0u;
+        if (!(pub1 == 1u && f1 == 2u && app1 == 1u &&
+              x1 >= 4000u - 1716u / 2u && x1 <= 4000u + 1716u / 2u &&
+              y1 >= 2750u - 2232u / 2u && y1 <= 2750u &&
+              get16m(res + 0x88u) == 1716u / 8u)) {
+            pub1 = 0u;
+        }
+    }
+
+    st[S_R462_E2E_SYNTH_PUB] = (pub0 == 1u && pub1 == 1u) ? 1u : 0u;
+    st[S_R462_E2E_SYNTH_APP] = (app0 == 1u && app1 == 1u) ? 1u : 0u;
 }
 
 static void r16_neon_suite(u64 *st)
@@ -5996,9 +6185,10 @@ __attribute__((used)) void c_main(void)
 
     /* 11b. R14 GV380T paint-colour + caller-LR probe on ARM64 EL1. */
     r14_large_bird_suite(st);
-    rel0461_people_suite(st);
-    rel0461_suite(st);
-    rel0461_type_suite(st);
+    rel0462_people_suite(st);
+    rel0462_suite(st);
+    rel0462_type_suite(st);
+    rel0462_e2e_suite(st);
     r19_vote_suite(st);
     r19_err_suite(st);
     r19_animal_suite(st);
@@ -6182,7 +6372,7 @@ __attribute__((used)) void c_main(void)
         }
         st[S_R20_G2_PACK] = g2;
 
-        /* Feature 3: closer eye + 45% clamp, then the 4-byte P4 write. */
+        /* Feature 3: closer eye + 25% clamp, then the 4-byte P4 write. */
         init_result_score(RESULT_VA, 0u, 1u, 4128u, 2752u, 897u, 897u,
                           900u);
         put16m(RESULT_VA + 0x10u + 0x74u, 4070u);
@@ -6192,11 +6382,11 @@ __attribute__((used)) void c_main(void)
         put16m(RESULT_VA + 0x10u + 0x7Cu, 900u);
         put16m(RESULT_VA + 0x10u + 0x7Eu, 0u);
         zero_bytes(pts, sizeof(pts));
-        pts[0] = 10 * 4096;
-        pts[1] = 10 * 4096;
-        pts[2] = 14 * 4096;
-        pts[3] = 10 * 4096;
-        /* 04.61.00 BUG #1: (480,310,120,120) is the PREVIEW crop; the eye
+        pts[0] = 853;
+        pts[1] = 853;
+        pts[2] = 1195;
+        pts[3] = 853;
+        /* 04.62.00 BUG #1: (480,310,120,120) is the PREVIEW crop; the eye
          * must come back as a 8256x5504 full-sensor coordinate (4072,2712). */
         target = (u32)((int (*)(const u8 *, const s32 *, u32, u32, u32,
                                 u32, u32 *, u32 *, u32 *, u32 *))
@@ -6204,7 +6394,7 @@ __attribute__((used)) void c_main(void)
             (const u8 *)(uintptr_t)RESULT_VA, pts, 480u, 310u, 120u, 120u,
             &tx, &ty, &p4w, &p4h);
         st[S_R20_L5_TARGET] =
-            (target && tx == 4072u && ty == 2712u) ? 1u : 0u;
+            (target && tx == 4071u && ty == 2712u) ? 1u : 0u;
         put32m(CONTROL_VA + CTL_AF + 472u + 8u, 1u);
         put16m(CONTROL_VA + CTL_AF + 472u + 20u, 4072u);
         put16m(CONTROL_VA + CTL_AF + 472u + 22u, 2712u);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""parse_z8brppl.py -- Nikon Z8 04.61.00 portrait probe parser.
+"""parse_z8brppl.py -- Nikon Z8 04.62.00 portrait probe parser.
 
 Parses the dedicated 4,096-byte ``Z8BRPPL.BIN`` produced by the
 ``Z8P_PPL_PROBE_ENABLED`` build (magic ``Z8PPL001``).
@@ -13,7 +13,7 @@ Header (0x000..0x100), little-endian:
     0x000  char[8]  magic "Z8PPL001"
     0x008  u32      version (1)
     0x00C  u32      header_bytes (0x100)
-    0x010  char[8]  fw_tag "04.61.00"
+    0x010  char[8]  fw_tag "04.62.00"
     0x018  u32      cntfrq
     0x01C  u32      mode1_ppl_calls (was reserved; same offset/size)
     0x020  u64      boot_cv
@@ -87,7 +87,7 @@ import struct
 
 SIZE = 4096
 MAGIC = b"Z8PPL001"
-FW_TAG = b"04.61.00"
+FW_TAG = b"04.62.00"
 HDR = {
     "version": 0x008, "header_bytes": 0x00C, "cntfrq": 0x018,
     "mode1_ppl_calls": 0x01C,

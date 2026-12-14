@@ -2,8 +2,8 @@ import binascii
 import pathlib
 import struct
 
-src = pathlib.Path("/tmp/rel0461_p1_partC_out/Z8BRPPL.BIN")
-dst = pathlib.Path("/tmp/rel0461_p1_partC_out/Z8BRPPL_mode1_selftest.bin")
+src = pathlib.Path("/tmp/rel0462_p1_partC_out/Z8BRPPL.BIN")
+dst = pathlib.Path("/tmp/rel0462_p1_partC_out/Z8BRPPL_mode1_selftest.bin")
 b = bytearray(src.read_bytes())
 struct.pack_into("<I", b, 0x1C, 7)
 struct.pack_into("<I", b, 0xFFC, 0)

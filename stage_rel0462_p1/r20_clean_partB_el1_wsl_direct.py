@@ -82,24 +82,24 @@ HOOK6_SRC = HERE / "r20_clean_partB_hook7.S"
 START_SRC = HERE / "r20_clean_partB_start.S"
 SERVO_SRC = HERE / "src" / "stage_r21_servo.S"
 REV_SRC = HERE / "src" / "stage_r22_rev.S"
-MOCK_BIN = HERE.parent / "build_rel0461_p1" / "mock" / "z8_probe_linked.bin"
-MOCK_LINK = HERE.parent / "build_rel0461_p1" / "mock" / "z8_probe_link.json"
+MOCK_BIN = HERE.parent / "build_rel0462_p1" / "mock" / "z8_probe_linked.bin"
+MOCK_LINK = HERE.parent / "build_rel0462_p1" / "mock" / "z8_probe_link.json"
 L2_PARSER = HERE / "src" / "parse_l2af.py"
 AF_PARSER = HERE / "src" / "parse_z8br_af6b.py"
 B2_PARSER = HERE / "parse_b2p.py"
 CR1_SRC = HERE.parent / "real_z8_capture_04_crop_c4" / "Z8BR_CR1.BIN"
 CROP_X0 = 494
 CROP_Y0 = 288
-FIRMWARE = ROOT / "dist-probe-0461-p1" / "Z_8_0461.bin"
-MANIFEST = ROOT / "dist-probe-0461-p1" / "MANIFEST.json"
+FIRMWARE = ROOT / "dist-probe-0462-p1" / "Z_8_0462.bin"
+MANIFEST = ROOT / "dist-probe-0462-p1" / "MANIFEST.json"
 FW_BYTES = 99_051_117
 FW_SHA = ""   # validated against MANIFEST.json at run time
 PROBE_BYTES = 0
 PROBE_SHA = ""
 # Production (non-mock) release probe pinned by pack_r20_clean.py.
-PROD_PROBE_BYTES = 130_888
-PROD_PROBE_SHA = "90a0c1ad381501a4c73da1a8c8e6dd0fdb5ee82532a16015011b95097d65e248"
-PROD_PROBE_INSNS = 15_038
+PROD_PROBE_BYTES = 130_856
+PROD_PROBE_SHA = "3ad4bf8076ecd7e85fedfec3cb66f2f9bb783af8030d3c7cca101fc140efc601"
+PROD_PROBE_INSNS = 15_035
 
 CONTROL_VA = 0xA101D4000
 STATUS_VA = 0xA1021A800
@@ -210,6 +210,9 @@ S = {
     "r461_refine_types": 1104, "r461_synth_types": 1105,
     "r461_animal_reject": 1106, "r461_valid0_reject": 1107,
     "r461_trace_type": 1108,
+    "r462_e2e_pts": 1109, "r462_e2e_eye_center": 1110,
+    "r462_e2e_vis": 1111, "r462_e2e_synth_pub": 1112,
+    "r462_e2e_synth_app": 1113, "r462_e2e_trace_grad": 1114,
     "p0_tcb_50": 911, "p0_tcb_live": 912, "p0_tcb_dead": 913,
     "p0_hb_live": 914, "p0_hb_frozen_dead": 915,
     "p0_lv_t9_keep": 918, "p0_lv_adapt_writes": 919,
@@ -740,6 +743,8 @@ def build_stub(out: pathlib.Path, symbols: dict):
         "Z8P_B2_TEST_LAND5_TARGET_VA": sym("z8p_b2_test_land5_target"),
         "Z8P_B2_TEST_L5_EYE_VIS_VA": sym("z8p_b2_test_l5_eye_vis"),
         "Z8P_B2_TEST_LAND5_PUBLISH_VA": sym("z8p_b2_test_land5_publish"),
+        "Z8P_LAND5_BLOB_VA": sym("z8_probe_land5_blob"),
+        "Z8P_Z8AI_INFER_GUARDED_VA": sym("z8ai_infer_guarded"),
         "Z8P_B2_R20_FRAME_VA": sym("z8p_b2_r20_frame"),
         "Z8P_B2_R20_APPLY_VA": sym("z8p_b2_r20_apply"),
         "Z8P_AF_R20_STEP_VA": sym("z8p_af_r20_step"),
@@ -832,8 +837,8 @@ def main() -> int:
     fw = FIRMWARE.read_bytes()
     if (len(fw) != FW_BYTES or
             sha(fw) != manifest["package"]["sha256"] or
-            manifest.get("identity") != "04.61.00"):
-        raise SystemExit("04.61.00 firmware identity mismatch")
+            manifest.get("identity") != "04.62.00"):
+        raise SystemExit("04.62.00 firmware identity mismatch")
     link = json.loads(MOCK_LINK.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     probe = MOCK_BIN.read_bytes()
@@ -876,8 +881,8 @@ def main() -> int:
     ]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True)
-    report = {"schema": "z8-probe-0461-p1-partB/v1",
-              "status": "FAIL", "stage": "REL0461_P1_PEOPLE_EYE", "part": "B"}
+    report = {"schema": "z8-probe-0462-p1-partB/v1",
+              "status": "FAIL", "stage": "REL0462_P1_PEOPLE_EYE", "part": "B"}
     guard = {"tripped": None}
     stop_guard = threading.Event()
     qlog = out / "qemu-debug.log"
@@ -1563,7 +1568,7 @@ def main() -> int:
                         "z8_probe_elf.disasm.txt")
         disasm_hits = []
         disasm_present = 0
-        build_dir = HERE.parent / "build_rel0461_p1"
+        build_dir = HERE.parent / "build_rel0462_p1"
         for name in disasm_names:
             p = build_dir / name
             if p.exists() and p.stat().st_size > 4_000:
@@ -1882,6 +1887,18 @@ def main() -> int:
             int(st["r461_valid0_reject"]) == 1)
         checks["r461_trace_logs_live_type_valid"] = (
             int(st["r461_trace_type"]) == 1)
+        checks["r462_real_l5_inference_pts"] = (
+            int(st["r462_e2e_pts"]) == 1)
+        checks["r462_real_l5_eye_center_not_topleft"] = (
+            int(st["r462_e2e_eye_center"]) == 1)
+        checks["r462_real_l5_vis_pass_bark_reject"] = (
+            int(st["r462_e2e_vis"]) == 1)
+        checks["r462_real_l5_synth_publish"] = (
+            int(st["r462_e2e_synth_pub"]) == 1)
+        checks["r462_real_l5_synth_apply"] = (
+            int(st["r462_e2e_synth_app"]) == 1)
+        checks["r462_real_l5_vis_trace_grads"] = (
+            int(st["r462_e2e_trace_grad"]) == 1)
         checks["r20_highres_track"] = int(st["r20_track"]) == 1
         checks["r20_highres_prev_synth"] = int(st["r20_synth"]) == 3
         checks["r20_highres_step_ran"] = (int(st["r20_step"]) & 2) == 2

@@ -100,7 +100,7 @@ static uint32_t b2_g32(const uint8_t *p, uint32_t off)
 }
 #endif
 
-/* 04.61.00 first-cave reclaim: the capture images (B2P candidate ring and
+/* 04.62.00 first-cave reclaim: the capture images (B2P candidate ring and
  * the land5 record ring) exist only to be serialized by the card writers.
  * With Z8P_CARD_LOGS_ENABLED == 0 they are dead weight in the firmware; the
  * host / Part B harnesses keep them so every inherited check still runs. */
@@ -185,7 +185,7 @@ static int b2_part_box(const uint8_t *rec, uint32_t slot,
     return (b2_load16(d + 0x0Au) == 0u && *w != 0u && *h != 0u) ? 1 : 0;
 }
 
-/* 04.61.00 Fix #3: People-only part descriptor reader.
+/* 04.62.00 Fix #3: People-only part descriptor reader.
  *
  * The real Z8 `Z8BRB2P6` captures (3a6ec1c4.bin s=4, s=6) proved two
  * distinct Nikon encodings that the original flag==0-only reader rejected:
@@ -212,7 +212,7 @@ static int b2_part_box_ppl(const uint8_t *rec, uint32_t slot,
     return ((flag == 0u || flag == 512u) && *w != 0u && *h != 0u) ? 1 : 0;
 }
 
-/* People/SYNTH anchor selection: 04.61.00 BUG #3 real-Z8 slot semantics.
+/* People/SYNTH anchor selection: 04.62.00 BUG #3 real-Z8 slot semantics.
  * For People (cls == 1) the captures prove P0 = head/face (384..1158 px, the
  * exact crop land5 was trained on), P1 = body/torso (984..3282 px, the
  * tree-occlusion fallback) and P3/P4 = eye boxes (66..276 px).  Cropping a
@@ -293,7 +293,7 @@ void z8p_b2_vis_any(const uint8_t *result)
     rec = b2_first_subject_rec(result);
     if (rec == 0) return;
     cls = b2_load32(rec + 0x14u);
-    /* 04.61.00 Fix #3: People (class 1) prefer the synthesized/refined P4
+    /* 04.62.00 Fix #3: People (class 1) prefer the synthesized/refined P4
      * eye over P3 over P0 over P1 (body/torso, tree-occluded proof), and
      * accept Nikon's flag==512 valid-secondary encoding.  Every other class
      * keeps the exact 04.56.00 P4 -> P0 -> P3 order and the flag==0-only
@@ -821,7 +821,7 @@ static int b2_capture_people(z8p_control_t *c, const uint8_t *result,
     return 1;
 }
 #else
-/* 04.61.00 release cave-budget trim: the 16-slot People diagnostic ring only
+/* 04.62.00 release cave-budget trim: the 16-slot People diagnostic ring only
  * existed to feed the compiled-out Z8BR_B2P.BIN serializer.  Keep the live
  * counters (people_count / people_seq) and the idle/mode gating so every
  * inherited counter-based check still sees a monotonic People capture; the
@@ -842,7 +842,7 @@ static int b2_capture_people(z8p_control_t *c, const uint8_t *result,
 #endif
 
 /* For People the crop input is P0 head/face -> P1 body/torso -> P3 eye
- * fallback (04.61.00 BUG #3 real-Z8 slot semantics); every other class keeps
+ * fallback (04.62.00 BUG #3 real-Z8 slot semantics); every other class keeps
  * the exact P3 -> P0 order.  The R3 latch requires a real >=48x48 box. */
 static int b2_face_box(const uint8_t *result, uint32_t ppl,
                        uint32_t *cx, uint32_t *cy,
@@ -879,7 +879,7 @@ static int b2_people_snap_latch(z8p_control_t *c, const uint8_t *result,
     uint32_t cx, cy, w, h, slot, i, seq, cls;
 
     if (mode != 0u && mode != 1u) return 0;
-    /* 04.61.00 BUG #2: real Z8 People frames are ~85-90% `mode == 1,
+    /* 04.62.00 BUG #2: real Z8 People frames are ~85-90% `mode == 1,
      * cls == 1`.  They must use the People slot reader (P0/P1/P3, flag 0 or
      * 512) exactly like mode 0.  `mode == 1, cls == 2` (Full-Area Animal) and
      * every other class keep the flag==0-only std reader. */
@@ -964,7 +964,7 @@ void z8p_b2_people_tap(const uint8_t *result, const uint8_t *af_state)
     (void)af_state;
 #endif
     /* Phase R20 Feature 3: apply a CPU1-published land5 eye target on this
-     * CPU0 frame.  04.61.00 BUG #2: real Z8 People arrive in BOTH mode 0 and
+     * CPU0 frame.  04.62.00 BUG #2: real Z8 People arrive in BOTH mode 0 and
      * mode 1.  `mode == 1, cls == 2` is Full-Area Animal and is rejected
      * inside the callee by its cls==1 gate, so Animal/Bird stay 100%
      * untouched.  A refined OR synthesized P4 must immediately re-publish the
@@ -2363,10 +2363,11 @@ static void b2_map_preview_full(uint32_t cx, uint32_t cy, uint32_t w,
 /* ------------------------------------------------------------------ */
 /* Phase R20 Feature 3: gated land5 -> P4.cx/cy human-eye handoff      */
 /* ------------------------------------------------------------------ */
-#define B2_L5_DENOM (48ull * 4096ull)   /* land5 Q12 coords in 48x48 px  */
+#define B2_L5_DENOM 4096u   /* land5 normalized Q12 coords in [0,1]       */
 
-/* Convert one Q12 landmark to a full-res pixel strictly inside the expanded
- * face crop.  land5 outputs Q12 pixel coordinates across its 48x48 input. */
+/* Convert one normalized-Q12 [0,1] landmark to a full-res pixel strictly
+ * inside the expanded face crop (the 48x48 sampler's `(x0,y0,rw,rh)` preview
+ * crop is the only spatial context land5 needs). */
 static int b2_l5_eye_full(int32_t qx, int32_t qy, uint32_t x0, uint32_t y0,
                           uint32_t rw, uint32_t rh, uint32_t *ex,
                           uint32_t *ey)
@@ -2374,12 +2375,12 @@ static int b2_l5_eye_full(int32_t qx, int32_t qy, uint32_t x0, uint32_t y0,
     return z8p_r20_l5_eye(qx, qy, x0, y0, rw, rh, ex, ey);
 }
 
-/* Deterministic eye selection + 45% clamp.  Returns 1 only when every R20
+/* Deterministic eye selection + 25% clamp.  Returns 1 only when every R20
  * gate holds.  The chosen eye is the one CLOSER to Nikon's current P4 centre,
  * so the writeback can never jump from the left eye to the right eye.
  * `(x0,y0,rw,rh)` is the PREVIEW crop the 48x48 sampler consumed; the eye is
  * back-projected to 8256x5504 full-sensor pixels by z8p_r20_l5_eye().
- * 04.61.00 BUG #1/#3: mode 0 OR mode 1 People, effective score
+ * 04.62.00 BUG #1/#3: mode 0 OR mode 1 People, effective score
  * max(rec+0x1C, P4.score), crop-input priority P0 -> P1 -> P3 and the
  * 6..512 preview size band (close-up portraits / P1 bodies).
  * Firmware keeps this static (single caller -> inlinable); the host suite
@@ -2400,7 +2401,7 @@ int z8p_b2_test_land5_target(const uint8_t *snap, const int32_t *pts,
     if (snap == 0 || pts == 0) return 0;
     rec = snap + 0x10u;
     if (b2_load32(snap) > 1u) return 0;               /* mode 0/1 People */
-    /* 04.61.00: People are type-agnostic.  The inherited Bird gate
+    /* 04.62.00: People are type-agnostic.  The inherited Bird gate
      * (rec.type == 2) rejected 419/419 real Z8 People frames; People are now
      * identified ONLY by the live class/valid pair below.  Bird and Animal
      * keep their own strict type==2 gates. */
@@ -2410,7 +2411,7 @@ int z8p_b2_test_land5_target(const uint8_t *snap, const int32_t *pts,
         return 0;
     }
     if (pw < 24u || ph < 24u) return 0;               /* P4 eye active  */
-    /* 04.61.00 BUG #3: the real Z8 s=4 fixture has rec+0x1C == 1 while
+    /* 04.62.00 BUG #3: the real Z8 s=4 fixture has rec+0x1C == 1 while
      * P4.score == 871; the effective score is the maximum of the two. */
     score = b2_load16(rec + 0x1Cu);
     eff = (score >= p4score) ? score : p4score;
@@ -2441,7 +2442,11 @@ int z8p_b2_test_land5_target(const uint8_t *snap, const int32_t *pts,
     ex = (d0 <= d1) ? ex0 : ex1;
     ey = (d0 <= d1) ? ey0 : ey1;
 
-    lim = (pw * Z8P_AF_SHIFT_PCT) / 100u;
+    /* 04.62.00 Fix #3: gentle 25% (pw >> 2) clamp instead of 45%.  When Nikon
+     * already has an ACTIVE P4 eye box, land5 only performs surgical
+     * sub-eye pupil centring; it can never yank P4 off the eye during an
+     * extreme head-whip.  Zero division. */
+    lim = pw >> 2;
     dx = (int32_t)ex - (int32_t)pcx;
     dy = (int32_t)ey - (int32_t)pcy;
     if (dx > (int32_t)lim) dx = (int32_t)lim;
@@ -2454,7 +2459,7 @@ int z8p_b2_test_land5_target(const uint8_t *snap, const int32_t *pts,
         (uint32_t)dy >= Z8P_AF_FULL_H) {
         return 0;
     }
-    /* 04.61.00 BUG #1: the crop bounds are FULL-SENSOR too.  x0*129/16 and
+    /* 04.62.00 BUG #1: the crop bounds are FULL-SENSOR too.  x0*129/16 and
      * y0*33154/4096 are exactly the same back-projection the eye used, with
      * floor/ceil so a landmark at the crop edge is still accepted. */
     fx0 = (x0 * 129u) >> 4;
@@ -2473,22 +2478,34 @@ int z8p_b2_test_land5_target(const uint8_t *snap, const int32_t *pts,
     return 1;
 }
 
-/* 04.61.00 Upgrade 1: pure-integer anti-tree-bark eye visibility score on
+/* 04.62.00 Upgrade 1: pure-integer anti-tree-bark eye visibility score on
  * the live 48x48 RGB land5 crop.  Human eyes are a horizontal structure
  * (brow / upper lid / dark iris / sclera / lower lid) so the vertical
  * luminance gradient dominates; vertical tree-bark grooves produce the
  * opposite `grad_x >> grad_y` signature.  Zero FP/SIMD, zero division,
- * zero extra RAM.  Returns grad_y and sets *ok only when the 5x5 patch
- * passes both the absolute visibility floor and the orientation ratio. */
+ * zero extra RAM.
+ *
+ * 04.62.00 BUG #2 (real-Z8 smoking gun): qx/qy are NORMALIZED [0,1] Q12
+ * (0..4096), NOT 48x48 pixel Q12.  The old `(uint32_t)qx >> 12` turned every
+ * real landmark (e.g. 1597) into pixel 0 and the `ix < 4` gate then rejected
+ * 100% of no-P4 frames (`synth_pub == 0`).  The Q12 -> 48x48 index is an
+ * exact round: (q * 48 + 2048) >> 12.
+ *
+ * Returns the computed `grad_y` even when the patch is rejected by the 5x5
+ * visibility/orientation gate, so the Z8BRPPL.BIN `vis_gate_fail` trace slots
+ * carry the real gradients instead of 0,0.  `*ok` is 1 only on a pass. */
 static uint32_t b2_l5_eye_vis(const uint8_t *rgb, int32_t qx, int32_t qy,
                               int *ok)
 {
     uint32_t ix, iy, px, py, gx = 0u, gy = 0u;
 
     *ok = 0;
-    if (rgb == 0 || qx < 0 || qy < 0) return 0u;
-    ix = (uint32_t)qx >> 12;
-    iy = (uint32_t)qy >> 12;
+    if (rgb == 0 || qx < 0 || qy < 0 ||
+        (uint32_t)qx > B2_L5_DENOM || (uint32_t)qy > B2_L5_DENOM) {
+        return 0u;
+    }
+    ix = (((uint32_t)qx * 48u) + 2048u) >> 12;
+    iy = (((uint32_t)qy * 48u) + 2048u) >> 12;
     if (ix < 4u || ix > 43u || iy < 4u || iy > 34u) return 0u;
     for (py = iy - 2u; py <= iy + 2u; py++) {
         for (px = ix - 2u; px <= ix + 2u; px++) {
@@ -2505,7 +2522,7 @@ static uint32_t b2_l5_eye_vis(const uint8_t *rgb, int32_t qx, int32_t qy,
             gx += (yl >= yr) ? yl - yr : yr - yl;
         }
     }
-    if (gy < 180u || gy * 4u < gx * 3u) return 0u;
+    if (gy < 180u || gy * 4u < gx * 3u) return gy;
     *ok = 1;
     return gy;
 }
@@ -2513,12 +2530,12 @@ static uint32_t b2_l5_eye_vis(const uint8_t *rgb, int32_t qx, int32_t qy,
 /* CPU1 -> CPU0 publication (single writer CPU1).
  *
  * Case A (Nikon already has an active P4): the exact 04.56.00 closer-eye
- * selection + 45% clamp, published with flags = REFINE_P4, gated on
+ * selection + gentle 25% clamp, published with flags = REFINE_P4, gated on
  * max(rec+0x1C, P4.score) >= 150 and the 6..512 preview size band.
  * Case B (No active P4, P0/P1/P3 active): anti-bark visibility gate on the
  * real 48x48 crop; the passing eye with the higher grad_y wins, and nothing
  * is published when both eyes fail (no false eye box on pure bark).  The
- * crop anchor is P0 head -> P1 body -> P3 eye (04.61.00 real-Z8 semantics). */
+ * crop anchor is P0 head -> P1 body -> P3 eye (04.62.00 real-Z8 semantics). */
 /* Descriptor flag word for a Nikon part slot (0 = active primary,
  * 512 = valid secondary, 1 = inactive/empty). */
 static uint32_t b2_part_flag(const uint8_t *rec, uint32_t slot)
@@ -2556,13 +2573,13 @@ static void b2_land5_publish(z8p_control_t *c, const uint8_t *snap,
     mode = b2_load32(snap);
     cls = b2_load32(rec + 0x14u);
     score = b2_load16(rec + 0x1Cu);
-    /* 04.61.00: accept the real `mode == 1, cls == 1` People frames
+    /* 04.62.00: accept the real `mode == 1, cls == 1` People frames
      * (85-90% of the real Z8 stream) and, whatever the outcome, always
      * leave one trace slot for a People frame.  People are TYPE-AGNOSTIC:
      * `cls == 1 && valid != 0` is the only admission rule.  `cls == 2`
      * (Animal) and every other class are rejected before anything is
      * published; Bird/Animal keep their own strict rec.type == 2 gates. */
-    /* 04.61.00: no rec.type gate on People; class + valid decide. */
+    /* 04.62.00: no rec.type gate on People; class + valid decide. */
     if (mode > 1u || cls != 1u || b2_load32(rec + 0x18u) == 0u) {
         if (cls != 1u) return;
         fail = Z8P_PPL_A_EARLY;
@@ -2691,12 +2708,15 @@ static void b2_land5_publish(z8p_control_t *c, const uint8_t *snap,
     return;
 
 fail_out:
-    /* 04.61.00 BUG #4: one shared tail so every early rejection still
+    /* 04.62.00 BUG #4: one shared tail so every early rejection still
      * records part evidence + a trace slot.  `land5_runs > 0` can therefore
-     * never coexist with `trace_slots == 0` on a real Z8. */
+     * never coexist with `trace_slots == 0` on a real Z8.
+     * 04.62.00 Fix #2: g0/g1 hold the REAL 5x5 gradients on the vis-gate
+     * path, so a `vis_gate_fail` slot now carries grad_y0/grad_y1 instead of
+     * the old hard-coded 0,0 (they stay 0 on every earlier rejection). */
     b2_ppl_note_part(rec, fslot);
     z8p_ppl_trace(Z8P_PPL_B_FAIL, snap, fail, fslot, score,
-                  b2_load32(snap + 0x08u), 0u, 0u, 0u, 0, 0, 0u, 0u);
+                  b2_load32(snap + 0x08u), g0, g1, 0u, 0, 0, 0u, 0u);
 }
 
 /* CPU0 apply.
@@ -2712,7 +2732,7 @@ fail_out:
  * P4 is written at the refined eye.  The anchor confidence gate is
  * max(rec+0x1C, anchor.score), so body-only P1 with score 806 passes.
  *
- * 04.61.00 BUG #2: mode 0 AND mode 1 are accepted, but ONLY when the live
+ * 04.62.00 BUG #2: mode 0 AND mode 1 are accepted, but ONLY when the live
  * record is class 1 (People).  `mode == 1, cls == 2` (Animal), Bird and every
  * other class are rejected before any state is read, so the invariant
  * "mode==1/class==2 never enters land5" stays exact.
@@ -2737,7 +2757,7 @@ int z8p_b2_land5_apply(z8p_control_t *c, uint8_t *result)
     flags = st->land5_flags;
     if ((flags & Z8P_R20_L5_FLAG_MASK) == 0u) return 0;
     rec = result + 0x10u;
-    /* 04.61.00: no rec.type gate on People; class + valid decide. */
+    /* 04.62.00: no rec.type gate on People; class + valid decide. */
     if (b2_load32(rec + 0x14u) != 1u) return 0;       /* class 1 only   */
     if (b2_load32(rec + 0x18u) == 0u) return 0;
     now = z8p_read_cv();
@@ -2831,7 +2851,7 @@ int z8p_b2_land5_apply(z8p_control_t *c, uint8_t *result)
     }
 
     /* Path A: refine the existing P4 (relaxed size / drift tolerance).
-     * 04.61.00 BUG #3: the effective score is max(rec+0x1C, P4.score) so the
+     * 04.62.00 BUG #3: the effective score is max(rec+0x1C, P4.score) so the
      * real s=4 frame (rec score 1, P4.score 871) still refines. */
     score = b2_load16(rec + 0x1Cu);
     if (b2_part_box_ppl(rec, 4u, &pcx, &pcy, &pw, &ph, &p4score) == 0) {
@@ -2857,8 +2877,10 @@ int z8p_b2_land5_apply(z8p_control_t *c, uint8_t *result)
     b2_ppl_note_part(rec, 4u);
     /* Translation-invariant: the RELATIVE offset published against the old
      * P4 anchor, re-applied to the live P4 centre.  Clamped to the proven
-     * 45% of the live P4 width. */
-    lim = (pw * Z8P_AF_SHIFT_PCT) / 100u;
+     * 25% of the live P4 width (04.62.00 Fix #3, gentle surgical refine). */
+    /* 04.62.00 Fix #3: gentle 25% (pw >> 2) cap on Path A.  Path B
+     * (SYNTH_P4) still places a full-crop land5 eye because no P4 exists. */
+    lim = pw >> 2;
     dx = (int32_t)st->land5_eye_x - (int32_t)st->land5_p4cx;
     dy = (int32_t)st->land5_eye_y - (int32_t)st->land5_p4cy;
     if (dx > (int32_t)lim) dx = (int32_t)lim;
@@ -3580,7 +3602,7 @@ static int b2_people_task_impl(struct z8p_control *c, uint32_t active_bird)
      * sampler publishes Z8P_L2_FF_SRC_EYE, so the adaptive controller may
      * now reach the 56x72 Gear-2 cell for these modes. */
     b2_g2_publish(c, snap, pick);
-    /* 04.61.00 BUG #2: real Z8 People frames are ~85-90% `mode == 1,
+    /* 04.62.00 BUG #2: real Z8 People frames are ~85-90% `mode == 1,
      * cls == 1`, so mode 1 is no longer a blind Animal shadow.  People
      * (cls == 1) run the full land5 pipeline identically to mode 0, while
      * `mode == 1, cls == 2` (Full-Area Animal/Bird) is still consumed here
@@ -3608,7 +3630,7 @@ static int b2_people_task_impl(struct z8p_control *c, uint32_t active_bird)
     } else if (fslot == 1u ||
                (b2_part_box_ppl(snap + 0x10u, 4u, &p4cx, &p4cy, &p4w,
                                 &p4h, 0) == 0 || p4w < 24u || p4h < 24u)) {
-        /* 04.61.00 Fix #3: shared upper-torso / head-peek scan.
+        /* 04.62.00 Fix #3: shared upper-torso / head-peek scan.
          *   P1 body-only: hy = fcy - 38% fh, rh = 40% fh (tree occlusion).
          *   P0 no-P4:    hy = fcy - 25% fh, rh = 45% fh (proven 04.58 band).
          * Both alternate centre/left/right so a centre trunk cannot hide the
@@ -3720,7 +3742,7 @@ static int b2_people_task_impl(struct z8p_control *c, uint32_t active_bird)
     (void)b2_land5_store(c, seq, pick, cls, ok, infer_us,
                          fcx, fcy, fw, fh, x0, y0, rw, rh, pts);
     /* Phase R20 Feature 3: publish the gated human-eye P4 target for CPU0.
-     * 04.61.00 BUG #2: both mode 0 and mode 1/class 1 reach this point; the
+     * 04.62.00 BUG #2: both mode 0 and mode 1/class 1 reach this point; the
      * publish/apply pair re-checks cls == 1, so mode 1/class 2 Animal can
      * never write a P4. */
     if (ok != 0u) {
@@ -4043,7 +4065,7 @@ static void b2_cand26_record(z8p_control_t *c, const uint8_t *cand26,
     z8p_b2_unlock(c);
 }
 #else
-/* 04.61.00 release cave-budget trim: the 26-slot cand26 index/status/snapshot
+/* 04.62.00 release cave-budget trim: the 26-slot cand26 index/status/snapshot
  * ring only existed to feed the compiled-out Z8BR_B2P.BIN serializer.  The
  * live R8 cand26 rescue lives in z8p_b2_reid_step / b2_capture_cand and is
  * untouched; keep the inspection counter monotonic. */
@@ -4393,7 +4415,7 @@ uint32_t z8p_b2_build(struct z8p_control *c)
     return len;
 }
 #else
-/* 04.61.00 release cave-budget trim: Z8BR_B2P.BIN is compiled out in release
+/* 04.62.00 release cave-budget trim: Z8BR_B2P.BIN is compiled out in release
  * builds (z8p_b2_write returns before any build).  The complete 2,644-byte
  * serializer (and b2_build_r5) therefore never needs to be linked; the live
  * taps, classifiers, counters and every Part B/Host check stay identical.
