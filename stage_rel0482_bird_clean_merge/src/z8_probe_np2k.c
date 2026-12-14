@@ -1399,6 +1399,16 @@ static void np2k_capture_common(uint32_t which, uint64_t h2_arg)
             np2k_ram_ok(fctx, 0x2A00u) != 0) {
             (void)np2k_st8(fctx + 0x2732ull, 1u);
         }
+    } else if (which == 2u && h2_arg >= 0x29F8ull) {
+        /* 04.82.00 bird-clean-merge: mirror the 04.79 People H2 fix for the
+         * 0x20 Bird H3 completion.  Set skip[3] = 1 at frame_ctx + 0x2733 so
+         * Nikon's 0x40FE9E10 forces valid[3] = 0 and 0x40FEFF24 skips the two
+         * Vehicle-bucket memset + full Vehicle association passes. */
+        uint64_t fctx = h2_arg - 0x29F8ull;
+        if (fctx == d->h1_last_ctx &&
+            np2k_ram_ok(fctx, 0x2A00u) != 0) {
+            (void)np2k_st8(fctx + 0x2733ull, 1u);
+        }
     }
     live = np2k_live_ready();
     if (np2k_ld32(np2k + is_off, &is_np2k) == 0 || is_np2k != 1u) return;
@@ -1570,7 +1580,7 @@ static void np2k_capture_common(uint32_t which, uint64_t h2_arg)
 }
 
 void z8p_h2_people_capture(uint64_t h2_arg) { np2k_capture_common(1u, h2_arg); }
-void z8p_h3_bird_capture(void)              { np2k_capture_common(2u, 0ull); }
+void z8p_h3_bird_capture(uint64_t h3_arg)   { np2k_capture_common(2u, h3_arg); }
 
 /* ------------------------------------------------------------------ */
 /* H1 @ 0x40FEBA20: native bitmask injector (zero Nikon calls!)        */

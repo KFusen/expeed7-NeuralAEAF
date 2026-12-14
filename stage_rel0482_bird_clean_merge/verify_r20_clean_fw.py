@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Independent 04.81.00 (`C 4.81`) h20-fast-reacq dual-skeleton NP2K audit.
+"""Independent 04.82.00 (`C 4.82`) bird-clean-merge dual-skeleton NP2K audit.
 
 Re-derives every release, contract, hook, cave, sanitizer, and embedded qdata
-invariant directly from `dist-probe-0481-h20-fast-reacq/Z_8_0481.bin`,
+invariant directly from `dist-probe-0482-bird-clean-merge/Z_8_0482.bin`,
 official `Z_8_0311.bin`, and proven real-Z8 base `Z_8_0464.bin`.
 """
 from __future__ import annotations
@@ -29,10 +29,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0481-h20-fast-reacq" / "Z_8_0481.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0481-h20-fast-reacq" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0481-h20-fast-reacq" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0481-h20-fast-reacq" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0482-bird-clean-merge" / "Z_8_0482.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0482-bird-clean-merge" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0482-bird-clean-merge" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0482-bird-clean-merge" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -40,11 +40,11 @@ OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
 
-BUILD_DIR = HERE.parent / "build_rel0481_h20_fast_reacq"
+BUILD_DIR = HERE.parent / "build_rel0482_bird_clean_merge"
 PROBE_BIN = BUILD_DIR / "z8_probe_linked.bin"
 PROBE_LINK = BUILD_DIR / "z8_probe_link.json"
-PROBE_ASM = BUILD_DIR / "stage_rel0481_h20_fast_reacq_asm_audit.json"
-PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0481_h20_fast_reacq_link_audit.json"
+PROBE_ASM = BUILD_DIR / "stage_rel0482_bird_clean_merge_asm_audit.json"
+PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0482_bird_clean_merge_link_audit.json"
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_link.json"
 
@@ -63,9 +63,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "04.81.00"
-PUBLIC = "04.81"
-EG_NAME = "eg2070_048100.bi"
+IDENTITY = "04.82.00"
+PUBLIC = "04.82"
+EG_NAME = "eg2070_048200.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -263,7 +263,7 @@ def audit_qdata_slot(slot_bytes: bytes, expected_convs: int, stock_path: pathlib
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0481_h20_fast_reacq_verify.json")
+                    default=HERE / "stage_rel0482_bird_clean_merge_verify.json")
     ap.add_argument("--firmware", type=pathlib.Path, default=FINAL)
     args = ap.parse_args()
 
@@ -281,11 +281,11 @@ def main() -> int:
     pkg = open_lax(raw)
     eg = pkg.eg
     check("eg_bytes_81807711", len(eg) == EG_LEN, len(eg))
-    check("eg_name_eg2070_048100_bi", pkg.modules[2]["name"] == EG_NAME,
+    check("eg_name_eg2070_048200_bi", pkg.modules[2]["name"] == EG_NAME,
           pkg.modules[2]["name"])
-    check("identity_runtime_04_81_00",
+    check("identity_runtime_04_82_00",
           eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
-    check("identity_trailer_04_81_00",
+    check("identity_trailer_04_82_00",
           eg[TRAILER_ID_OFF:TRAILER_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
     check("eg_crc16", binascii.crc_hqx(eg, 0) == 0)
 
@@ -308,8 +308,8 @@ def main() -> int:
     )
     check("outer_all_module_crc_and_sha", mod_ok)
 
-    # Public display version "04.81" (C 4.81)
-    check("public_version_words_04_81",
+    # Public display version "04.82" (C 4.82)
+    check("public_version_words_04_82",
           eg[PUB_VER_OFF:PUB_VER_END] == public_words(PUBLIC),
           eg[PUB_VER_OFF:PUB_VER_END].hex())
 
@@ -445,7 +445,7 @@ def main() -> int:
     )
     check("retired_and_stock_sites_untouched", stock_ok)
 
-    # Embedded qdata slots extracted directly from Z_8_0481.bin
+    # Embedded qdata slots extracted directly from Z_8_0482.bin
     people_slot = eg[PEOPLE_OFF:PEOPLE_OFF + PEOPLE_BYTES]
     bird_slot = eg[BIRD_OFF:BIRD_OFF + BIRD_BYTES]
     p_ok, p_info = audit_qdata_slot(people_slot, PEOPLE_CONVS, STOCK_ANIMAL)
@@ -473,15 +473,15 @@ def main() -> int:
         ("host_r0471", "host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("host_r0472", "host_test.log", "R0472 tree+upstream PASS"),
         ("host_r0473", "host_test.log", "R0473 a7R6-clean-tree PASS"),
-        ("host_r0481", "host_test.log", "R0481 h20-fast-reacq PASS"),
+        ("host_r0482", "host_test.log", "R0482 bird-clean-merge PASS"),
         ("rel_host_r0471", "rel_host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("rel_host_r0472", "rel_host_test.log", "R0472 tree+upstream PASS"),
         ("rel_host_r0473", "rel_host_test.log", "R0473 a7R6-clean-tree PASS"),
-        ("rel_host_r0481", "rel_host_test.log", "R0481 h20-fast-reacq PASS"),
+        ("rel_host_r0482", "rel_host_test.log", "R0482 bird-clean-merge PASS"),
         ("dual_host_r0471", "dual_host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("dual_host_r0472", "dual_host_test.log", "R0472 tree+upstream PASS"),
         ("dual_host_r0473", "dual_host_test.log", "R0473 a7R6-clean-tree PASS"),
-        ("dual_host_r0481", "dual_host_test.log", "R0481 h20-fast-reacq PASS"),
+        ("dual_host_r0482", "dual_host_test.log", "R0482 bird-clean-merge PASS"),
         ("af_test_log", "af_test.log", "failures=0 PASS"),
         ("rel_af_test_log", "rel_af_test.log", "failures=0 PASS"),
         ("p0_test_log", "p0_test.log", "failures=0 PASS"),
@@ -517,7 +517,7 @@ def main() -> int:
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0481.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0482.bin"]["sha256"] == sha(raw))
     check("manifest_qdata_sha_match",
           man["qdata"]["people_0x1f"]["sha256"] == p_info["sha256"]
           and man["qdata"]["bird_0x20"]["sha256"] == b_info["sha256"])
@@ -534,7 +534,7 @@ def main() -> int:
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0481-h20-fast-reacq-verify/v1",
+        "schema": "z8-probe-0482-bird-clean-merge-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw), "identity": IDENTITY,
                     "eg_name": EG_NAME, "public_version": PUBLIC},
@@ -550,7 +550,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0481_H20_FAST_REACQ verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0482_BIRD_CLEAN_MERGE verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("FAILED:", failed)

@@ -624,7 +624,7 @@ int z8p_np2k_bird_fuse(struct z8p_control *c, uint8_t *result);
 /* 04.66.00 H2/H3 NeuPro-S consumers and H1 native-mask injector.  The three
  * assembly trampolines call exactly these functions. */
 void z8p_h2_people_capture(uint64_t h2_arg);
-void z8p_h3_bird_capture(void);
+void z8p_h3_bird_capture(uint64_t h3_arg);
 void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21);
 #else
 static inline uint64_t z8p_np2k_ticks(void) { return 0ull; }
@@ -642,7 +642,7 @@ static inline int z8p_np2k_people_fuse(struct z8p_control *c, uint8_t *r)
 static inline int z8p_np2k_bird_fuse(struct z8p_control *c, uint8_t *r)
 { (void)c; (void)r; return 0; }
 static inline void z8p_h2_people_capture(uint64_t h2_arg) { (void)h2_arg; }
-static inline void z8p_h3_bird_capture(void) {}
+static inline void z8p_h3_bird_capture(uint64_t h3_arg) { (void)h3_arg; }
 static inline void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
 { (void)ctx; (void)x21; }
 #endif

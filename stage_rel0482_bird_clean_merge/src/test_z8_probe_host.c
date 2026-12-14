@@ -7440,7 +7440,7 @@ static void test_rel0468_cal_apertures(void)
     z8p_test_cv = 1000u;
     np2k_put16(a + 0xC00u, 5u);
     for (i = 0u; i < 5u; i++) np2k_fill_box12(a + 0xD00u + 12u * i, i, i);
-    z8p_h3_bird_capture();
+    z8p_h3_bird_capture(0ull);
     CHECK(d->last_20_count == 5u && d->min_dt_20_all == 0u &&
           d->cls_hits_20[0] == 1u && d->cls_hits_20[4] == 1u &&
           d->cls_hits_20[5] == 0u && d->cls_hits_20[7] == 0u &&
@@ -7451,7 +7451,7 @@ static void test_rel0468_cal_apertures(void)
 
     z8p_test_cv += 25000u;
     np2k_put16(a + 0xC00u, 0u);
-    z8p_h3_bird_capture();
+    z8p_h3_bird_capture(0ull);
     CHECK(d->min_dt_20_all == 25000u && d->last_20_count == 5u,
           "H3 all-frame cadence empty dt=%u cnt=%u", d->min_dt_20_all,
           d->last_20_count);
@@ -7459,7 +7459,7 @@ static void test_rel0468_cal_apertures(void)
     z8p_test_cv += 10000u;
     np2k_put16(a + 0xC00u, 1u);
     np2k_fill_box12(a + 0xD00u, 7u, 7u);
-    z8p_h3_bird_capture();
+    z8p_h3_bird_capture(0ull);
     CHECK(d->last_20_count == 5u &&
           np2k_get16(d->last_20_boxes[0] + 0u) == 10u &&
           d->cls_hits_20[7] == 1u && d->peak_score_20 == 807u &&
@@ -7470,7 +7470,7 @@ static void test_rel0468_cal_apertures(void)
     d->cls_hits_20[7] = 255u;
     z8p_test_cv += 10000u;
     np2k_put16(a + 0xC00u, 1u);
-    z8p_h3_bird_capture();
+    z8p_h3_bird_capture(0ull);
     CHECK(d->cls_hits_20[7] == 255u && d->last_20_count == 5u,
           "H3 histogram saturation=%u", d->cls_hits_20[7]);
 
@@ -7550,14 +7550,14 @@ static void test_rel0468_cal_hooks(void)
     np2k_put64(x + Z8P_NP2K_OUT_1F_OFF, NP2K_ARENA_VA_T + 0xA00u);
     put32le(x + Z8P_NP2K_IS_NP2K_20_OFF, 0u);
     np2k_put16(a + 0xC00u, 6u);
-    z8p_h3_bird_capture();
+    z8p_h3_bird_capture(0ull);
     CHECK(d->h3_hits == 0u && np2k_get16(a + 0xC00u) == 6u,
           "H3 touched IPU 750/770 (w2==0)");
 
     /* ---------------- H3: ELF3 0x20 capture + UI suppression ---------- */
     put32le(x + Z8P_NP2K_IS_NP2K_20_OFF, 1u);
     np2k_put16(a + 0xC00u, 4u);
-    z8p_h3_bird_capture();
+    z8p_h3_bird_capture(0ull);
     CHECK(d->h3_hits == 1u && d->last_20_count == 4u &&
           d->h3_nonzero_hits == 1u, "H3 hits/count/nz=%u/%u/%u",
           d->h3_hits, d->last_20_count, d->h3_nonzero_hits);
@@ -7570,7 +7570,7 @@ static void test_rel0468_cal_hooks(void)
 
     /* NULL descriptor (0) rejected cleanly. */
     np2k_put64(x + Z8P_NP2K_OUT_20_OFF, 0ull);
-    z8p_h3_bird_capture();
+    z8p_h3_bird_capture(0ull);
     CHECK(d->h3_hits == 2u, "H3 NULL desc hit counter");
 
     /* ---------------- H1 @ 0x40FEBA20: native bitmask injection ------- */
@@ -7793,7 +7793,7 @@ static void np2k_h3_boxes(const np2k_tbox_t *b, uint32_t n)
     uint32_t i;
     for (i = 0u; i < n; i++) np2k_put_box12(a + 0xD00u + 12u * i, &b[i]);
     np2k_put16(a + 0xC00u, (uint16_t)n);
-    z8p_h3_bird_capture();
+    z8p_h3_bird_capture(0ull);
 }
 
 static void np2k_part(uint8_t *rec, uint32_t slot, uint32_t cx, uint32_t cy,
@@ -11973,6 +11973,73 @@ static void test_rel0481_h20_fast_reacq(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* 04.82.00 bird-clean-merge: H3 skip[3]=1 Vehicle-merger protection.  */
+/* ------------------------------------------------------------------ */
+static void test_rel0482_bird_clean_merge(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_dual_t *d;
+    uint8_t *fc = g_np2k_ctx2;
+    uint8_t *a = g_np2k_arena;
+    uint64_t h3_va = Z8P_NP2K_CTX_STATE_VA + 0x29F8ull;
+    uint32_t i;
+
+    memset(z8p_test_control, 0, 16384u);
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    b2_setup();
+    np2k_setup_v2();
+    c->cntfrq = 62500000ull;
+    c->r16.lv_on = 1u;
+    z8p_test_cv = 0x18000000ull;
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    d = &c->np2k_dual;
+
+    /* (a) Non-zero Bird boxes: H3 still sets skip[3]=1, leaves skip[2]/[4]. */
+    np2k_put16(a + 0xC00u, 3u);
+    for (i = 0u; i < 3u; i++) np2k_fill_box12(a + 0xD00u + 12u * i, i, 7u);
+    fc[0x2732u] = 0xA5u;
+    fc[0x2733u] = 0u;
+    fc[0x2734u] = 0x5Au;
+    z8p_h3_bird_capture(h3_va);
+    CHECK(fc[0x2733u] == 1u && fc[0x2732u] == 0xA5u &&
+          fc[0x2734u] == 0x5Au && np2k_get16(a + 0xC00u) == 0u &&
+          d->h3_hits == 1u && d->last_20_count == 3u,
+          "0482 H3 nonzero boxes skip3=%u skip2=0x%02x skip4=0x%02x cnt=%u",
+          fc[0x2733u], fc[0x2732u], fc[0x2734u],
+          np2k_get16(a + 0xC00u));
+
+    /* (b) Zero Bird boxes (lpub == 0): skip[3]=1 is still unconditional. */
+    np2k_put16(a + 0xC00u, 0u);
+    fc[0x2732u] = 0x3Cu;
+    fc[0x2733u] = 0u;
+    z8p_h3_bird_capture(h3_va);
+    CHECK(fc[0x2733u] == 1u && fc[0x2732u] == 0x3Cu &&
+          d->h3_hits == 2u,
+          "0482 H3 zero boxes skip3=%u skip2=0x%02x hits=%u",
+          fc[0x2733u], fc[0x2732u], d->h3_hits);
+
+    /* (c) h3_arg == 0 must never write skip[3]. */
+    fc[0x2732u] = 0x11u;
+    fc[0x2733u] = 0u;
+    z8p_h3_bird_capture(0ull);
+    CHECK(fc[0x2733u] == 0u && fc[0x2732u] == 0x11u,
+          "0482 H3 arg0 wrote skip3=%u", fc[0x2733u]);
+
+    /* (d) frame_ctx != h1_last_ctx must never write skip[3]. */
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA + 0x100ull;
+    fc[0x2732u] = 0x22u;
+    fc[0x2733u] = 0u;
+    z8p_h3_bird_capture(h3_va);
+    CHECK(fc[0x2733u] == 0u && fc[0x2732u] == 0x22u,
+          "0482 H3 wrong ctx wrote skip3=%u", fc[0x2733u]);
+
+    printf("R0482 bird-clean-merge PASS H3 skip[3]=1 unconditional "
+           "(nonzero+zero boxes), skip[2] untouched, wrong-ctx/arg0 rejected\n");
+}
+
+/* ------------------------------------------------------------------ */
 /* Release 04.53.00: zero card FS emission, RAM logic unchanged        */
 /* ------------------------------------------------------------------ */
 #if !Z8P_CARD_LOGS_ENABLED
@@ -12049,6 +12116,7 @@ int main(int argc, char **argv)
     test_rel0479_clean_merge_af();
     test_rel0480_h20_pressure_guard();
     test_rel0481_h20_fast_reacq();
+    test_rel0482_bird_clean_merge();
     printf("r20_clean_dual_host checks=%d failures=%d %s\n",
            g_checks, g_failures, (g_failures == 0) ? "PASS" : "FAIL");
     return (g_failures == 0) ? 0 : 1;
@@ -12078,6 +12146,7 @@ int main(int argc, char **argv)
     test_rel0479_clean_merge_af();
     test_rel0480_h20_pressure_guard();
     test_rel0481_h20_fast_reacq();
+    test_rel0482_bird_clean_merge();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();
@@ -12152,6 +12221,7 @@ int main(int argc, char **argv)
     test_rel0479_clean_merge_af();
     test_rel0480_h20_pressure_guard();
     test_rel0481_h20_fast_reacq();
+    test_rel0482_bird_clean_merge();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();

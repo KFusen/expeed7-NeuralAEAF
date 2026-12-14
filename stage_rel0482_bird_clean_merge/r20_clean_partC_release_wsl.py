@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase R19 (04.52.rJ) Part C: real Z8 RTOS + fresh 8 GiB FAT32 card.
+"""Phase R19 (04.82.00) Part C: real Z8 RTOS + fresh 8 GiB FAT32 card.
 
 Boots dist-release-0453/Z_8_0452.bin (04.52.rJ) on the real Z8 RTOS image
 under WSL QEMU 11.1.1 with a fresh 8 GiB virtual FAT32 NVMe card.
@@ -101,13 +101,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0481-h20-fast-reacq" / "MANIFEST.json"
-LINK_JSON = HERE.parent / "build_rel0481_h20_fast_reacq" / "z8_probe_link.json"
+MANIFEST = ROOT / "dist-probe-0482-bird-clean-merge" / "MANIFEST.json"
+LINK_JSON = HERE.parent / "build_rel0482_bird_clean_merge" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.81.00"
+IDENTITY = "04.82.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -1689,17 +1689,17 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0481-h20-fast-reacq" / "Z_8_0481.bin")
+                    default=ROOT / "dist-probe-0482-bird-clean-merge" / "Z_8_0482.bin")
     ap.add_argument("--card", type=pathlib.Path, default=None)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
     ap.add_argument("--out", type=pathlib.Path, default=None)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0481_h20_fast_reacq_partC.json")
+                    default=HERE / "stage_rel0482_bird_clean_merge_partC.json")
     args = ap.parse_args()
 
     if args.out is None:
-        out = pathlib.Path(f"/tmp/z8_partC_0481_out_{os.getpid()}")
+        out = pathlib.Path(f"/tmp/z8_partC_0482_out_{os.getpid()}")
     else:
         out = args.out
     out = out.resolve()
@@ -1707,7 +1707,7 @@ def main() -> int:
         raise SystemExit(f"output exists: {out}")
     fresh_card = args.fresh_card
     if args.card is None:
-        card = pathlib.Path(f"/tmp/z8_partC_0481_card_{os.getpid()}.raw")
+        card = pathlib.Path(f"/tmp/z8_partC_0482_card_{os.getpid()}.raw")
         fresh_card = True
     else:
         card = args.card
@@ -1719,11 +1719,11 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0481.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0482.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0481.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0482.bin"]["sha256"]))
 
     stock_seed = None
     if fresh_card:
@@ -2102,9 +2102,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0481-h20-fast-reacq-partC/v1",
+        "schema": "z8-probe-0482-bird-clean-merge-partC/v1",
         "status": status,
-        "stage": "REL0481_H20_FAST_REACQ_NP2K",
+        "stage": "REL0482_BIRD_CLEAN_MERGE_NP2K",
         "part": "C",
         "np2k_dual_el1": np2k_dual_obs,
         "np2k_v2_parsed": np2k_parsed,

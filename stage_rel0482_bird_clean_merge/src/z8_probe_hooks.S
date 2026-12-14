@@ -514,6 +514,7 @@ z8_probe_h2_trampoline:
         .type   z8_probe_h3_trampoline,%function
 z8_probe_h3_trampoline:
         SAVE_ALL
+        ldr     x0, [sp, #0x000]        /* exact H3_x0 = frame_ctx + 0x29F8 */
         bl      z8p_h3_bird_capture
         RESTORE_ALL
         sub     sp, sp, #0xb0           /* displaced: sub sp, sp, #0xb0 */
