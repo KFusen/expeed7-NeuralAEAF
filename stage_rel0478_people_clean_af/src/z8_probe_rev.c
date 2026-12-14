@@ -94,21 +94,17 @@ void z8p_rev_brake_hook(z8p_servo_out_arg_t *arg)
     }
 
 #if Z8P_NP2K_ENABLED && !defined(Z8P_REV_STANDALONE_TEST)
-    /* 04.77: during H20 continuous full-press People burst, return 1.0x
-     * full stock Nikon predictive AF-C lens speed and leave op==3
-     * cmd[0]/hist[0] untouched.  Bird/Animal and unpressed/half-press keep
+    /* 04.78 people-clean-af: in People mode (mode_2c94 == 2) bypass the
+     * perched-bird far-to-near overshoot reversal brake unconditionally and
+     * return 1.0x full stock Nikon predictive AF-C lens speed, leaving
+     * op==3 cmd[0]/hist[0] untouched.  Bird/Animal/uninitialised modes keep
      * the proven reversal brake. */
     if (c->np2k_dual.mode_2c94 == 2u) {
-        z8p_np2k_live_t *live = z8p_np2k_live();
-        if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC &&
-            live->hz60.shoot_mode_last >= 0x20bu &&
-            live->hz60.shoot_mode_last < 0x220u) {
-            c->r16.rev_last_dir = cur_dir;
-            c->r16.rev_last_ms = cur_ms;
-            c->r16.rev_count = 0u;
-            c->r16.rev_same_streak = 0u;
-            return;
-        }
+        c->r16.rev_last_dir = cur_dir;
+        c->r16.rev_last_ms = cur_ms;
+        c->r16.rev_count = 0u;
+        c->r16.rev_same_streak = 0u;
+        return;
     }
 #endif
 

@@ -64,6 +64,7 @@
 #define Z8P_NP2K_UP73_MAGIC   0x33375055u  /* "UP73" */
 #define Z8P_NP2K_SP74_MAGIC   0x34375053u  /* "SP74" */
 #define Z8P_NP2K_PD74_MAGIC   0x34374450u  /* "PD74" */
+#define Z8P_NP2K_H20D_MAGIC   0x44303248u  /* "H20D" @ SP74 buf2[144] */
 #define Z8P_NP2K_SP74_OFF     0x0460u
 #define Z8P_NP2K_PD74_OFF     0x0560u
 #define Z8P_NP2K_SP74_BYTES   0x0100u
@@ -99,9 +100,10 @@
 #define Z8P_NP2K_PEND_1D_OFF    0x1D50u  /* u8 at 0xA03BD25D0+0x1D50        */
 #define Z8P_NP2K_MAX_BOXES      16u
 
-/* Writer policy: at most four tiny card writes per boot; re-emit on a mode
- * change or after ~5 s so the file stays fresh. */
-#define Z8P_NP2K_MAX_WRITES   4u
+/* Writer policy: at most 30 tiny card writes per boot (3-minute capture window
+ * at 6 s intervals); re-emit on a mode change or after ~5 s so the file stays
+ * fresh. */
+#define Z8P_NP2K_MAX_WRITES   30u
 #define Z8P_NP2K_REFRESH_S    5u
 #define Z8P_NP2K_H1_IDLE_HITS 30u
 
@@ -390,6 +392,12 @@ typedef struct z8p_np2k_live {
     uint8_t  h1_pad75[3];
     uint64_t last_case1_live_cv; /* last active FUS1 Case 1 People record cv */
     uint64_t ipu760_last_cv;     /* last H1 ctx_mask & 0x80 (IPU-760) cv     */
+    /* 04.78 people-clean-af H20/shutter telemetry (appended so every
+     * previously asserted live offset is unchanged). */
+    uint32_t h1_mask_or;         /* OR of every H1 People-mode ctx_mask      */
+    uint32_t h1_d2_on_hits;      /* H1 frames with D[2]+0x44 != 0            */
+    uint32_t h1_d2_mask80_hits;  /* those with mask & 0x80 (IPU-760) set     */
+    uint32_t h1_pad78;           /* reserved, always 0                       */
 } z8p_np2k_live_t;
 
 _Static_assert(sizeof(z8p_np2k_live_t) <= Z8P_NP2K_LIVE_BYTES,

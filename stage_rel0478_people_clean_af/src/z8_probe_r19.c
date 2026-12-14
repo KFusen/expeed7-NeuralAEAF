@@ -568,6 +568,12 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
         (c->flags & Z8P_R19_DISABLE) != 0u) {
         return r19_vote_pass(v, buf, m_u);
     }
+    /* 04.78 people-clean-af: in People mode (mode_2c94 == 2) bypass the
+     * perched-bird 3x3 depth-consensus vote completely and return Nikon's
+     * exact stock rank.  Bird/Animal/uninitialised modes remain active. */
+    if (c->np2k_dual.mode_2c94 == 2u) {
+        return r19_vote_pass(v, buf, m_u);
+    }
     t_ppl = t >> 1;
     if (t_ppl < 0x400) t_ppl = 0x400;
     {
@@ -598,13 +604,7 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
             return r19_vote_pass(v, buf, m_u);
         }
         {
-            uint32_t h20_ppl = (c->np2k_dual.mode_2c94 == 2u &&
-                                live != 0 &&
-                                live->magic == Z8P_NP2K_LIVE_MAGIC &&
-                                live->hz60.shoot_mode_last >= 0x20bu &&
-                                live->hz60.shoot_mode_last < 0x220u) ? 1u : 0u;
             uint32_t dm_act = (live != 0 &&
-                               h20_ppl == 0u &&
                                live->magic == Z8P_NP2K_LIVE_MAGIC &&
                                (vcls == 1u || vcls == 2u) &&
                                live->depth_cls == vcls &&

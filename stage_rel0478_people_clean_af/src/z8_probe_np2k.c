@@ -1558,7 +1558,7 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
     z8p_np2k_live_t *live;
     uint64_t frame = 0ull, cfg = 0ull, np2k = Z8P_NP2K_CTX_VA, ptr0 = 0ull;
     uint32_t mode = 0u, mask = 0u, w = 0u, h = 0u;
-    uint32_t smode = 0u, pack = 0u, h20_burst = 0u;
+    uint32_t smode = 0u, pack = 0u;
     uint8_t pend = 0u, booted = 0u;
 
     if (c == 0) return;
@@ -1650,7 +1650,15 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
             live->hz60.sched_cfg_last = pack;
         }
 
-        h20_burst = (smode >= 0x20bu && smode < 0x220u) ? 1u : 0u;
+        if (live != 0) {
+            uint8_t d2_act = 0u;
+            if (mode == 2u) live->h1_mask_or |= mask;
+            if (np2k_ld8(0xA03757280ull + 0x44ull, &d2_act) != 0 &&
+                d2_act != 0u) {
+                live->h1_d2_on_hits++;
+                if ((mask & 0x80u) != 0u) live->h1_d2_mask80_hits++;
+            }
+        }
         next_mask = mask;
         if (live != 0) live->up_s2_skipped_flag = 0u;
         if ((mask & 0x80u) != 0u) {
@@ -1664,24 +1672,14 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
             if ((mask & 0x1Cu) == 0u) { next_mask = mask | 0x04u; launch = 2u; }
         } else if (mode == 2u) {
             if ((mask & 0x02u) != 0u && (mask & 0x34u) == 0u) {
-                if (h20_burst != 0u && live != 0 &&
-                    live->native_case1_cv != 0ull &&
-                    np2k_fresh(c, live->native_case1_cv, 85u) != 0) {
-                    /* 04.77 open-view H20 native lock: keep ctx_mask 100%
-                     * pure stock (IPU-700 Stage 1 + Stage 2 <= 16.67 ms, zero
-                     * NeuPro-S DDR contention). */
-                    live->sp74_h1_vsync_saves++;
-                    if (live->up_lock_valid != 0u &&
-                        np2k_fresh(c, live->up_lock_cv, 150u) == 0) {
-                        live->up_lock_valid = 0u;
-                    }
-                } else {
-                    /* 04.77: outside H20 or H20 tree miss (native_case1_cv
-                     * absent/stale) -> launch 0x1F at full 60 Hz so UPIN
-                     * rescues the occluded person upstream. */
-                    next_mask = mask | 0x10u;
-                    launch = 1u;
-                }
+                /* 04.78 people-clean-af: ALWAYS launch 0x1F continuously in
+                 * People mode, including H20 full-press.  C 4.77 #2 proved
+                 * 0x1F + Stage 2 runs at 16.68 ms (59.95 fps); the old open
+                 * view suppression dropped the skeleton exactly when the
+                 * perched-bird hooks were active.  Keep the continuous
+                 * skeleton active for half-head behind-tree occlusion. */
+                next_mask = mask | 0x10u;
+                launch = 1u;
             }
         } else if (mode == 1u && (mask & 0x14u) == 0u) {
             if ((d->h1_hits & 1u) == 0u && (mask & 0x02u) != 0u &&
@@ -1762,22 +1760,6 @@ uint32_t z8p_s2_should_skip(uint64_t frame_ctx)
                            np2k_fresh(c, live->up_eye_cv, 90u) != 0)
                           ? 1u : 0u;
         if (steady != 0u) {
-            live->hz60.h1_ppl_60hz_skips++;
-            live->up_s2_skipped_flag = 1u;
-            return 1u;
-        }
-        /* 04.77 Rule 2 (h20_reacq): H20 full-press just re-acquired a face
-         * emerging from behind a tree (0x1F was launched this frame because
-         * the previous frame was occluded, and UPIN has a fresh human pose).
-         * Skip Stage 2 on this single transition frame so the re-acquisition
-         * frame also stays <= 16.69 ms; the next frame returns to pure-stock
-         * 0x703 with full native sub-pixel Stage 2. */
-        if ((live->hz60.shoot_mode_last >= 0x20bu &&
-             live->hz60.shoot_mode_last < 0x220u) &&
-            (c->np2k_dual.ctx_mask & 0x10u) != 0u &&
-            cnt0 >= 1u && cnt0 <= 10u &&
-            live->up_last_ok_cv != 0ull &&
-            np2k_fresh(c, live->up_last_ok_cv, 90u) != 0) {
             live->hz60.h1_ppl_60hz_skips++;
             live->up_s2_skipped_flag = 1u;
             return 1u;
@@ -2584,13 +2566,6 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
     if (ppl_bg_ok != 0u) {
         uint32_t bridge;
         uint32_t warm_ok, cold_ok, tier = 0u;
-        /* 04.77: during H20 continuous full-press, Nikon's native tracker +
-         * upstream UPIN Buckets 0/1/2/4/5 own 100% of tracking; downstream
-         * Case 2 must never overwrite H20 mode==1 / b2_is_idle_bg buffers. */
-        if (live->hz60.shoot_mode_last >= 0x20bu &&
-            live->hz60.shoot_mode_last < 0x220u) {
-            return 0;
-        }
         /* 04.76 active-frame guard: Nikon calls 0x40DFF66C ~4x per frame;
          * a same-frame idle-bg sub-pass right after a live Case 1 / native
          * IPU-700 / IPU-760 lock must cleanly return 0, never bridge. */
@@ -3100,6 +3075,34 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state)
                         (uint32_t)sizeof(f->sp74.box));
             np2k_memcpy(f->sp74.buf2, live->sp74_buf2,
                         (uint32_t)sizeof(f->sp74.buf2));
+        }
+        /* 04.78 H20D live shutter/AF diagnostic block in the SP74 buf2 tail
+         * [144..207] (64 B).  sp74.buf2[0..143] stays the untouched Stage-2 /
+         * CDNN snapshot; every D[0]/D[2] read is aperture+mock guarded. */
+        {
+            uint8_t *h20d = f->sp74.buf2 + 144u;
+            uint32_t mask_or = 0u, d2_on = 0u, d2_m80 = 0u;
+            uint32_t v, k;
+            if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
+                mask_or = live->h1_mask_or;
+                d2_on = live->h1_d2_on_hits;
+                d2_m80 = live->h1_d2_mask80_hits;
+            }
+            np2k_set32(h20d + 0u, Z8P_NP2K_H20D_MAGIC);
+            np2k_set32(h20d + 4u, mask_or);
+            np2k_set32(h20d + 8u, d2_on);
+            np2k_set32(h20d + 12u, d2_m80);
+            for (k = 0u; k < 8u; k++) {
+                v = 0u;
+                (void)np2k_ld32(0xA03757080ull + 4ull * (uint64_t)k, &v);
+                np2k_set32(h20d + 16u + 4u * k, v);
+            }
+            for (k = 0u; k < 4u; k++) {
+                v = 0u;
+                (void)np2k_ld32(0xA03757280ull + 0x40ull +
+                                4ull * (uint64_t)k, &v);
+                np2k_set32(h20d + 48u + 4u * k, v);
+            }
         }
         {
             uint64_t pself = 0ull;

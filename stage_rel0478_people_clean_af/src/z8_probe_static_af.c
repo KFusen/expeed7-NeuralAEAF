@@ -86,6 +86,14 @@ int z8p_static_af_decide(uint32_t abs_err_q8, int32_t signed_err_q8,
      * actually produces a damped target. */
     c->r16.static_af_damped_flag = 0u;
 
+    /* 04.78 people-clean-af: in People mode (mode_2c94 == 2) bypass the
+     * perched-bird stationary AF-C servo unconditionally and take the 100%
+     * stock decision path.  Bird/Animal/uninitialised modes stay active. */
+    if (c->np2k_dual.mode_2c94 == 2u) {
+        c->r16.static_af_sign = 0;
+        return Z8P_STATIC_AF_STOCK;
+    }
+
     db = sa_deadband(f_q8);
 
     if (signed_err_q8 > 0)
