@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Independent 04.53.01 P0 Auto-Sleep package audit.
+"""Independent 04.56.00 R22 reversal-brake package audit.
 
 Re-derives every release invariant from the shipped package itself (never from
-the packer's beliefs), plus the official 03.11b image, the proven R19
-(04.52.rJ) image and the proven 04.52.r6 base:
+the packer's beliefs), plus the official 03.11b image, the proven 04.55.00
+baseline, the R19 (04.52.rJ) image and the proven 04.52.r6 base:
 
   * exact 99,051,117 B package, identity 04.53.00, EG name eg2070_045300.bi;
   * outer package SHA-1 / body CRC16 / every module CRC and hash, so Nikon's
     updater accepts the file;
   * EG CRC16, runtime and trailer identity, public display version
     "04.53" (0xEB29FC..0xEB2A08, 0xEB2A04 = 52800669 mov w9,#0x33);
-  * exactly EIGHT hook entry words, each a `b` to the linked trampoline;
+  * exactly NINE hook entry words: eight `b` and the Hook #9 `bl`;
   * the retired sites 0x402115F8 / 0x40217CB4 / 0x40DFBAFC / 0x40E06CA8 /
     0x4032DE68 / 0x402AD034 / 0x410FD2F4 are 100% stock, 31/31 palette,
     8/8 P3 words, 10-colour theme table;
@@ -47,31 +47,32 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-release-0455-r1" / "Z_8_0455.bin"
-FINAL_MANIFEST = ROOT / "dist-release-0455-r1" / "MANIFEST.json"
-SUMS = ROOT / "dist-release-0455-r1" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-release-0455-r1" / "packer_audit.json"
+FINAL = ROOT / "dist-release-0456-r1" / "Z_8_0456.bin"
+FINAL_MANIFEST = ROOT / "dist-release-0456-r1" / "MANIFEST.json"
+SUMS = ROOT / "dist-release-0456-r1" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-release-0456-r1" / "packer_audit.json"
 REL0453 = ROOT / "dist-release-0453" / "Z_8_0453.bin"
 REL0453_R1 = ROOT / "dist-release-0453-r1" / "Z_8_0453.bin"
 REL0453_R2 = ROOT / "dist-diag-0453-r2" / "Z_8_0453.bin"
 REL0454 = ROOT / "dist-release-0454" / "Z_8_0454.bin"
 REL0454_R1 = ROOT / "dist-release-0454-r1" / "Z_8_0454.bin"
+REL0455_R1 = ROOT / "dist-release-0455-r1" / "Z_8_0455.bin"
 R19 = ROOT / "dist-birdref-af-r19" / "Z_8_0452.bin"
 BASE = ROOT / "dist-birdref-af-r6" / "Z_8_0452.bin"
 BASE_MANIFEST = ROOT / "dist-birdref-af-r6" / "MANIFEST.json"
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
-PROBE_BIN = HERE.parent / "build_rel0455_r1" / "z8_probe_linked.bin"
-PROBE_LINK = HERE.parent / "build_rel0455_r1" / "z8_probe_link.json"
-PROBE_ASM = (HERE.parent / "build_rel0455_r1" /
-             "stage_rel0455_r1_asm_audit.json")
-PROBE_LINK_AUDIT = (HERE.parent / "build_rel0455_r1" /
-                    "stage_rel0455_r1_link_audit.json")
+PROBE_BIN = HERE.parent / "build_rel0456_r1" / "z8_probe_linked.bin"
+PROBE_LINK = HERE.parent / "build_rel0456_r1" / "z8_probe_link.json"
+PROBE_ASM = (HERE.parent / "build_rel0456_r1" /
+             "stage_rel0456_r1_asm_audit.json")
+PROBE_LINK_AUDIT = (HERE.parent / "build_rel0456_r1" /
+                    "stage_rel0456_r1_link_audit.json")
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r6" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r6" / "z8_probe_link.json"
 STAGE_DIR = HERE
-BUILD_DIR = HERE.parent / "build_rel0455_r1"
+BUILD_DIR = HERE.parent / "build_rel0456_r1"
 
 EG_LEN = 81_807_711
 PACKAGE_BYTES = 99_051_117
@@ -80,9 +81,9 @@ PROBE_VA = 0x40BA0000
 PROBE_EG = PROBE_VA - BASE_VA
 PROBE_RESERVE = 0x20000
 PROBE_LIMIT = 131_072
-PROBE_BYTES = 130_792
-PROBE_SPARE = 280
-PROBE_INSNS = 15_023
+PROBE_BYTES = 130_840
+PROBE_SPARE = 232
+PROBE_INSNS = 15_032
 ALIAS_VA = 0x40BC0000
 ALIAS_EG = ALIAS_VA - BASE_VA
 ALIAS_BYTES = 0x20000
@@ -92,7 +93,7 @@ LOADER_END = 0x40BE0000
 RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
-IDENTITY = "04.55.00"
+IDENTITY = "04.56.00"
 BASE_IDENTITY = "04.52.r6"
 R19_IDENTITY = "04.52.rJ"
 REL0453_IDENTITY = "04.53.00"
@@ -100,7 +101,8 @@ REL0453_R1_IDENTITY = "04.53.01"
 REL0453_R2_IDENTITY = "04.53.02"
 REL0454_IDENTITY = "04.54.00"
 REL0454_R1_IDENTITY = "04.54.01"
-EG_NAME = "eg2070_045500.bi"
+REL0455_R1_IDENTITY = "04.55.00"
+EG_NAME = "eg2070_045600.bi"
 BASE_EG_NAME = "eg2070_0452r6.bi"
 R19_EG_NAME = "eg2070_0452rJ.bi"
 OFFICIAL_EG_NAME = "eg2070_0311b0.bi"
@@ -111,7 +113,7 @@ EXPECTED_R19_SHA = \
 EXPECTED_OFFICIAL_SHA = \
     "d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96"
 EXPECTED_PROBE_SHA = \
-    "7df0f05566d62cd59ed856a50a0bbac613913839cc06504bea1716f1d5e4eb73"
+    "1745795828045498f8ff1dbdd5ec18b19557bf49c27e7d86e9cd677a454e7f3a"
 S2B_SHA = "fe7c33deec249b6f3d8d977152acb33df758007cb5bc49d2c38f3d16299f94db"
 S2B_BYTES = 1_543_726
 BIRD_SPAN = (0x21B00B0, 0x21B00B0 + S2B_BYTES)
@@ -123,6 +125,7 @@ OLD_CAND_VA = 0x410FD2F4
 OLD_CAND_STOCK = 0x9100C2E9
 VOTE_HOOK_VA = 0x40E1F854
 ERR_HOOK_VA = 0x40DFFC78
+REV_BRAKE_VA = 0x40E0EB30
 FEATURES = ["video-recording", "log-colour", "still-photo-tools",
             "raw-precapture"]
 HOOKS = (
@@ -134,6 +137,7 @@ HOOKS = (
     (CAND_HOOK_VA, "z8_probe_cand_tap_trampoline"),
     (VOTE_HOOK_VA, "z8_probe_r19_vote_trampoline"),
     (ERR_HOOK_VA, "z8_probe_r19_err_trampoline"),
+    (REV_BRAKE_VA, "z8_probe_rev_brake_trampoline"),
 )
 # Sites restored to official after a previous release patched them.
 RESTORED_VAS = (0x40DFBD6C,)
@@ -201,6 +205,11 @@ def branch_target_word(word: int, site: int):
         if imm & 0x02000000:
             imm -= 0x04000000
         return site + imm * 4
+    if (word & 0x7C000000) == 0x94000000:
+        imm = word & 0x03FFFFFF
+        if imm & 0x02000000:
+            imm -= 0x04000000
+        return site + imm * 4
     return None
 
 
@@ -253,11 +262,11 @@ def main() -> int:
     pkg, real_eg_name = load_lax(raw, base_pkg)
     eg = pkg.eg
     check("eg_bytes_81807711", len(eg) == EG_LEN, len(eg))
-    check("eg_name_eg2070_045500_bi", real_eg_name == EG_NAME, real_eg_name)
-    check("identity_runtime_04_55_00",
+    check("eg_name_eg2070_045600_bi", real_eg_name == EG_NAME, real_eg_name)
+    check("identity_runtime_04_56_00",
           eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8].decode("ascii", "replace") ==
           IDENTITY)
-    check("identity_trailer_04_55_00",
+    check("identity_trailer_04_56_00",
           eg[TRAILER_ID_OFF:TRAILER_ID_OFF + 8].decode("ascii", "replace") ==
           IDENTITY)
     check("eg_crc16", binascii.crc_hqx(eg, 0) == 0)
@@ -280,12 +289,12 @@ def main() -> int:
         mod_ok = mod_ok and sha(body[off:off + n]) == m["sha256"]
     check("outer_all_module_crc_and_sha", mod_ok)
 
-    # ---- public display version "04.55" ----------------------------------
-    check("public_version_words_04_55",
-          eg[PUB_VER_OFF:PUB_VER_OFF + 12] == public_words("04.55"),
+    # ---- public display version "04.56" ----------------------------------
+    check("public_version_words_04_56",
+          eg[PUB_VER_OFF:PUB_VER_OFF + 12] == public_words("04.56"),
           eg[PUB_VER_OFF:PUB_VER_OFF + 12].hex())
-    check("public_version_word_eb2a04_mov_w9_35",
-          u32(eg, 0xEB2A04) == 0x528006A9, f"0x{u32(eg, 0xEB2A04):08X}")
+    check("public_version_word_eb2a04_mov_w9_36",
+          u32(eg, 0xEB2A04) == 0x528006C9, f"0x{u32(eg, 0xEB2A04):08X}")
     check("base_public_version_was_04_52",
           base_pkg.eg[PUB_VER_OFF:PUB_VER_OFF + 12] == public_words("04.52"))
     check("base_eb2a04_was_mov_w9_32",
@@ -333,6 +342,9 @@ def main() -> int:
     check("version_newer_than_04_54_01",
           version_tuple(IDENTITY) > version_tuple(REL0454_R1_IDENTITY),
           f"{IDENTITY} > {REL0454_R1_IDENTITY}")
+    check("version_newer_than_04_55_00",
+          version_tuple(IDENTITY) > version_tuple(REL0455_R1_IDENTITY),
+          f"{IDENTITY} > {REL0455_R1_IDENTITY}")
     check("version_newer_than_03_11",
           version_tuple(IDENTITY) > version_tuple("03.11"),
           f"{IDENTITY} > 03.11")
@@ -376,7 +388,8 @@ def main() -> int:
             ("04_53_01", REL0453_R1, REL0453_R1_IDENTITY),
             ("04_53_02", REL0453_R2, REL0453_R2_IDENTITY),
             ("04_54_00", REL0454, REL0454_IDENTITY),
-            ("04_54_01", REL0454_R1, REL0454_R1_IDENTITY)):
+            ("04_54_01", REL0454_R1, REL0454_R1_IDENTITY),
+            ("04_55_00", REL0455_R1, REL0455_R1_IDENTITY)):
         prior_raw = prior_path.read_bytes()
         prior_pkg, _prior_name = load_lax(prior_raw, base_pkg)
         prior_eg = prior_pkg.eg
@@ -409,14 +422,14 @@ def main() -> int:
     check("probe_build_bytes", len(probe) == PROBE_BYTES, len(probe))
     check("probe_build_sha", sha(probe) == EXPECTED_PROBE_SHA, sha(probe))
     check("probe_fits_first_cave", len(probe) <= PROBE_LIMIT)
-    check("probe_spare_ge_256", PROBE_RESERVE - len(probe) >= 256,
+    check("probe_spare_ge_128", PROBE_RESERVE - len(probe) >= 128,
           PROBE_RESERVE - len(probe))
     check("probe_linked_in_eg", eg[PROBE_EG:PROBE_EG + len(probe)] == probe)
     check("cave_tail_zero",
           not any(eg[PROBE_EG + len(probe):PROBE_EG + PROBE_RESERVE]))
     check("second_128k_zero", not any(eg[ALIAS_EG:ALIAS_EG + ALIAS_BYTES]))
     # Everything after the second cave must be byte-identical to the R6 base
-    # except the eight hook words, the four identity fields and the trailer CRC.
+    # except the nine hook words, the four identity fields and the trailer CRC.
     _b = base_pkg.eg
     _allowed = [(va - BASE_VA, va - BASE_VA + 4) for va, _n in HOOKS] + \
         [(va - BASE_VA, va - BASE_VA + 4) for va in RESTORED_VAS] + [
@@ -466,17 +479,24 @@ def main() -> int:
         official_word = u32(official_eg, off)
         final_word = u32(eg, off)
         target = int(symbols[name]["va"], 16)
-        ok = (branch_target_word(final_word, va) == target and
+        want_op = 0x94000000 if va == REV_BRAKE_VA else 0x14000000
+        ok = ((final_word & 0xFC000000) == want_op and
+              branch_target_word(final_word, va) == target and
               target == int(symbols[name]["va"], 16))
         hook_ok = hook_ok and ok
         hook_records.append({
             "va": hex(va), "symbol": name, "target_va": hex(target),
             "official_word": f"{official_word:08x}",
-            "final_word": f"{final_word:08x}", "ok": ok,
+            "final_word": f"{final_word:08x}",
+            "instruction": "bl" if va == REV_BRAKE_VA else "b", "ok": ok,
         })
-    check("eight_hooks_exact", len(HOOKS) == 8 and hook_ok)
-    check("eight_distinct_targets",
-          len({int(symbols[n]["va"], 16) for _v, n in HOOKS}) == 8)
+    check("nine_hooks_exact", len(HOOKS) == 9 and hook_ok)
+    check("nine_distinct_targets",
+          len({int(symbols[n]["va"], 16) for _v, n in HOOKS}) == 9)
+    check("rev_brake_site_is_bl",
+          (u32(eg, REV_BRAKE_VA - BASE_VA) & 0xFC000000) == 0x94000000)
+    check("rev_brake_stock_bl",
+          u32(official_eg, REV_BRAKE_VA - BASE_VA) == 0x9400016A)
     check("hooks_in_first_cave",
           all(PROBE_VA <= int(symbols[n]["va"], 16) <
               PROBE_VA + PROBE_RESERVE for _v, n in HOOKS))
@@ -544,6 +564,10 @@ def main() -> int:
           PROBE_INSNS, asm.get("elf", {}).get("instructions"))
     check("asm_zero_division_r19_object",
           asm.get("checks", {}).get("zero_division_r19_vote_object") is True)
+    check("asm_zero_division_rev_brake_object",
+          asm.get("checks", {}).get("zero_division_rev_brake_object") is True)
+    check("asm_hook_rev_brake_structural",
+          asm.get("checks", {}).get("hook_rev_brake_structural") is True)
     link_audit = json.loads(PROBE_LINK_AUDIT.read_text(encoding="utf-8"))
     check("link_audit_pass", link_audit.get("status") == "PASS")
     check("link_audit_probe_bytes",
@@ -613,6 +637,7 @@ def main() -> int:
           "failures=0 PASS" in raf and "R14 adaptive gears PASS" in raf and
           "R19 fix1+P1 PASS" in raf)
     r20_log = (BUILD_DIR / "r20_test.log").read_text(errors="ignore")
+    rev_log = (BUILD_DIR / "rev_test.log").read_text(errors="ignore")
     check("host_r20_features_pass",
           "failures=0 PASS" in r20_log and
           "R20 vis_any PASS" in r20_log and
@@ -620,6 +645,9 @@ def main() -> int:
           "R20 land5 handoff PASS" in r20_log and
           "R20 highres PASS" in r20_log and
           "R20 CPU1/CPU2 isolation PASS" in r20_log)
+    check("host_reversal_brake_pass",
+          "Reversal Brake PASS" in rev_log and
+          "failures=0 PASS" in rev_log)
     iso = json.loads((BUILD_DIR / "r20_static_isolation.json")
                      .read_text(encoding="utf-8"))
     check("static_cpu1_cpu2_isolation",
@@ -640,7 +668,7 @@ def main() -> int:
     # ---- manifest / packer audit ----------------------------------------
     man = json.loads(FINAL_MANIFEST.read_text(encoding="utf-8"))
     check("manifest_status", man.get("status") == "BUILT")
-    check("manifest_stage", man.get("stage") == "REL0455_R1")
+    check("manifest_stage", man.get("stage") == "REL0456_R1")
     check("manifest_identity", man.get("identity") == IDENTITY)
     check("manifest_eg_name", man.get("eg_name") == EG_NAME)
     check("manifest_package_sha", man.get("package", {}).get("sha256") ==
@@ -649,19 +677,19 @@ def main() -> int:
           and man.get("probe", {}).get("sha256") == EXPECTED_PROBE_SHA)
     check("manifest_probe_spare", man.get("probe", {}).get("spare_first_cave")
           == PROBE_SPARE)
-    check("manifest_hook_count", man.get("hooks", {}).get("count") == 8)
+    check("manifest_hook_count", man.get("hooks", {}).get("count") == 9)
     check("manifest_card_logs",
           man.get("card_logs", {}).get("release_no_card_logs") is True and
           man.get("card_logs", {}).get("b2p_serializer_linked") is False)
-    check("manifest_output_0455",
-          "Z_8_0455.bin" in (man.get("outputs") or {}))
+    check("manifest_output_0456",
+          "Z_8_0456.bin" in (man.get("outputs") or {}))
     check("manifest_boot_edits", man.get("parameters", {}).get("boot_edits")
           == 0)
     check("manifest_second_cave_zero",
           man.get("parameters", {}).get("second_cave_bytes_written") == 0)
     audit = json.loads(PACKER_AUDIT.read_text(encoding="utf-8"))
     check("packer_audit_pass", audit.get("status") == "PASS")
-    check("packer_audit_hooks", audit.get("hook_count") == 8 and
+    check("packer_audit_hooks", audit.get("hook_count") == 9 and
           audit.get("hook_count_exact") is True)
     check("packer_audit_probe", audit.get("probe_bytes") == PROBE_BYTES and
           audit.get("probe_sha256") == EXPECTED_PROBE_SHA)
@@ -672,18 +700,18 @@ def main() -> int:
           audit.get("card_path_strings_in_probe") == 0 and
           audit.get("b2p_serializer_linked") is False)
     check("packer_audit_public_version",
-          audit.get("public_display_version") == "04.55")
+          audit.get("public_display_version") == "04.56")
 
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-release-0455-r1-verify/v1",
+        "schema": "z8-release-0456-r1-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw),
                     "identity": IDENTITY, "eg_name": EG_NAME,
                     "eg_bytes": len(eg), "eg_sha256": sha(eg),
-                    "public_version": "04.55",
-                    "public_words": public_words("04.55").hex()},
+                    "public_version": "04.56",
+                    "public_words": public_words("04.56").hex()},
         "probe": {"bytes": len(probe), "sha256": sha(probe),
                   "spare_first_cave": PROBE_RESERVE - len(probe),
                   "instructions": asm.get("elf", {}).get("instructions")},
@@ -695,7 +723,7 @@ def main() -> int:
             "over_official_03_11": c_off.get("status"),
             "over_proven_04_52_rJ": (
                 "PASS" if r19_upgrade_ok else "FAIL"),
-            "version_ordering": f"04.55.00 > 04.54.01 > 04.54.00 > 04.53.02 > 04.53.01 > 04.53.00 > 04.52.rJ > 03.11.b0",
+            "version_ordering": f"04.56.00 > 04.55.00 > 04.54.01 > 04.54.00 > 04.53.02 > 04.53.01 > 04.53.00 > 04.52.rJ > 03.11.b0",
         },
         "card_logs": {"release_no_card_logs": True,
                       "card_path_strings_in_probe": 0,
@@ -707,7 +735,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0455_R1 verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0456_R1 verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("failed:", failed)

@@ -1,4 +1,4 @@
-/* 04.55.00 R21: stationary AF-C zero-velocity servo (pure GPR).
+/* 04.56.00 R21: stationary AF-C zero-velocity servo (pure GPR).
  *
  * Stock 0x40E0E810 is the single decision point of the 100 Hz still-photo
  * AF-C stationary servo:
@@ -81,6 +81,11 @@ int z8p_static_af_decide(uint32_t abs_err_q8, int32_t signed_err_q8,
     if (c == 0 || c->magic != Z8P_CTRL_MAGIC)
         return Z8P_STATIC_AF_STOCK;
 
+    /* R22: a fresh Hook #4 decision invalidates the single-frame mutual
+     * exclusion flag.  z8p_static_af_damp() sets it again only when this frame
+     * actually produces a damped target. */
+    c->r16.static_af_damped_flag = 0u;
+
     db = sa_deadband(f_q8);
 
     if (signed_err_q8 > 0)
@@ -117,21 +122,22 @@ int z8p_static_af_decide(uint32_t abs_err_q8, int32_t signed_err_q8,
     }
 }
 
-int32_t z8p_static_af_damp(int32_t target_pos, int32_t cur_pos,
-                           uint32_t mount)
+/* R22 shared damping primitive.  One copy serves Hook #4 (gain 3 or 5) and
+ * Hook #9 (gain 4 or 3), keeping the first-cave footprint below 128 KiB. */
+int32_t z8p_af_damp_gain(int32_t target_pos, int32_t cur_pos,
+                         uint32_t gain_num)
 {
     int64_t delta = (int64_t)target_pos - (int64_t)cur_pos;
     int64_t mag;
     int64_t step;
     int64_t out;
-    uint32_t gain_num = (mount == 3u) ? 3u : 5u;   /* FTZ : Native/Viltrox */
 
     if (delta == 0)
         return target_pos;
 
     mag = (delta > 0) ? delta : -delta;
 
-    /* nearest-integer mag * gain / 8 */
+    /* nearest-integer mag * gain / 8, zero division, zero FP */
     step = (mag * (int64_t)gain_num + 4) >> 3;
     if (step < 1)
         step = 1;
@@ -141,4 +147,18 @@ int32_t z8p_static_af_damp(int32_t target_pos, int32_t cur_pos,
     out = (delta > 0) ? ((int64_t)cur_pos + step)
                       : ((int64_t)cur_pos - step);
     return (int32_t)out;
+}
+
+int32_t z8p_static_af_damp(int32_t target_pos, int32_t cur_pos,
+                           uint32_t mount)
+{
+    z8p_control_t *c = SA_CTRL;
+    uint32_t gain_num = (mount == 3u) ? 3u : 5u;   /* FTZ : Native/Viltrox */
+    int32_t out = z8p_af_damp_gain(target_pos, cur_pos, gain_num);
+
+    /* Only this exact call produces a Hook #4 damped target; the assembly
+     * trampoline's NULL-prediction fallback never reaches here. */
+    if (c != 0 && c->magic == Z8P_CTRL_MAGIC)
+        c->r16.static_af_damped_flag = 1u;
+    return out;
 }

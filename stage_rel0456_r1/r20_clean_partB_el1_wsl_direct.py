@@ -81,24 +81,25 @@ STUB_SRC = HERE / "r20_clean_partB_el1_stub.c"
 HOOK6_SRC = HERE / "r20_clean_partB_hook7.S"
 START_SRC = HERE / "r20_clean_partB_start.S"
 SERVO_SRC = HERE / "src" / "stage_r21_servo.S"
-MOCK_BIN = HERE.parent / "build_rel0455_r1" / "mock" / "z8_probe_linked.bin"
-MOCK_LINK = HERE.parent / "build_rel0455_r1" / "mock" / "z8_probe_link.json"
+REV_SRC = HERE / "src" / "stage_r22_rev.S"
+MOCK_BIN = HERE.parent / "build_rel0456_r1" / "mock" / "z8_probe_linked.bin"
+MOCK_LINK = HERE.parent / "build_rel0456_r1" / "mock" / "z8_probe_link.json"
 L2_PARSER = HERE / "src" / "parse_l2af.py"
 AF_PARSER = HERE / "src" / "parse_z8br_af6b.py"
 B2_PARSER = HERE / "parse_b2p.py"
 CR1_SRC = HERE.parent / "real_z8_capture_04_crop_c4" / "Z8BR_CR1.BIN"
 CROP_X0 = 494
 CROP_Y0 = 288
-FIRMWARE = ROOT / "dist-release-0455-r1" / "Z_8_0455.bin"
-MANIFEST = ROOT / "dist-release-0455-r1" / "MANIFEST.json"
+FIRMWARE = ROOT / "dist-release-0456-r1" / "Z_8_0456.bin"
+MANIFEST = ROOT / "dist-release-0456-r1" / "MANIFEST.json"
 FW_BYTES = 99_051_117
 FW_SHA = ""   # validated against MANIFEST.json at run time
 PROBE_BYTES = 0
 PROBE_SHA = ""
 # Production (non-mock) release probe pinned by pack_r20_clean.py.
-PROD_PROBE_BYTES = 130_792
-PROD_PROBE_SHA = "7df0f05566d62cd59ed856a50a0bbac613913839cc06504bea1716f1d5e4eb73"
-PROD_PROBE_INSNS = 15_023
+PROD_PROBE_BYTES = 130_840
+PROD_PROBE_SHA = "1745795828045498f8ff1dbdd5ec18b19557bf49c27e7d86e9cd677a454e7f3a"
+PROD_PROBE_INSNS = 15_032
 
 CONTROL_VA = 0xA101D4000
 STATUS_VA = 0xA1021A800
@@ -123,7 +124,7 @@ L2_FILE_BYTES = L2_HEADER + 16 * L2_SNAP + 4
 GEAR_SNAPS = 4
 GEAR_LEN = L2_HEADER + GEAR_SNAPS * L2_SNAP + 4
 MAGIC = 0x5A385035
-STATUS_WORDS = 1300
+STATUS_WORDS = 1320
 
 S = {
     "done": 0, "slim_rc": 1, "veto_rc1": 2, "veto_rc2": 3, "smp_diag": 4,
@@ -138,6 +139,16 @@ S = {
     "servo_sign_cleared": 1294,
     "servo_mark_before": 1295, "servo_mark_after": 1296,
     "servo_patch0": 1297, "servo_patch1": 1298, "servo_patch2": 1299,
+    "rev_tag": 1300, "rev_first_target": 1301,
+    "rev_bif_target": 1302, "rev_bif_vel": 1303,
+    "rev_first_target_damped": 1304, "rev_first_op": 1305,
+    "rev_first_hist0": 1306, "rev_first_hist1": 1307,
+    "rev_first_count": 1308, "rev_second_target": 1309,
+    "rev_second_op": 1310, "rev_second_hist1": 1311,
+    "rev_ftz_target": 1312, "rev_ftz_op": 1313,
+    "rev_hold_flag": 1314, "rev_delta0_target": 1315,
+    "rev_null_tag": 1316, "rev_magic_target": 1317,
+    "rev_mutex_target": 1318, "rev_clamp_tag": 1319,
     "l2_attach": 10, "l2_guard_fail": 11, "l2_guard_writes": 12,
     "l2_guard_thr": 13,
     "l2_cap0": 14, "l2_cap1": 15, "l2_cap2": 16, "l2_cap3": 17,
@@ -655,6 +666,9 @@ def build_stub(out: pathlib.Path, symbols: dict):
         "Z8P_L2_POLL_VA": sym("z8p_l2_poll"),
         "Z8P_STATIC_SERVO_TRAMPOLINE_VA":
             sym("z8_probe_static_servo_trampoline"),
+        "Z8P_REV_BRAKE_TRAMPOLINE_VA":
+            sym("z8_probe_rev_brake_trampoline"),
+        "Z8P_REV_BRAKE_HOOK_VA": sym("z8p_rev_brake_hook"),
         "Z8P_CAND_TRAMPOLINE_VA": sym("z8_probe_cand_tap_trampoline"),
         "Z8P_R19_VOTE_TRAMPOLINE_VA": sym("z8_probe_r19_vote_trampoline"),
         "Z8P_R19_COAST_TRAMPOLINE_VA": sym("z8_probe_r19_err_trampoline"),
@@ -719,6 +733,8 @@ def build_stub(out: pathlib.Path, symbols: dict):
                    check=True)
     subprocess.run(cflags + [str(SERVO_SRC),
                              "-o", str(out / "servo.o")], check=True)
+    subprocess.run(cflags + [str(REV_SRC),
+                             "-o", str(out / "rev.o")], check=True)
     subprocess.run(cflags + [str(HOOK6_SRC),
                              "-o", str(out / "hook6.o")], check=True)
     # Bit-exact scalar reference for the real-NEON Bird-Slim comparison.
@@ -737,7 +753,8 @@ def build_stub(out: pathlib.Path, symbols: dict):
                              "-o", str(out / "tile.o")], check=True)
     subprocess.run([LD, "-Ttext=0x45030000", "-e", "_start", "-nostdlib",
                     str(out / "start.o"), str(out / "stub.o"),
-                    str(out / "servo.o"), str(out / "hook6.o"),
+                    str(out / "servo.o"), str(out / "rev.o"),
+                    str(out / "hook6.o"),
                     str(out / "infer_ref.o"), str(out / "tile.o"),
                     "-o", str(out / "stub.elf")], check=True)
     subprocess.run([OBJCOPY, "-O", "binary", str(out / "stub.elf"),
@@ -782,8 +799,8 @@ def main() -> int:
     fw = FIRMWARE.read_bytes()
     if (len(fw) != FW_BYTES or
             sha(fw) != manifest["package"]["sha256"] or
-            manifest.get("identity") != "04.55.00"):
-        raise SystemExit("04.55.00 firmware identity mismatch")
+            manifest.get("identity") != "04.56.00"):
+        raise SystemExit("04.56.00 firmware identity mismatch")
     link = json.loads(MOCK_LINK.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     probe = MOCK_BIN.read_bytes()
@@ -826,8 +843,8 @@ def main() -> int:
     ]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True)
-    report = {"schema": "z8-release-0455-r1-partB/v1",
-              "status": "FAIL", "stage": "REL0455_R1_R21", "part": "B"}
+    report = {"schema": "z8-release-0456-r1-partB/v1",
+              "status": "FAIL", "stage": "REL0456_R1_R21", "part": "B"}
     guard = {"tripped": None}
     stop_guard = threading.Event()
     qlog = out / "qemu-debug.log"
@@ -1067,6 +1084,41 @@ def main() -> int:
             "servo_null_mount_native_default":
                 int(st["servo_null_mnt"]) == 1625,
             "servo_regs_preserved": int(st["servo_preserved"]) == 0,
+
+            # ---- R22 real linked 0x40E0EB30 Hook #9 brake ---------------
+            "rev_brake_tail_clamp": int(st["rev_tag"]) == 0x5A and
+                                    int(st["rev_clamp_tag"]) == 0x5A,
+            "rev_brake_first_move_1x":
+                int(st["rev_first_target"]) == 2000,
+            "rev_brake_bif_passthrough":
+                int(st["rev_bif_target"]) == 2100 and
+                int(st["rev_bif_vel"]) == 1234,
+            "rev_brake_first_reversal_50pct":
+                int(st["rev_first_target_damped"]) == 500,
+            "rev_brake_op3_to_op4":
+                int(st["rev_first_op"]) == 4,
+            "rev_brake_velocity_kill":
+                int(st["rev_first_hist0"]) == 0,
+            "rev_brake_hist_sync":
+                int(st["rev_first_hist1"]) == 500,
+            "rev_brake_count_1": int(st["rev_first_count"]) == 1,
+            "rev_brake_second_reversal_375pct":
+                int(st["rev_second_target"]) == 1375,
+            "rev_brake_second_op4": int(st["rev_second_op"]) == 4,
+            "rev_brake_second_hist":
+                int(st["rev_second_hist1"]) == 1375,
+            "rev_brake_ftz_50pct":
+                int(st["rev_ftz_target"]) == 500,
+            "rev_brake_ftz_op3_to_op2": int(st["rev_ftz_op"]) == 2,
+            "rev_brake_hold_ignored":
+                int(st["rev_hold_flag"]) == 0x100,
+            "rev_brake_delta0_ignored":
+                int(st["rev_delta0_target"]) == 1000,
+            "rev_brake_null_arg_safe": int(st["rev_null_tag"]) == 1,
+            "rev_brake_magic_failsafe":
+                int(st["rev_magic_target"]) == 2000,
+            "rev_brake_hook4_mutex":
+                int(st["rev_mutex_target"]) == 2000,
 
             "l2_attach": int(st["l2_attach"]) == 1,
             "guard_reject_zero_writes": int(st["l2_guard_writes"]) == 0,
@@ -1478,7 +1530,7 @@ def main() -> int:
                         "z8_probe_elf.disasm.txt")
         disasm_hits = []
         disasm_present = 0
-        build_dir = HERE.parent / "build_rel0455_r1"
+        build_dir = HERE.parent / "build_rel0456_r1"
         for name in disasm_names:
             p = build_dir / name
             if p.exists() and p.stat().st_size > 4_000:

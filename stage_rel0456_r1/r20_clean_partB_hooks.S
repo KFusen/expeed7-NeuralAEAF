@@ -30,6 +30,7 @@
         .global fw_static_resume
         .global fw_static_ts
         .global fw_static_pos
+        .global fw_soft_limit_clamp
         .global fw_mode_bird_resume
         .global fw_mode_people_resume
         .global fw_cand_resume
@@ -102,7 +103,7 @@ z8_probe_entry:
         .size   z8_probe_entry, .-z8_probe_entry
 
         .section .text,"ax",%progbits
-/* 04.55.00 R21 fourth hook: stationary AF-C zero-velocity servo.
+/* 04.56.00 R21 fourth hook: stationary AF-C zero-velocity servo.
  *
  * Site 0x40E0E810 is stock cmp w9, #0x2d4 inside the verified 100 Hz
  * still-photo AF-C stationary servo 0x40E0E530.  Entry:
@@ -179,6 +180,19 @@ z8_probe_static_servo_trampoline:
         stp     wzr, w0, [x19]          /* [x19]=0, [x19+4]=damped    */
         SA_LEAVE fw_static_damped       /* 0x40E0EA5C                 */
         .size   z8_probe_static_servo_trampoline, .-z8_probe_static_servo_trampoline
+
+/* 04.56.00 R22 ninth hook: unified drive-exit reversal brake (24 bytes). */
+        .balign 16
+        .global z8_probe_rev_brake_trampoline
+        .type   z8_probe_rev_brake_trampoline,%function
+z8_probe_rev_brake_trampoline:
+        stp     x29, x30, [sp, #-0x20]!
+        str     x0, [sp, #0x10]
+        bl      z8p_rev_brake_hook
+        ldr     x0, [sp, #0x10]
+        ldp     x29, x30, [sp], #0x20
+        b       fw_soft_limit_clamp     /* 0x40E0F0D8 */
+        .size   z8_probe_rev_brake_trampoline, .-z8_probe_rev_brake_trampoline
 
 /* Stage B2-2 fifth hook: People/Animal mode tap.
  *
@@ -400,6 +414,7 @@ z8_probe_r19_err_trampoline:
         .set    fw_static_resume, 0x40E0E814
         .set    fw_static_ts, 0x40DB3F5C
         .set    fw_static_pos, 0x40DB3F90
+        .set    fw_soft_limit_clamp, 0x40E0F0D8
         .set    fw_mode_bird_resume, 0x40DFF670
         .set    fw_mode_people_resume, 0x40DFF69C
         .set    fw_cand_resume, 0x410F2F3C

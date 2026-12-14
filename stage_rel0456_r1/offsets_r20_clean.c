@@ -37,8 +37,16 @@ static void print_header(void)
            offsetof(z8p_control_t, cand26_last_copy_cv));
     printf("#define Z8P_CTL_STATIC_AF_SIGN_OFF 0x%zX\n",
            offsetof(z8p_control_t, r16.static_af_sign));
-    printf("#define Z8P_CTL_STATIC_AF_PAD_OFF 0x%zX\n",
-           offsetof(z8p_control_t, r16.static_af_pad));
+    printf("#define Z8P_CTL_STATIC_AF_DAMPED_OFF 0x%zX\n",
+           offsetof(z8p_control_t, r16.static_af_damped_flag));
+    printf("#define Z8P_CTL_REV_LAST_DIR_OFF 0x%zX\n",
+           offsetof(z8p_control_t, r16.rev_last_dir));
+    printf("#define Z8P_CTL_REV_COUNT_OFF 0x%zX\n",
+           offsetof(z8p_control_t, r16.rev_count));
+    printf("#define Z8P_CTL_REV_SAME_STREAK_OFF 0x%zX\n",
+           offsetof(z8p_control_t, r16.rev_same_streak));
+    printf("#define Z8P_CTL_REV_LAST_MS_OFF 0x%zX\n",
+           offsetof(z8p_control_t, r16.rev_last_ms));
     printf("#define Z8P_CTL_STATIC_AF_MS_OFF 0x%zX\n",
            offsetof(z8p_control_t, r16.static_af_ms));
     printf("#define Z8P_R5_THEME_IDX0 %u\n", Z8P_R5_THEME_IDX0);
@@ -71,8 +79,16 @@ int main(int argc, char **argv)
     printf("r16_epoch=%zu\n", offsetof(z8p_control_t, r16.epoch));
     printf("r16_static_af_sign=%zu\n",
            offsetof(z8p_control_t, r16.static_af_sign));
-    printf("r16_static_af_pad=%zu\n",
-           offsetof(z8p_control_t, r16.static_af_pad));
+    printf("r16_static_af_damped=%zu\n",
+           offsetof(z8p_control_t, r16.static_af_damped_flag));
+    printf("r16_rev_last_dir=%zu\n",
+           offsetof(z8p_control_t, r16.rev_last_dir));
+    printf("r16_rev_count=%zu\n",
+           offsetof(z8p_control_t, r16.rev_count));
+    printf("r16_rev_same_streak=%zu\n",
+           offsetof(z8p_control_t, r16.rev_same_streak));
+    printf("r16_rev_last_ms=%zu\n",
+           offsetof(z8p_control_t, r16.rev_last_ms));
     printf("r16_static_af_ms=%zu\n",
            offsetof(z8p_control_t, r16.static_af_ms));
     printf("r16_lv_on=%zu\n", offsetof(z8p_control_t, r16.lv_on));

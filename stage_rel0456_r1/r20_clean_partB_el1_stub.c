@@ -154,10 +154,14 @@ static int partb_b2_hist_task(void *c) { (void)c; return 0; }
 #define CTL_R15_VIS          5560u
 #define CTL_R15_ERR          5576u
 #define CTL_R15_GRID         5628u
-/* R21 stationary AF-C servo state inside the R16 reserved tail. */
+/* R21/R22 stationary servo + Hook #9 reversal-brake state inside r16. */
 #define CTL_STATIC_AF_SIGN   5632u
-#define CTL_STATIC_AF_PAD    5636u
+#define CTL_STATIC_AF_DAMPED 5633u
+#define CTL_REV_LAST_DIR     5634u
+#define CTL_REV_COUNT        5635u
+#define CTL_REV_SAME_STREAK  5636u
 #define CTL_STATIC_AF_MS     5640u
+#define CTL_REV_LAST_MS      5644u
 #define R15_VIS_SEQ          0u
 #define R15_VIS_CX           4u
 #define R15_VIS_CY           6u
@@ -368,7 +372,7 @@ static int partb_b2_hist_task(void *c) { (void)c; return 0; }
 #define S_DB_X13               7u
 #define S_DB_SENTINEL          8u
 #define S_DB_RC                9u
-/* 04.55.00 R21 stationary AF-C servo (Part B real linked trampoline). */
+/* 04.56.00 R21 stationary AF-C servo (Part B real linked trampoline). */
 #define S_SERVO_TAG_HOLD       1280u
 #define S_SERVO_TAG_PASS       1281u
 #define S_SERVO_TAG_NATIVE     1282u
@@ -389,6 +393,27 @@ static int partb_b2_hist_task(void *c) { (void)c; return 0; }
 #define S_SERVO_PATCH0         1297u
 #define S_SERVO_PATCH1         1298u
 #define S_SERVO_PATCH2         1299u
+/* 04.56.00 R22 Hook #9 reversal brake: 20 words, 1300..1319. */
+#define S_REV_TAG              1300u
+#define S_REV_FIRST_TARGET     1301u
+#define S_REV_BIF_TARGET       1302u
+#define S_REV_BIF_VEL          1303u
+#define S_REV_FIRST_TARGET_DAMPED 1304u
+#define S_REV_FIRST_OP         1305u
+#define S_REV_FIRST_HIST0      1306u
+#define S_REV_FIRST_HIST1      1307u
+#define S_REV_FIRST_COUNT      1308u
+#define S_REV_SECOND_TARGET    1309u
+#define S_REV_SECOND_OP        1310u
+#define S_REV_SECOND_HIST1     1311u
+#define S_REV_FTZ_TARGET       1312u
+#define S_REV_FTZ_OP           1313u
+#define S_REV_HOLD_FLAG        1314u
+#define S_REV_DELTA0_TARGET    1315u
+#define S_REV_NULL_TAG         1316u
+#define S_REV_MAGIC_TARGET     1317u
+#define S_REV_MUTEX_TARGET     1318u
+#define S_REV_CLAMP_TAG        1319u
 #define S_L2_ATTACH            10u
 #define S_L2_GUARD_FAIL        11u
 #define S_L2_GUARD_WRITES      12u
@@ -807,7 +832,7 @@ static int partb_b2_hist_task(void *c) { (void)c; return 0; }
 #define S_DBG_HIST_HVALID      624u
 #define S_DBG_HIST_AFTER       625u
 
-#define S_STATUS_WORDS         1300u
+#define S_STATUS_WORDS         1320u
 
 /* Phase R12 Layer-1-only Hook #7 status words (fresh range). */
 #define S_R12_TELEMETRY        700u
@@ -1253,7 +1278,7 @@ static u32 l2s(u32 off) { return get32m(CONTROL_VA + CTL_L2 + off); }
 static u32 b2s(u32 off) { return get32m(CONTROL_VA + CTL_B2 + off); }
 
 /* ------------------------------------------------------------------ */
-/* 04.55.00 R21: execute the real linked 0x40E0E810 trampoline          */
+/* 04.56.00 R21: execute the real linked 0x40E0E810 trampoline          */
 /* ------------------------------------------------------------------ */
 #define SERVO_GLOBAL 0x45180000ull
 #define SERVO_MOUNT  (SERVO_GLOBAL + 0x100ull)
@@ -1302,8 +1327,7 @@ static void servo_call(u64 fn, u32 abs, u32 sgn, u32 f, u32 cur_ms, u32 *out)
 }
 
 static void servo_partb_suite(u64 *st)
-{
-    u32 out[8];
+{    u32 out[8];
     u32 bad = 0u;
     u64 fn = (u64)(uintptr_t)Z8P_STATIC_SERVO_TRAMPOLINE_VA;
     u32 w820 = get32m(0x40E0E820ull);
@@ -1411,6 +1435,161 @@ static void servo_partb_suite(u64 *st)
     patch_word(0x40E0EA4Cull, w4c);
     patch_word(0x40E0EA5Cull, w5c);
     patch_word(0x40E0EA60ull, w60);
+    patch_word(0x40DB3F90ull, wpos0);
+    patch_word(0x40DB3F94ull, wpos4);
+    flush_icache_all();
+}
+
+/* ------------------------------------------------------------------ */
+/* 04.56.00 R22: execute the real linked 0x40E0EB30 Hook #9 trampoline  */
+/* ------------------------------------------------------------------ */
+#define REV_GLOBAL   0x451A0000ull
+#define REV_ARG      (REV_GLOBAL + 0x000ull)
+#define REV_CMD      (REV_GLOBAL + 0x100ull)
+#define REV_ARG_OP   (REV_GLOBAL + 0x180ull)
+#define REV_MNT_REC  (REV_GLOBAL + 0x200ull)
+#define REV_OUT      (REV_GLOBAL + 0x300ull)
+#define REV_MS_VA    0xA037DBA70ull
+#define REV_MNT_VA   0xA037DBA78ull
+#define REV_HIST_VA  0xA037DB940ull
+
+extern u64 run_rev_brake_test(u64 fn, u64 arg, u64 out);
+
+static void rev_reset(void)
+{
+    put8m(CONTROL_VA + CTL_STATIC_AF_SIGN, 0u);
+    put8m(CONTROL_VA + CTL_STATIC_AF_DAMPED, 0u);
+    put8m(CONTROL_VA + CTL_REV_LAST_DIR, 0u);
+    put8m(CONTROL_VA + CTL_REV_COUNT, 0u);
+    put8m(CONTROL_VA + CTL_REV_SAME_STREAK, 0u);
+    put32m(CONTROL_VA + CTL_STATIC_AF_MS, 0u);
+    put32m(CONTROL_VA + CTL_REV_LAST_MS, 0u);
+}
+
+static void rev_setup(u32 target, u32 cur_ms, u32 cur_pos, u32 op,
+                      u32 vel, u32 mount)
+{
+    zero_bytes((void *)(uintptr_t)REV_GLOBAL, 0x400u);
+    put32m(REV_CMD + 0u, vel);
+    put32m(REV_CMD + 4u, target);
+    put32m(REV_CMD + 8u, cur_ms);
+    put64m(REV_ARG + 0x00u, REV_CMD);
+    put64m(REV_ARG + 0x08u, REV_ARG_OP);
+    put64m(REV_ARG + 0x10u, 0x8877665544332211ull);
+    put32m(REV_ARG_OP, op);
+    put32m(REV_MS_VA, cur_ms);
+    put64m(REV_MNT_VA, REV_MNT_REC);
+    put32m(REV_MNT_REC + 0x2Cu, mount);
+    put32m(REV_HIST_VA + 0u, 0x11111111u);
+    put32m(REV_HIST_VA + 4u, 0x22222222u);
+    (void)cur_pos;   /* deterministic 0x40DB3F90 patch below */
+}
+
+static u32 rev_call(u64 fn)
+{
+    put32m(REV_OUT, 0u);
+    (void)run_rev_brake_test(fn, REV_ARG, REV_OUT);
+    return get32m(REV_OUT);
+}
+
+static void rev_brake_partb_suite(u64 *st)
+{
+    u64 fn = (u64)(uintptr_t)Z8P_REV_BRAKE_TRAMPOLINE_VA;
+    u32 wclamp0 = get32m(0x40E0F0D8ull);
+    u32 wclamp4 = get32m(0x40E0F0DCull);
+    u32 wpos0 = get32m(0x40DB3F90ull);
+    u32 wpos4 = get32m(0x40DB3F94ull);
+    u32 tag;
+
+    /* Deterministic live focus position and a tagged official-clamp stub. */
+    patch_word(0x40DB3F90ull, 0x52807D00u);   /* mov w0,#1000 */
+    patch_word(0x40DB3F94ull, 0xD65F03C0u);   /* ret           */
+    patch_word(0x40E0F0D8ull, 0x52800B40u);   /* mov w0,#0x5A  */
+    patch_word(0x40E0F0DCull, 0xD65F03C0u);   /* ret           */
+    flush_icache_all();
+    put32m(CONTROL_VA + CTL_MAGIC, 0x5A385035u);
+
+    /* 1. First move: 1.0x passthrough, untouched cmd + velocity. */
+    rev_reset();
+    rev_setup(2000u, 1000u, 1000u, 4u, 77u, 1u);
+    tag = rev_call(fn);
+    st[S_REV_TAG] = tag;
+    st[S_REV_FIRST_TARGET] = get32m(REV_CMD + 4u);
+
+    /* 2. BIF continuous same-direction prediction: 1.0x. */
+    rev_setup(2100u, 1010u, 1000u, 3u, 1234u, 1u);
+    (void)rev_call(fn);
+    st[S_REV_BIF_TARGET] = get32m(REV_CMD + 4u);
+    st[S_REV_BIF_VEL] = get32m(REV_CMD + 0u);
+
+    /* 3. First reversal Native Z op3: 0.50x, velocity kill, hist sync. */
+    rev_reset();
+    rev_setup(2000u, 1000u, 1000u, 3u, 1234u, 1u);
+    (void)rev_call(fn);
+    rev_setup(0u, 1010u, 1000u, 3u, 1234u, 1u);
+    (void)rev_call(fn);
+    st[S_REV_FIRST_TARGET_DAMPED] = get32m(REV_CMD + 4u);
+    st[S_REV_FIRST_OP] = get32m(REV_ARG_OP);
+    st[S_REV_FIRST_HIST0] = get32m(REV_HIST_VA + 0u);
+    st[S_REV_FIRST_HIST1] = get32m(REV_HIST_VA + 4u);
+    st[S_REV_FIRST_COUNT] =
+        get8m(CONTROL_VA + CTL_REV_COUNT);
+
+    /* 4. Second consecutive reversal: 0.375x. */
+    rev_setup(2000u, 1020u, 1000u, 3u, 1234u, 1u);
+    (void)rev_call(fn);
+    st[S_REV_SECOND_TARGET] = get32m(REV_CMD + 4u);
+    st[S_REV_SECOND_OP] = get32m(REV_ARG_OP);
+    st[S_REV_SECOND_HIST1] = get32m(REV_HIST_VA + 4u);
+
+    /* 5. FTZ first reversal: 0.50x and op3 -> op2. */
+    rev_reset();
+    rev_setup(2000u, 1000u, 1000u, 3u, 1234u, 3u);
+    (void)rev_call(fn);
+    rev_setup(0u, 1010u, 1000u, 3u, 1234u, 3u);
+    (void)rev_call(fn);
+    st[S_REV_FTZ_TARGET] = get32m(REV_CMD + 4u);
+    st[S_REV_FTZ_OP] = get32m(REV_ARG_OP);
+
+    /* 6. HOLD op0 with stale Hook #4 flag: no command write, flag cleared. */
+    rev_reset();
+    rev_setup(1234u, 1000u, 1000u, 0u, 7u, 1u);
+    put8m(CONTROL_VA + CTL_STATIC_AF_DAMPED, 1u);
+    (void)rev_call(fn);
+    st[S_REV_HOLD_FLAG] =
+        get8m(CONTROL_VA + CTL_STATIC_AF_DAMPED) |
+        ((get32m(REV_CMD + 4u) == 1234u ? 1u : 0u) << 8);
+
+    /* 7. delta == 0: ignored, flag cleared. */
+    rev_reset();
+    rev_setup(1000u, 1000u, 1000u, 4u, 0u, 1u);
+    put8m(CONTROL_VA + CTL_STATIC_AF_DAMPED, 1u);
+    (void)rev_call(fn);
+    st[S_REV_DELTA0_TARGET] = get32m(REV_CMD + 4u);
+
+    /* 8. NULL arg is a hard no-op. */
+    st[S_REV_NULL_TAG] = 0u;
+    ((void (*)(void *))(uintptr_t)Z8P_REV_BRAKE_HOOK_VA)((void *)0);
+    st[S_REV_NULL_TAG] = 1u;
+
+    /* 9. Uninitialised magic: exact stock passthrough. */
+    rev_reset();
+    rev_setup(2000u, 1000u, 1000u, 4u, 0u, 1u);
+    put32m(CONTROL_VA + CTL_MAGIC, 0u);
+    (void)rev_call(fn);
+    st[S_REV_MAGIC_TARGET] = get32m(REV_CMD + 4u);
+    put32m(CONTROL_VA + CTL_MAGIC, 0x5A385035u);
+
+    /* 10. Hook #4 produced a damped target this frame: NO double damping. */
+    rev_reset();
+    rev_setup(2000u, 1000u, 1000u, 4u, 0u, 1u);
+    put8m(CONTROL_VA + CTL_STATIC_AF_DAMPED, 1u);
+    tag = rev_call(fn);
+    st[S_REV_MUTEX_TARGET] = get32m(REV_CMD + 4u);
+    st[S_REV_CLAMP_TAG] = tag;
+
+    patch_word(0x40E0F0D8ull, wclamp0);
+    patch_word(0x40E0F0DCull, wclamp4);
     patch_word(0x40DB3F90ull, wpos0);
     patch_word(0x40DB3F94ull, wpos4);
     flush_icache_all();
@@ -4159,6 +4338,10 @@ __attribute__((used)) void c_main(void)
     /* 2. Real linked 0x40E0E810 stationary AF-C servo trampoline. */
     servo_partb_suite(st);
     put64m(PROGRESS_SAVE, 4u);
+
+    /* 2b. Real linked 0x40E0EB30 Hook #9 reversal-brake trampoline. */
+    rev_brake_partb_suite(st);
+    put64m(PROGRESS_SAVE, 5u);
 
     /* 3. Strict 7-word guard rejects one wrong word with zero writes. */
     make_l2_ddr();

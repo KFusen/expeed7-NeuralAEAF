@@ -12,13 +12,14 @@
 set -eu
 cd "$(dirname "$0")"
 SRC=src
-OUT=../build_rel0455_r1/mock
+OUT=../build_rel0456_r1/mock
 mkdir -p "$OUT"
 
 CF=(
   -Oz -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
   -fno-asynchronous-unwind-tables -fno-unwind-tables
   -fno-tree-loop-distribute-patterns -fno-pie -fno-pic
+  -fomit-frame-pointer
   -mgeneral-regs-only -march=armv8-a -mstrict-align -Wall -Wextra
   -ffunction-sections -fdata-sections
   -DZ8P_L2_MOCK_DDR -DZ8P_L2_FULL_TELEMETRY -DZ8P_CARD_SHORT_NAMES=1 -DZ8P_PARTB_NO_REID=1
@@ -78,7 +79,8 @@ int z8p_l2_capture_at(void *c, uint32_t reason, uint32_t now_ms)
 EOF
 for f in z8_probe.c z8_probe_crop.c z8_probe_af.c z8_probe_l2af.c \
          z8_probe_b2p.c z8_probe_blobs.c z8_probe_r19.c \
-         z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c; do
+         z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c \
+         z8_probe_rev.c; do
   echo "== $f =="
   case "$f" in
     z8_probe_b2p.c)  tu="$OUT/z8_probe_b2p_partb.c"
@@ -95,6 +97,7 @@ aarch64-linux-gnu-gcc -I"$OUT" -I"$SRC" -c "r20_clean_partB_hooks.S" \
 ROOTS=(
   z8_probe_entry
   z8_probe_static_servo_trampoline
+  z8_probe_rev_brake_trampoline
   z8_probe_mode_tap_trampoline z8_probe_cand_tap_trampoline
   z8_probe_r19_vote_trampoline z8_probe_r19_err_trampoline
   z8p_result_hook z8p_af_slim_step z8p_af_veto_step z8p_af_file_try
@@ -112,6 +115,7 @@ ROOTS=(
   z8p_r19_grid_vote z8p_r19_err_coast z8p_r19_vis_box
   z8p_r19_vis_gear_db z8p_r19_reset z8p_task_registered z8p_lv_on z8p_lv_touch z8p_atomic_claim z8p_atomic_release z8p_slim_alive z8p_spawn_once z8p_af_spawn_veto z8p_r19_animal_is_active z8p_r19_animal_try_apply z8p_r19_animal_cpu0 z8p_publish_latest_box z8p_b2_vis_any z8p_r20_vis_box z8p_r20_vis_class z8p_r20_map_preview z8p_r20_l5_eye z8p_l2_r20_max_gear z8p_b2_land5_apply z8p_b2_test_land5_target z8p_b2_r20_frame z8p_b2_r20_apply z8p_af_r20_step z8p_af_r20_geom z8p_af_r20_gate
   z8p_static_af_decide z8p_static_af_damp
+  z8p_af_damp_gain z8p_rev_brake_hook
   z8ai_infer z8ai_infer_guarded z8ai_validate
 )
 ROOTARGS=()
@@ -122,7 +126,7 @@ aarch64-linux-gnu-ld -r --gc-sections "${ROOTARGS[@]}" \
   "$OUT/z8_probe.o" "$OUT/z8_probe_crop.o" "$OUT/z8_probe_af.o" \
   "$OUT/z8_probe_l2af.o" "$OUT/z8_probe_b2p.o" "$OUT/z8_probe_r19.o" \
   "$OUT/z8_probe_r19_animal.o" "$OUT/z8_probe_r20.o" \
-  "$OUT/z8_probe_static_af.o" \
+  "$OUT/z8_probe_static_af.o" "$OUT/z8_probe_rev.o" \
   "$OUT/z8ai_infer_neon.o"
 python3 "$SRC/stage4b_link.py" "$OUT/z8_probe_combined.o" \
   --bin "$OUT/z8_probe_linked.bin" --json "$OUT/z8_probe_link.json" \
@@ -159,7 +163,9 @@ want = ("z8_probe_cand_tap_trampoline",
         "z8p_b2_r20_apply", "z8p_af_r20_step",
         "z8p_af_r20_geom", "z8p_af_r20_gate",
         "z8_probe_static_servo_trampoline",
-        "z8p_static_af_decide", "z8p_static_af_damp")
+        "z8_probe_rev_brake_trampoline",
+        "z8p_static_af_decide", "z8p_static_af_damp",
+        "z8p_af_damp_gain", "z8p_rev_brake_hook")
 for w in want:
     if w not in d["symbols"]:
         raise SystemExit(f"missing R19 symbol: {w}")

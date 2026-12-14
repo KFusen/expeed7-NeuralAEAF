@@ -48,6 +48,7 @@
         .global fw_static_resume
         .global fw_static_ts
         .global fw_static_pos
+        .global fw_soft_limit_clamp
         .global fw_mode_bird_resume
         .global fw_mode_people_resume
         .global fw_cand_resume
@@ -165,7 +166,7 @@ z8_probe_spawn_trampoline:
         b       fw_spawn_resume         /* 0x403805c0 */
         .size   z8_probe_spawn_trampoline, .-z8_probe_spawn_trampoline
 
-/* 04.55.00 R21 fourth hook: stationary AF-C zero-velocity servo.
+/* 04.56.00 R21 fourth hook: stationary AF-C zero-velocity servo.
  *
  * Site 0x40E0E810 is stock cmp w9, #0x2d4 inside the verified 100 Hz
  * still-photo AF-C stationary servo 0x40E0E530.  Entry:
@@ -242,6 +243,26 @@ z8_probe_static_servo_trampoline:
         stp     wzr, w0, [x19]          /* [x19]=0, [x19+4]=damped    */
         SA_LEAVE fw_static_damped       /* 0x40E0EA5C                 */
         .size   z8_probe_static_servo_trampoline, .-z8_probe_static_servo_trampoline
+
+/* 04.56.00 R22 ninth hook: unified AF drive-exit reversal brake.
+ *
+ * Site 0x40E0EB30 is stock `bl 0x40E0F0D8` (0x9400016A), called from the
+ * single exit of 0x40E0E530 with x0 = &arg.  The hook site MUST remain a BL:
+ * x30 then carries the stock return 0x40E0EB34, and after the hook the
+ * trampoline tail-branches the real Nikon focus-limiter clamp 0x40E0F0D8,
+ * which returns to 0x40E0EB34 exactly as stock.  The trampoline is exactly
+ * 24 bytes, saves only x29/x30 and x0, and is pure GPR. */
+        .balign 16
+        .global z8_probe_rev_brake_trampoline
+        .type   z8_probe_rev_brake_trampoline,%function
+z8_probe_rev_brake_trampoline:
+        stp     x29, x30, [sp, #-0x20]!
+        str     x0, [sp, #0x10]
+        bl      z8p_rev_brake_hook
+        ldr     x0, [sp, #0x10]
+        ldp     x29, x30, [sp], #0x20
+        b       fw_soft_limit_clamp     /* 0x40E0F0D8 */
+        .size   z8_probe_rev_brake_trampoline, .-z8_probe_rev_brake_trampoline
 
 /* Stage B2-2 fifth hook: People/Animal mode tap.
  *
@@ -466,6 +487,7 @@ z8_probe_r19_err_trampoline:
         .set    fw_static_resume, 0x40E0E814
         .set    fw_static_ts, 0x40DB3F5C
         .set    fw_static_pos, 0x40DB3F90
+        .set    fw_soft_limit_clamp, 0x40E0F0D8
         .set    fw_mode_bird_resume, 0x40DFF670
         .set    fw_mode_people_resume, 0x40DFF69C
         .set    fw_cand_resume, 0x410F2F3C

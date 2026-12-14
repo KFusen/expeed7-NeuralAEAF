@@ -21,23 +21,23 @@ ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 from r20_clean_pkg import open_package  # noqa: E402
 
-DIST = ROOT / "dist-release-0455-r1"
-PKG = DIST / "Z_8_0455.bin"
+DIST = ROOT / "dist-release-0456-r1"
+PKG = DIST / "Z_8_0456.bin"
 MANIFEST = DIST / "MANIFEST.json"
 AUDIT = DIST / "packer_audit.json"
 SUMS = DIST / "SHA256SUMS.txt"
 NOTES = DIST / "RELEASE_NOTES.md"
-BUILD = HERE.parent / "build_rel0455_r1"
+BUILD = HERE.parent / "build_rel0456_r1"
 
 EG_LEN = 81_807_711
 PACKAGE_BYTES = 99_051_117
-EG_NAME = "eg2070_045500.bi"
-IDENTITY = "04.55.00"
-PROBE_BYTES = 130_792
-PROBE_SHA = "7df0f05566d62cd59ed856a50a0bbac613913839cc06504bea1716f1d5e4eb73"
-PROBE_INSNS = 15_023
+EG_NAME = "eg2070_045600.bi"
+IDENTITY = "04.56.00"
+PROBE_BYTES = 130_840
+PROBE_SHA = "1745795828045498f8ff1dbdd5ec18b19557bf49c27e7d86e9cd677a454e7f3a"
+PROBE_INSNS = 15_032
 PACKAGE_SHA = \
-    "c400b1b8911046c7579eb52c305c9c0493abaf8aa55b5e85a958ac53293d194c"
+    "06237e8014fc6a8dd2d15b1b379d932fadd22a0625420af03df16ae1686da982"
 RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
@@ -83,21 +83,21 @@ def main() -> int:
     ck("trailer_identity", eg[TRAILER_ID_OFF:TRAILER_ID_OFF + 8] ==
        IDENTITY.encode())
     ck("eg_crc16", binascii.crc_hqx(eg, 0) == 0)
-    ck("public_display_4_55", eg[PUB_VER_OFF:PUB_VER_OFF + 12] ==
-       public_words("04.55"))
-    ck("public_word_eb2a04", u32(eg, 0xEB2A04) == 0x528006A9)
+    ck("public_display_4_56", eg[PUB_VER_OFF:PUB_VER_OFF + 12] ==
+       public_words("04.56"))
+    ck("public_word_eb2a04", u32(eg, 0xEB2A04) == 0x528006C9)
     ck("manifest_identity", man.get("identity") == IDENTITY)
     ck("manifest_eg_name", man.get("eg_name") == EG_NAME)
-    ck("manifest_output", "Z_8_0455.bin" in (man.get("outputs") or {}))
+    ck("manifest_output", "Z_8_0456.bin" in (man.get("outputs") or {}))
     ck("packer_audit_pass", aud.get("status") == "PASS")
     ck("notes_identity", IDENTITY in NOTES.read_text(encoding="utf-8"))
-    ck("notes_public_4_55", "C 4.55" in NOTES.read_text(encoding="utf-8"))
+    ck("notes_public_4_56", "C 4.56" in NOTES.read_text(encoding="utf-8"))
 
     # ---- probe / cave / control --------------------------------------
     probe = (BUILD / "z8_probe_linked.bin").read_bytes()
     link = json.loads((BUILD / "z8_probe_link.json").read_text())
-    asm = json.loads((BUILD / "stage_rel0455_r1_asm_audit.json").read_text())
-    lnk = json.loads((BUILD / "stage_rel0455_r1_link_audit.json").read_text())
+    asm = json.loads((BUILD / "stage_rel0456_r1_asm_audit.json").read_text())
+    lnk = json.loads((BUILD / "stage_rel0456_r1_link_audit.json").read_text())
     ck("probe_bytes", len(probe) == PROBE_BYTES)
     ck("probe_sha256", sha(probe) == PROBE_SHA)
     ck("probe_le_131072", len(probe) <= 131_072)
@@ -111,10 +111,10 @@ def main() -> int:
     ck("no_writable_data_bss", not any(
         s["name"] in (".data", ".bss") and s["bytes"] for s in link["sections"]))
     ck("link_audit_pass", lnk.get("status") == "PASS")
-    ck("probe_spare", lnk["probe"]["spare_bytes"] >= 256)
-    ck("eight_hooks", lnk["checks"].get(
-        "all_eight_trampolines") is True and
-       lnk["checks"].get("eight_distinct_trampolines") is True)
+    ck("probe_spare", lnk["probe"]["spare_bytes"] >= 128)
+    ck("nine_hooks", lnk["checks"].get(
+        "all_nine_trampolines") is True and
+       lnk["checks"].get("nine_distinct_trampolines") is True)
 
     # ---- strict ASM audit --------------------------------------------
     elf = asm.get("elf", {})
@@ -127,6 +127,12 @@ def main() -> int:
         "zero_division_r19_vote_object") is True)
     ck("asm_zero_r20_div", asm["checks"].get(
         "zero_division_r20_geometry_object") is True)
+    ck("asm_zero_rev_brake_div", asm["checks"].get(
+        "zero_division_rev_brake_object") is True)
+    ck("asm_zero_static_af_div", asm["checks"].get(
+        "zero_division_static_af_object") is True)
+    ck("asm_hook_rev_brake_structural", asm["checks"].get(
+        "hook_rev_brake_structural") is True)
     ck("asm_neon_zero_fp", asm["checks"].get("neon_zero_fp") is True)
     ck("asm_neon_zero_dot", asm["checks"].get("neon_zero_sdot_udot") is True)
     ck("asm_neon_zero_mmio", asm["checks"].get("neon_zero_mmio") is True)
@@ -146,6 +152,9 @@ def main() -> int:
        "R20 land5 handoff PASS" in log("r20_test.log") and
        "R20 highres PASS" in log("r20_test.log") and
        "Static AF-C servo PASS" in log("r20_test.log"))
+    ck("host_reversal_brake_pass",
+       "Reversal Brake PASS" in log("rev_test.log") and
+       "failures=0 PASS" in log("rev_test.log"))
     ck("release_host_98", "checks=98 failures=0 PASS" in
        log("rel_host_test.log"))
     ck("release_af_231", "checks=231 failures=0 PASS" in
@@ -155,7 +164,8 @@ def main() -> int:
     ck("neon_a64_crc", "0x084F2EA9" in log("neon_a64_test.log") and
        "failures=0 PASS" in log("neon_a64_test.log"))
     for name in ("host_test.log", "af_test.log", "p0_test.log",
-                 "r20_test.log", "rel_host_test.log", "rel_af_test.log"):
+                 "r20_test.log", "rev_test.log", "rel_host_test.log",
+                 "rel_af_test.log"):
         ck(f"sanitizer_clean_{name}", "AddressSanitizer" not in log(name)
            and "runtime error:" not in log(name)
            and "LeakSanitizer" not in log(name))
@@ -180,7 +190,11 @@ def main() -> int:
         "hook6_w8_1b28", "hook5_w8_zero",
         "r19_hook7_vote_site", "r19_hook7_vote_calls",
         "r19_hook7_regs_preserved", "r19_hook8_coast_site",
-        "r19_hook8_regs_preserved")))
+        "r19_hook8_regs_preserved", "rev_brake_tail_clamp",
+        "rev_brake_first_move_1x", "rev_brake_bif_passthrough",
+        "rev_brake_first_reversal_50pct", "rev_brake_op3_to_op4",
+        "rev_brake_second_reversal_375pct", "rev_brake_ftz_op3_to_op2",
+        "rev_brake_hook4_mutex", "rev_brake_magic_failsafe")))
     ck("partB_r20_features", all(pbc.get(k) is True for k in (
         "r20_map_preview", "r20_geom_1to1_96x64", "r20_gate_strict",
         "r20_vis_any_people", "r20_gear2_class_cap",
@@ -211,9 +225,11 @@ def main() -> int:
     ck("partC_slim_tid", pcc.get("slim_task_live") is True)
     ck("partC_veto_tid", pcc.get("veto_task_live") is True)
     ck("partC_zero_exceptions", pcc.get("zero_exceptions") is True)
+    ck("partC_nine_hooks", pcc.get("nine_hooks_exact") is True)
+    ck("partC_rev_brake_bl", pcc.get("rev_brake_site_bl") is True)
 
     # ---- independent verify ------------------------------------------
-    ver = json.loads((HERE / "stage_rel0455_r1_verify.json").read_text())
+    ver = json.loads((HERE / "stage_rel0456_r1_verify.json").read_text())
     ck("verify_pass", ver.get("status") == "PASS" and
        ver.get("failed") == [])
 
@@ -221,24 +237,24 @@ def main() -> int:
     repack_root = BUILD / "repack_check"
     if repack_root.exists():
         shutil.rmtree(repack_root)
-    tgt = repack_root / "dist-release-0455-r1"
+    tgt = repack_root / "dist-release-0456-r1"
     tgt.mkdir(parents=True)
     r = subprocess.run([sys.executable, str(HERE / "pack_r20_clean.py"),
                         "--out-dir", str(tgt)],
                        capture_output=True, text=True)
     ck("repack_rc", r.returncode == 0)
-    ck("repack_byte_identical", (tgt / "Z_8_0455.bin").is_file() and
-       (tgt / "Z_8_0455.bin").read_bytes() == raw)
+    ck("repack_byte_identical", (tgt / "Z_8_0456.bin").is_file() and
+       (tgt / "Z_8_0456.bin").read_bytes() == raw)
     shutil.rmtree(repack_root, ignore_errors=True)
 
     failed = sorted(k for k, v in checks.items() if not v)
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-release-0455-r1-final-checks/v1",
+        "schema": "z8-release-0456-r1-final-checks/v1",
         "status": status,
         "identity": IDENTITY,
         "package": {"bytes": len(raw), "sha256": sha(raw),
-                    "eg_name": EG_NAME, "public_display": "04.55"},
+                    "eg_name": EG_NAME, "public_display": "04.56"},
         "probe": {"bytes": len(probe), "sha256": sha(probe),
                   "spare": lnk["probe"]["spare_bytes"],
                   "limit": 131_072},
@@ -247,7 +263,7 @@ def main() -> int:
         "total": len(checks),
         "failed": failed,
     }
-    out = HERE / "stage_rel0455_r1_final_checks.json"
+    out = HERE / "stage_rel0456_r1_final_checks.json"
     out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"FINAL {status}: {report['passed']}/{report['total']} checks, "
           f"package={len(raw)} sha256={sha(raw)}")

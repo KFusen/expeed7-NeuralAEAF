@@ -76,12 +76,13 @@ CALL_RE = re.compile(r"\b(?:bl|b)\s+([0-9a-f]+)\s+<([^>]+)>")
 NON_WORKER_OBJECTS = (
     "z8_probe.o", "z8_probe_crop.o", "z8_probe_af.o", "z8_probe_l2af.o",
     "z8_probe_b2p.o", "z8_probe_r19.o", "z8_probe_r19_animal.o",
-    "z8_probe_r20.o", "z8_probe_static_af.o", "z8_probe_blobs.o",
-    "z8_probe_hooks.o",
+    "z8_probe_r20.o", "z8_probe_static_af.o", "z8_probe_rev.o",
+    "z8_probe_blobs.o", "z8_probe_hooks.o",
 )
 HOOK_SYMBOLS = (
     "z8_probe_result_trampoline", "z8_probe_publish_trampoline",
     "z8_probe_spawn_trampoline", "z8_probe_static_servo_trampoline",
+    "z8_probe_rev_brake_trampoline",
     "z8_probe_mode_tap_trampoline", "z8_probe_cand_tap_trampoline",
     "z8_probe_r19_vote_trampoline", "z8_probe_r19_err_trampoline",
 )
@@ -332,6 +333,23 @@ def hook_static_servo(lines):
     }
 
 
+def hook_rev_brake(lines):
+    body = "\n".join(lines)
+    return {
+        "frame_0x20": bool(re.search(
+            r"stp\s+x29,\s*x30,\s*\[sp,\s*#(?:-0x20|-32)\]!", body)),
+        "saves_arg_x0_sp10": bool(re.search(
+            r"str\s+x0,\s*\[sp,\s*#(?:0x10|16)\]", body)),
+        "calls_rev_brake": bool(re.search(
+            r"bl .*z8p_rev_brake_hook", body)),
+        "restores_arg_x0_sp10": bool(re.search(
+            r"ldr\s+x0,\s*\[sp,\s*#(?:0x10|16)\]", body)),
+        "restores_frame_0x20": bool(re.search(
+            r"ldp\s+x29,\s*x30,\s*\[sp\],\s*#(?:0x20|32)", body)),
+        "tail_clamp_40e0f0d8": bool(re.search(r"b\s+40e0f0d8", body)),
+    }
+
+
 def source_mmio(pattern):
     hits = []
     for p in sorted(SRC.iterdir()):
@@ -388,6 +406,9 @@ def main() -> int:
     static_obj = args.objdir / "z8_probe_static_af.o"
     div_hits_static = (audit_division(objdump(static_obj))
                        if static_obj.exists() else ["z8_probe_static_af.o missing"])
+    rev_obj = args.objdir / "z8_probe_rev.o"
+    div_hits_rev = (audit_division(objdump(rev_obj))
+                    if rev_obj.exists() else ["z8_probe_rev.o missing"])
 
     hook_text = objdump(hooks)
     _, hook_bad, _ = audit_text(hook_text)
@@ -402,10 +423,12 @@ def main() -> int:
     vote_bad, vote_lines = sym_lines("z8_probe_r19_vote_trampoline")
     coast_bad, coast_lines = sym_lines("z8_probe_r19_err_trampoline")
     servo_bad, servo_lines = sym_lines("z8_probe_static_servo_trampoline")
+    rev_bad, rev_lines = sym_lines("z8_probe_rev_brake_trampoline")
     h6 = hook6(cand_lines)
     hv = hook_vote(vote_lines)
     hc = hook_coast(coast_lines)
     hs = hook_static_servo(servo_lines)
+    hr = hook_rev_brake(rev_lines)
 
     elf_ins = 0
     elf_bad_outside = []
@@ -496,11 +519,14 @@ def main() -> int:
         "zero_division_r19_vote_object": not div_hits,
         "zero_division_r20_geometry_object": not div_hits_r20,
         "zero_division_static_af_object": not div_hits_static,
+        "zero_division_rev_brake_object": not div_hits_rev,
         "hook_vote_structural": all(hv.values()),
         "zero_simd_fp_hook_coast": not coast_bad,
         "hook_coast_structural": all(hc.values()),
         "zero_simd_fp_hook_static_servo": not servo_bad,
         "hook_static_servo_structural": all(hs.values()),
+        "zero_simd_fp_hook_rev_brake": not rev_bad,
+        "hook_rev_brake_structural": all(hr.values()),
         "neon_object_worker_scope": neon_ok,
         "neon_zero_fp": not neon["fp"],
         "neon_zero_sdot_udot": not neon["sdot_udot"],
@@ -549,12 +575,15 @@ def main() -> int:
                                   "hits": div_hits_r20[:10]},
         "static_af_division": {"count": len(div_hits_static),
                                "hits": div_hits_static[:10]},
+        "rev_brake_division": {"count": len(div_hits_rev),
+                               "hits": div_hits_rev[:10]},
         "r19_vote_division": {"count": len(div_hits),
                               "instructions": div_hits[:20]},
         "hook6": h6,
         "hook_vote": hv,
         "hook_coast": hc,
         "hook_static_servo": hs,
+        "hook_rev_brake": hr,
         "hook_call_graph": hook_reach,
         "hook_reaches_z8ai": hook_reaches_ai,
         "ai_infer_guarded_callers": callers,

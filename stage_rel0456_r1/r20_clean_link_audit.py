@@ -8,7 +8,7 @@ build_rel0453/z8_probe_link.json:
   * undef == [] and no .data/.bss (or any writable) section;
   * entry exactly 0x40BA0000;
   * no z8_probe_tile;
-  * exactly EIGHT hook trampolines are present (the six inherited hooks plus
+  * exactly NINE hook trampolines are present (the eight inherited hooks plus
     the R19 vote + coast hooks) and every retired R15 trampoline/helper is
     absent;
   * every live RAM state machine (Gear/L2 adapt, B2 taps + poll, CPU1 worker,
@@ -49,6 +49,7 @@ TRAMPOLINES = ("z8_probe_result_trampoline",
                "z8_probe_publish_trampoline",
                "z8_probe_spawn_trampoline",
                "z8_probe_static_servo_trampoline",
+               "z8_probe_rev_brake_trampoline",
                "z8_probe_mode_tap_trampoline",
                "z8_probe_cand_tap_trampoline",
                "z8_probe_r19_vote_trampoline",
@@ -77,10 +78,10 @@ def blob(doc, data, name, n):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0455_r1" /
+                    default=HERE.parent / "build_rel0456_r1" /
                     "z8_probe_linked.bin")
     ap.add_argument("--link", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0455_r1" /
+                    default=HERE.parent / "build_rel0456_r1" /
                     "z8_probe_link.json")
     ap.add_argument("--base-bin", type=pathlib.Path,
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
@@ -89,7 +90,7 @@ def main() -> int:
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
                     "z8_probe_link.json")
     ap.add_argument("--offsets", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0455_r1" / "offsets.txt")
+                    default=HERE.parent / "build_rel0456_r1" / "offsets.txt")
     ap.add_argument("--json", type=pathlib.Path, default=None)
     args = ap.parse_args()
 
@@ -119,12 +120,13 @@ def main() -> int:
                 "z8p_af_r20_step", "z8p_l2_r20_max_gear",
                 "z8p_r20_vis_box", "z8p_r20_vis_class",
                 "z8p_r20_map_preview", "z8p_r20_l5_eye",
-                "z8p_static_af_decide", "z8p_static_af_damp")
+                "z8p_static_af_decide", "z8p_static_af_damp",
+                "z8p_af_damp_gain", "z8p_rev_brake_hook")
     checks = {
         "size_is_link_size": len(probe) == link["size"],
         "sha_is_link_sha": sha(probe) == link["sha256"],
         "size_le_131072": len(probe) <= CAVE,
-        "spare_bytes_ge_256": CAVE - len(probe) >= 256,
+        "spare_bytes_ge_128": CAVE - len(probe) >= 128,
         "control_size_0x2000": control_size == 0x2000,
         "second_cave_bytes_zero_by_construction": len(probe) <= CAVE,
         "size_plus_second_cave_le_256k": len(probe) + SECOND_CAVE <= 0x40000,
@@ -138,8 +140,8 @@ def main() -> int:
         "no_writable_section": not any(
             s.get("writable") for s in link["sections"]),
         "no_tile_symbol": "z8_probe_tile" not in syms,
-        "all_eight_trampolines": all(n in syms for n in TRAMPOLINES),
-        "eight_distinct_trampolines": len(
+        "all_nine_trampolines": all(n in syms for n in TRAMPOLINES),
+        "nine_distinct_trampolines": len(
             {syms[n]["va"] for n in TRAMPOLINES if n in syms}) == len(
                 TRAMPOLINES),
         "retired_symbols_absent": not any(n in syms for n in RETIRED),

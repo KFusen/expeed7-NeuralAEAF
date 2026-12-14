@@ -429,29 +429,43 @@ typedef struct z8p_p0_state {
     uint32_t ff_seq_odd;       /* ff seqlock observed odd at apply          */
     uint32_t reserved0;
     uint32_t table09_writes;   /* diagnostic mirror of the L2 writer        */
-    /* R21 (04.55.00): stationary AF-C zero-velocity servo state.  It lives
+    /* R21 (04.56.00): stationary AF-C zero-velocity servo state.  It lives
      * inside the former reserved[] tail so sizeof(z8p_p0_state_t) stays 104 B
      * and sizeof(z8p_control_t) stays exactly 0x2000.  ctl_init() zeroes the
      * whole control page on boot and on a genuine kernel reset. */
     volatile int8_t   static_af_sign;   /* last stationary error sign -1/0/+1 */
-    uint8_t           static_af_sign_pad[3];
-    volatile uint32_t static_af_pad;    /* reserved, always 0                 */
-    volatile uint32_t static_af_ms;     /* timestamp of static_af_sign, ms    */
-    uint32_t reserved[5];
+    /* R22 (04.56.00) Hook #9 reversal-brake state.  All fields reuse the
+     * former alignment/reserved tail; sizeof(z8p_p0_state_t) stays 104 B. */
+    uint8_t           static_af_damped_flag; /* Hook #4 produced a damped target */
+    int8_t            rev_last_dir;     /* last drive direction -1/+1      */
+    uint8_t           rev_count;        /* consecutive reversals, 0..8     */
+    uint8_t           rev_same_streak;  /* consecutive same-direction frames*/
+    uint8_t           static_af_reserved[3];
+    volatile uint32_t static_af_ms;     /* timestamp of static_af_sign, ms */
+    uint32_t          rev_last_ms;      /* timestamp of rev_last_dir, ms   */
+    uint32_t reserved[4];
 } z8p_p0_state_t;
 
 typedef z8p_p0_state_t z8p_r16_state_t;
 
 _Static_assert(sizeof(z8p_r16_state_t) == 104u,
                "P0 state must exactly replace the retired R16 block");
-/* R21: the stationary AF-C servo state occupies the former reserved tail.
- * These offsets are also exported to the Part B EL1 harness. */
+/* R21/R22: the stationary AF-C servo + Hook #9 reversal-brake state occupies
+ * the former reserved tail.  These offsets are also exported to Part B. */
 _Static_assert(offsetof(z8p_p0_state_t, static_af_sign) == 72u,
                "R21 static AF sign offset");
-_Static_assert(offsetof(z8p_p0_state_t, static_af_pad) == 76u,
-               "R21 static AF pad offset");
+_Static_assert(offsetof(z8p_p0_state_t, static_af_damped_flag) == 73u,
+               "R22 Hook4-damped flag offset");
+_Static_assert(offsetof(z8p_p0_state_t, rev_last_dir) == 74u,
+               "R22 reversal last direction offset");
+_Static_assert(offsetof(z8p_p0_state_t, rev_count) == 75u,
+               "R22 reversal count offset");
+_Static_assert(offsetof(z8p_p0_state_t, rev_same_streak) == 76u,
+               "R22 same-direction streak offset");
 _Static_assert(offsetof(z8p_p0_state_t, static_af_ms) == 80u,
                "R21 static AF ms offset");
+_Static_assert(offsetof(z8p_p0_state_t, rev_last_ms) == 84u,
+               "R22 reversal timestamp offset");
 
 /* ------------------------------------------------------------------ */
 /* Phase R19: error-coast + shadow depth split vote + Animal Slim state */
@@ -742,8 +756,8 @@ typedef struct z8p_control {
 /* R5 keeps the control page exactly at its 0x2000-byte task-block boundary:
  * 56 B of theme state + 16 B of cand26 skip counters replace the former
  * 72-byte hole below the task descriptor. */
-_Static_assert(sizeof(z8p_control_t) <= 0x2000u,
-               "R5 control must not reach the task block");
+_Static_assert(sizeof(z8p_control_t) == 0x2000u,
+               "control must end exactly at the 0x2000 task boundary");
 
 /* Stage 6G-b5: exact Z8 C3.11 cre_tsk (0x40185064) 56-byte descriptor.
  * Field order/offsets verified in the base firmware:
@@ -783,7 +797,7 @@ typedef struct z8p_snapshot {
 
 _Static_assert(sizeof(z8p_bench_model_t) == Z8P_BOOT_BENCH_BYTES, "bench layout");
 _Static_assert(offsetof(z8p_bench_model_t, ticks) == 0x28u, "bench ticks offset");
-_Static_assert(sizeof(z8p_control_t) <= 0x2000u, "control must not reach the task block");
+_Static_assert(sizeof(z8p_control_t) == 0x2000u, "control must end exactly at the task block");
 _Static_assert(sizeof(z8p_af_trace_entry_t) == 52u, "AF trace entry layout");
 _Static_assert(sizeof(z8p_af_ff_t) <= 64u, "AF feed-forward layout");
 _Static_assert(offsetof(z8p_af_ff_t, src_slot) == 44u, "AF ff src_slot padding");

@@ -18,7 +18,7 @@ Proves the AF6B telemetry path:
   * the real Z8BRprob worker writes A:\\Z8BRAF.BIN (576 B), parsed PASS.
 
 Proves the R9 read-only taps on the live -smp 4 RTOS:
-  * all SIX live hook words decode to their exact trampoline VAs;
+  * all NINE live hook words decode to their exact trampoline VAs;
     0x40695D28 / 0x40695D40 are stock 0xD29A1608 and the retired R7 GUI
     theme site 0x4032DE68 is stock 0xD2957209 (not a branch);
   * the real 0x40DFF66C mode tap is executed for People (mode 0) and
@@ -101,12 +101,12 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-release-0455-r1" / "MANIFEST.json"
+MANIFEST = ROOT / "dist-release-0456-r1" / "MANIFEST.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.55.00"
+IDENTITY = "04.56.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -287,7 +287,8 @@ HOOKS = ((0x40DFF680, "z8_probe_result_trampoline"),
          (0x40DFF66C, "z8_probe_mode_tap_trampoline"),
          (0x410F2F38, "z8_probe_cand_tap_trampoline"),
          (0x40E1F854, "z8_probe_r19_vote_trampoline"),
-         (0x40DFFC78, "z8_probe_r19_err_trampoline"))
+         (0x40DFFC78, "z8_probe_r19_err_trampoline"),
+         (0x40E0EB30, "z8_probe_rev_brake_trampoline"))
 STOCK_SITES = ((0x40695D28, 0xD29A1608),
                (0x40695D40, 0xD29A1608),
                (0x40217CB4, 0xB8287934),
@@ -364,7 +365,8 @@ def u64(b: bytes, off: int) -> int:
 
 
 def branch_target(word: int, site: int):
-    if (word >> 26) != 0x05:
+    op = word >> 26
+    if op not in (0x05, 0x25):
         return None
     imm = word & 0x03FFFFFF
     if imm & 0x02000000:
@@ -1328,7 +1330,7 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-release-0455-r1" / "Z_8_0455.bin")
+                    default=ROOT / "dist-release-0456-r1" / "Z_8_0456.bin")
     ap.add_argument("--card", type=pathlib.Path, required=True)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
@@ -1348,11 +1350,11 @@ def main() -> int:
         encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0455.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0456.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0455.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0456.bin"]["sha256"]))
 
     stock_seed = None
     if args.fresh_card:
@@ -1572,7 +1574,7 @@ def main() -> int:
         "fsck_no_errors": fsck["fsck_exit"] == 0,
 
         # ---- firmware / runtime identity -----------------------------
-        "runtime_identity_04_55_00": runtime_id == IDENTITY.encode(),
+        "runtime_identity_04_56_00": runtime_id == IDENTITY.encode(),
         # ---- 04.54.01 live CPU1/CPU2 worker identity -----------------
         "slim_task_live": (ctl["slim_task_id"] != 0 and
                            ctl["slim_smp_spawned"] == 1 and
@@ -1596,7 +1598,9 @@ def main() -> int:
         "probe_sha256": sha(probe) == manifest["probe"]["sha256"],
         "probe_tail_zero": not any(probe_tail),
         "second_128k_zero": not any(alias),
-        "eight_hooks_exact": hook_ok,
+        "nine_hooks_exact": hook_ok,
+        "rev_brake_site_bl": (
+            int.from_bytes(hook_words["0x40e0eb30"], "little") >> 26) == 0x25,
         "retired_stock_sites": stock_ok,
         "gui_theme_stock": gui_word == 0xD2957209,
         "zero_exceptions": not (g.data.get("exceptions") or []),
@@ -1607,9 +1611,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-release-0455-r1-partC/v1",
+        "schema": "z8-release-0456-r1-partC/v1",
         "status": status,
-        "stage": "REL0455_R1_R21",
+        "stage": "REL0456_R1_R22",
         "part": "C",
         "firmware": {"path": str(args.firmware), "bytes": args.firmware.stat().st_size,
                      "sha256": firmware_sha, "identity": IDENTITY},

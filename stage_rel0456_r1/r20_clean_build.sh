@@ -10,16 +10,17 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0455_r1/src
-OUT=build_rel0455_r1
-STAGE=stage_rel0455_r1
-DIST=../../dist-release-0455-r1
+SRC=stage_rel0456_r1/src
+OUT=build_rel0456_r1
+STAGE=stage_rel0456_r1
+DIST=../../dist-release-0456-r1
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
   -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
   -fno-asynchronous-unwind-tables -fno-unwind-tables
   -fno-tree-loop-distribute-patterns -fno-pie -fno-pic
+  -fomit-frame-pointer
   -mgeneral-regs-only -march=armv8-a -mstrict-align -Wall -Wextra
   -ffunction-sections -fdata-sections
   "$CARD_DEF" "$REL_DEF"
@@ -81,6 +82,10 @@ gcc "${HOST_CF[@]}" -o "$OUT/test_z8ai_neon" \
   ../c_engine/z8ai_infer.c \
   -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
   > "$OUT/neon_host_build.log" 2>&1 || { cat "$OUT/neon_host_build.log"; exit 1; }
+gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_rev" \
+  "$SRC/test_z8_probe_rev.c" "$SRC/z8_probe_static_af.c" \
+  "$SRC/z8_probe_rev.c" \
+  > "$OUT/rev_host_build.log" 2>&1 || { cat "$OUT/rev_host_build.log"; exit 1; }
 
 echo "== host ASan+UBSan release-mode builds (Z8P_RELEASE_NO_CARD_LOGS=1) =="
 gcc "${RELHOST_CF[@]}" -o "$OUT/test_z8_probe_rel_host" \
@@ -117,7 +122,8 @@ grep -E '^(r16_|sizeof|b2p_file_bytes|b2p_reid_bytes|r19_|r20hr_|af_r20)' \
 echo "== release firmware objects (-Os -mgeneral-regs-only, function sections) =="
 for f in z8_probe.c z8_probe_crop.c z8_probe_af.c z8_probe_l2af.c \
          z8_probe_b2p.c z8_probe_blobs.c z8_probe_r19.c \
-         z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c; do
+         z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c \
+         z8_probe_rev.c; do
   case "$f" in
     z8_probe_b2p.c) fc=("${CF[@]}" -fno-tree-forwprop) ;;
     *)              fc=("${CF[@]}") ;;
@@ -132,13 +138,14 @@ aarch64-linux-gnu-gcc -I"$OUT" -I"$SRC" -c "$SRC/z8_probe_hooks.S" \
 aarch64-linux-gnu-ld -r --gc-sections -u z8_probe_entry \
   -u z8_probe_result_trampoline -u z8_probe_publish_trampoline \
   -u z8_probe_spawn_trampoline -u z8_probe_static_servo_trampoline \
+  -u z8_probe_rev_brake_trampoline \
   -u z8_probe_mode_tap_trampoline -u z8_probe_cand_tap_trampoline \
   -u z8_probe_r19_vote_trampoline -u z8_probe_r19_err_trampoline \
   -o "$OUT/z8_probe_combined.o" \
   "$OUT/z8_probe.o" "$OUT/z8_probe_crop.o" "$OUT/z8_probe_af.o" \
   "$OUT/z8_probe_l2af.o" "$OUT/z8_probe_b2p.o" "$OUT/z8_probe_r19.o" \
   "$OUT/z8_probe_r19_animal.o" "$OUT/z8_probe_r20.o" \
-  "$OUT/z8_probe_static_af.o" \
+  "$OUT/z8_probe_static_af.o" "$OUT/z8_probe_rev.o" \
   "$OUT/z8ai_infer_neon.o" \
   "$OUT/z8_probe_blobs.o" "$OUT/z8_probe_hooks.o" || exit 1
 
@@ -161,14 +168,14 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0455_r1_asm_audit.json" \
+  --json "$OUT/stage_rel0456_r1_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
 
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0455_r1_link_audit.json" \
+  --json "$OUT/stage_rel0456_r1_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
 
@@ -202,6 +209,13 @@ ASAN_OPTIONS=detect_leaks=1 "$OUT/test_z8_probe_r20" \
 rcr20=$?
 echo "$rcr20" > "$OUT/r20_test.exit"
 cat "$OUT/r20_test.log"
+
+echo "== dedicated R22 reversal-brake suite (ASan+UBSan+LeakSanitizer) =="
+ASAN_OPTIONS=detect_leaks=1 "$OUT/test_z8_probe_rev" \
+  > "$OUT/rev_test.log" 2>&1
+rcrev=$?
+echo "$rcrev" > "$OUT/rev_test.exit"
+cat "$OUT/rev_test.log"
 
 echo "== static CPU1/CPU2 buffer-isolation check =="
 python3 "$STAGE/r20_clean_static_isolation.py" \
@@ -243,11 +257,12 @@ if [ "$(cat "$OUT/host_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/af_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/p0_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/r20_test.exit")" != "0" ] || \
+   [ "$(cat "$OUT/rev_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/neon_host_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/neon_a64_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/rel_host_test.exit")" != "0" ] || \
    [ "$(cat "$OUT/rel_af_test.exit")" != "0" ]; then
-  echo "FAILED: host=$rc af=$rc2 p0=$rcp0 neon_host=$rc3 neon_a64=$rc4 rel_host=$rc5 rel_af=$rc6"
+  echo "FAILED: host=$rc af=$rc2 p0=$rcp0 r20=$rcr20 rev=$rcrev neon_host=$rc3 neon_a64=$rc4 rel_host=$rc5 rel_af=$rc6"
   exit 1
 fi
 
@@ -258,7 +273,7 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 04.55.00 firmware (dist-release-0455-r1) =="
+echo "== pack 04.56.00 firmware (dist-release-0456-r1) =="
 mkdir -p "$DIST"
 python3 "$STAGE/pack_r20_clean.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
@@ -266,7 +281,7 @@ tail -25 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0455_r1_verify.json" \
+  --json "$STAGE/stage_rel0456_r1_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0

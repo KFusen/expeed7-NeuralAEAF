@@ -1,5 +1,5 @@
 /*
- * 04.55.00 R21 Part B: execute the real linked 0x40E0E810 trampoline on
+ * 04.56.00 R21 Part B: execute the real linked 0x40E0E810 trampoline on
  * ARM64 EL1 and capture the branch target tag, the output record, the status
  * byte and GPR preservation.
  *
