@@ -598,7 +598,13 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
             return r19_vote_pass(v, buf, m_u);
         }
         {
+            uint32_t h20_ppl = (c->np2k_dual.mode_2c94 == 2u &&
+                                live != 0 &&
+                                live->magic == Z8P_NP2K_LIVE_MAGIC &&
+                                live->hz60.shoot_mode_last >= 0x20bu &&
+                                live->hz60.shoot_mode_last < 0x220u) ? 1u : 0u;
             uint32_t dm_act = (live != 0 &&
+                               h20_ppl == 0u &&
                                live->magic == Z8P_NP2K_LIVE_MAGIC &&
                                (vcls == 1u || vcls == 2u) &&
                                live->depth_cls == vcls &&

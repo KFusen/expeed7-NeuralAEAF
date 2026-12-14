@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 ROOT=../..
-OUT=../build_rel0476_native_fast_lock
+OUT=../build_rel0477_h20_fast_lock
 mkdir -p "$OUT/host_out"
 HOST_CF=(
   -O1 -g -std=c11 -D_POSIX_C_SOURCE=199309L -Wall -Wextra
@@ -22,15 +22,15 @@ HOST_SRCS=(
 case "${1:-host}" in
   host)
     gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_host" \
-      src/test_z8_probe_host.c "${HOST_SRCS[@]}" \
+      src/test_z8_probe_host.c "${HOST_SRCS[@]}" src/z8_probe_rev.c \
       "$ROOT/c_engine/z8ai_infer.c" \
       -DZ8AI_NEON_NAMESPACE src/z8ai_infer_neon.c
     cd ..
-    ASAN_OPTIONS=detect_leaks=0 build_rel0476_native_fast_lock/test_z8_probe_host \
-      build_rel0476_native_fast_lock/host_out stage_rel0476_native_fast_lock/src/parse_z8br_dump.py \
-      python3 stage_rel0476_native_fast_lock/src \
-      stage_rel0476_native_fast_lock/src/parse_z8br_crop.py \
-      stage_rel0476_native_fast_lock/parse_b2p.py
+    ASAN_OPTIONS=detect_leaks=0 build_rel0477_h20_fast_lock/test_z8_probe_host \
+      build_rel0477_h20_fast_lock/host_out stage_rel0477_h20_fast_lock/src/parse_z8br_dump.py \
+      python3 stage_rel0477_h20_fast_lock/src \
+      stage_rel0477_h20_fast_lock/src/parse_z8br_crop.py \
+      stage_rel0477_h20_fast_lock/parse_b2p.py
     ;;
   r20)
     gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_r20" \
@@ -38,6 +38,6 @@ case "${1:-host}" in
       "$ROOT/c_engine/z8ai_infer.c" \
       -DZ8AI_NEON_NAMESPACE src/z8ai_infer_neon.c
     cd ..
-    ASAN_OPTIONS=detect_leaks=1 build_rel0476_native_fast_lock/test_z8_probe_r20
+    ASAN_OPTIONS=detect_leaks=1 build_rel0477_h20_fast_lock/test_z8_probe_r20
     ;;
 esac

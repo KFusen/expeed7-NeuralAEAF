@@ -29,10 +29,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0476-native-fast-lock" / "Z_8_0476.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0476-native-fast-lock" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0476-native-fast-lock" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0476-native-fast-lock" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0477-h20-fast-lock" / "Z_8_0477.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0477-h20-fast-lock" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0477-h20-fast-lock" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0477-h20-fast-lock" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -40,11 +40,11 @@ OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
 
-BUILD_DIR = HERE.parent / "build_rel0476_native_fast_lock"
+BUILD_DIR = HERE.parent / "build_rel0477_h20_fast_lock"
 PROBE_BIN = BUILD_DIR / "z8_probe_linked.bin"
 PROBE_LINK = BUILD_DIR / "z8_probe_link.json"
-PROBE_ASM = BUILD_DIR / "stage_rel0476_native_fast_lock_asm_audit.json"
-PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0476_native_fast_lock_link_audit.json"
+PROBE_ASM = BUILD_DIR / "stage_rel0477_h20_fast_lock_asm_audit.json"
+PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0477_h20_fast_lock_link_audit.json"
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_link.json"
 
@@ -63,9 +63,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "04.76.00"
-PUBLIC = "04.76"
-EG_NAME = "eg2070_047600.bi"
+IDENTITY = "04.77.00"
+PUBLIC = "04.77"
+EG_NAME = "eg2070_047700.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -263,7 +263,7 @@ def audit_qdata_slot(slot_bytes: bytes, expected_convs: int, stock_path: pathlib
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0476_native_fast_lock_verify.json")
+                    default=HERE / "stage_rel0477_h20_fast_lock_verify.json")
     ap.add_argument("--firmware", type=pathlib.Path, default=FINAL)
     args = ap.parse_args()
 
@@ -473,15 +473,15 @@ def main() -> int:
         ("host_r0471", "host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("host_r0472", "host_test.log", "R0472 tree+upstream PASS"),
         ("host_r0473", "host_test.log", "R0473 a7R6-clean-tree PASS"),
-        ("host_r0476", "host_test.log", "R0476 native-fast-lock PASS"),
+        ("host_r0477", "host_test.log", "R0477 h20-fast-lock PASS"),
         ("rel_host_r0471", "rel_host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("rel_host_r0472", "rel_host_test.log", "R0472 tree+upstream PASS"),
         ("rel_host_r0473", "rel_host_test.log", "R0473 a7R6-clean-tree PASS"),
-        ("rel_host_r0476", "rel_host_test.log", "R0476 native-fast-lock PASS"),
+        ("rel_host_r0477", "rel_host_test.log", "R0477 h20-fast-lock PASS"),
         ("dual_host_r0471", "dual_host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("dual_host_r0472", "dual_host_test.log", "R0472 tree+upstream PASS"),
         ("dual_host_r0473", "dual_host_test.log", "R0473 a7R6-clean-tree PASS"),
-        ("dual_host_r0476", "dual_host_test.log", "R0476 native-fast-lock PASS"),
+        ("dual_host_r0477", "dual_host_test.log", "R0477 h20-fast-lock PASS"),
         ("af_test_log", "af_test.log", "failures=0 PASS"),
         ("rel_af_test_log", "rel_af_test.log", "failures=0 PASS"),
         ("p0_test_log", "p0_test.log", "failures=0 PASS"),
@@ -517,7 +517,7 @@ def main() -> int:
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0476.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0477.bin"]["sha256"] == sha(raw))
     check("manifest_qdata_sha_match",
           man["qdata"]["people_0x1f"]["sha256"] == p_info["sha256"]
           and man["qdata"]["bird_0x20"]["sha256"] == b_info["sha256"])
@@ -534,7 +534,7 @@ def main() -> int:
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0476-native-fast-lock-verify/v1",
+        "schema": "z8-probe-0477-h20-fast-lock-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw), "identity": IDENTITY,
                     "eg_name": EG_NAME, "public_version": PUBLIC},
@@ -550,7 +550,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0476_NATIVE_FAST_LOCK verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0477_H20_FAST_LOCK verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("FAILED:", failed)

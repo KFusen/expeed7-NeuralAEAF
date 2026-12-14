@@ -1558,7 +1558,7 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
     z8p_np2k_live_t *live;
     uint64_t frame = 0ull, cfg = 0ull, np2k = Z8P_NP2K_CTX_VA, ptr0 = 0ull;
     uint32_t mode = 0u, mask = 0u, w = 0u, h = 0u;
-    uint32_t smode = 0u, pack = 0u;
+    uint32_t smode = 0u, pack = 0u, h20_burst = 0u;
     uint8_t pend = 0u, booted = 0u;
 
     if (c == 0) return;
@@ -1650,6 +1650,7 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
             live->hz60.sched_cfg_last = pack;
         }
 
+        h20_burst = (smode >= 0x20bu && smode < 0x220u) ? 1u : 0u;
         next_mask = mask;
         if (live != 0) live->up_s2_skipped_flag = 0u;
         if ((mask & 0x80u) != 0u) {
@@ -1662,11 +1663,25 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
         } else if (mode == 5u) {
             if ((mask & 0x1Cu) == 0u) { next_mask = mask | 0x04u; launch = 2u; }
         } else if (mode == 2u) {
-            /* 04.76: full 60 Hz parallel IPU-700 Stage 1 + NeuPro-S 0x1F on
-             * EVERY detector frame (proven 11-12.6 ms < 16.67 ms VSync). */
             if ((mask & 0x02u) != 0u && (mask & 0x34u) == 0u) {
-                next_mask = mask | 0x10u;
-                launch = 1u;
+                if (h20_burst != 0u && live != 0 &&
+                    live->native_case1_cv != 0ull &&
+                    np2k_fresh(c, live->native_case1_cv, 85u) != 0) {
+                    /* 04.77 open-view H20 native lock: keep ctx_mask 100%
+                     * pure stock (IPU-700 Stage 1 + Stage 2 <= 16.67 ms, zero
+                     * NeuPro-S DDR contention). */
+                    live->sp74_h1_vsync_saves++;
+                    if (live->up_lock_valid != 0u &&
+                        np2k_fresh(c, live->up_lock_cv, 150u) == 0) {
+                        live->up_lock_valid = 0u;
+                    }
+                } else {
+                    /* 04.77: outside H20 or H20 tree miss (native_case1_cv
+                     * absent/stale) -> launch 0x1F at full 60 Hz so UPIN
+                     * rescues the occluded person upstream. */
+                    next_mask = mask | 0x10u;
+                    launch = 1u;
+                }
             }
         } else if (mode == 1u && (mask & 0x14u) == 0u) {
             if ((d->h1_hits & 1u) == 0u && (mask & 0x02u) != 0u &&
@@ -1747,6 +1762,22 @@ uint32_t z8p_s2_should_skip(uint64_t frame_ctx)
                            np2k_fresh(c, live->up_eye_cv, 90u) != 0)
                           ? 1u : 0u;
         if (steady != 0u) {
+            live->hz60.h1_ppl_60hz_skips++;
+            live->up_s2_skipped_flag = 1u;
+            return 1u;
+        }
+        /* 04.77 Rule 2 (h20_reacq): H20 full-press just re-acquired a face
+         * emerging from behind a tree (0x1F was launched this frame because
+         * the previous frame was occluded, and UPIN has a fresh human pose).
+         * Skip Stage 2 on this single transition frame so the re-acquisition
+         * frame also stays <= 16.69 ms; the next frame returns to pure-stock
+         * 0x703 with full native sub-pixel Stage 2. */
+        if ((live->hz60.shoot_mode_last >= 0x20bu &&
+             live->hz60.shoot_mode_last < 0x220u) &&
+            (c->np2k_dual.ctx_mask & 0x10u) != 0u &&
+            cnt0 >= 1u && cnt0 <= 10u &&
+            live->up_last_ok_cv != 0ull &&
+            np2k_fresh(c, live->up_last_ok_cv, 90u) != 0) {
             live->hz60.h1_ppl_60hz_skips++;
             live->up_s2_skipped_flag = 1u;
             return 1u;
@@ -2418,8 +2449,13 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
     mode = np2k_get32(result);
 
     /* 04.76: live non-People active records (Bird/Animal/vehicle) must never
-     * be hijacked by the People fusion. */
+     * be hijacked by the People fusion.  04.77: in People mode, a live active
+     * cls != 1 record IS Nikon's active 3D/correlation tracker lock; stamp it
+     * so the same-frame b2_is_idle_bg sub-pass cannot enter Case 2. */
     if (result[8] != 0u && rec[8] == 0u && valid != 0u && cls != 1u) {
+        if (c->np2k_dual.mode_2c94 == 2u) {
+            live->last_case1_live_cv = z8p_read_cv();
+        }
         st->ppl_reject_gate++;
         sk->ppl_rej_mode++;
         return 0;
@@ -2548,6 +2584,13 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
     if (ppl_bg_ok != 0u) {
         uint32_t bridge;
         uint32_t warm_ok, cold_ok, tier = 0u;
+        /* 04.77: during H20 continuous full-press, Nikon's native tracker +
+         * upstream UPIN Buckets 0/1/2/4/5 own 100% of tracking; downstream
+         * Case 2 must never overwrite H20 mode==1 / b2_is_idle_bg buffers. */
+        if (live->hz60.shoot_mode_last >= 0x20bu &&
+            live->hz60.shoot_mode_last < 0x220u) {
+            return 0;
+        }
         /* 04.76 active-frame guard: Nikon calls 0x40DFF66C ~4x per frame;
          * a same-frame idle-bg sub-pass right after a live Case 1 / native
          * IPU-700 / IPU-760 lock must cleanly return 0, never bridge. */

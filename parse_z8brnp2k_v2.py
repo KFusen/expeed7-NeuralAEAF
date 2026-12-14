@@ -359,7 +359,7 @@ def parse(data: bytes) -> dict:
         for name in UP73_FIELDS:
             up73[name] = 0
 
-    # ---- 04.76 SP74 one-shot Stage-2 input snapshot (0x460..0x55F) ----
+    # ---- 04.77 SP74 one-shot Stage-2 input snapshot (0x460..0x55F) ----
     sp74_magic = u32(data, SP74_OFF)
     if sp74_magic == SP74_MAGIC:
         sp74 = {
@@ -383,7 +383,7 @@ def parse(data: bytes) -> dict:
             "bkt_mismatch": 0, "h1_vsync_saves": 0, "buf2": "00" * 208,
         }
 
-    # ---- 04.76 PD74 read-only phase-detect profile snapshot (0x560..0x7DF) -
+    # ---- 04.77 PD74 read-only phase-detect profile snapshot (0x560..0x7DF) -
     pd74_magic = u32(data, PD74_OFF)
     if pd74_magic == PD74_MAGIC:
         centers = []
@@ -730,7 +730,7 @@ def build_selftest(diag: bool = True) -> bytes:
         struct.pack_into("<I", d, UP73_OFF, UP73_MAGIC)
         for i, name in enumerate(UP73_FIELDS):
             struct.pack_into("<I", d, UP73_OFF + 4 + 4 * i, 500 + i)
-        # 04.76 SP74 one-shot Stage-2 snapshot.
+        # 04.77 SP74 one-shot Stage-2 snapshot.
         struct.pack_into("<I", d, SP74_OFF, SP74_MAGIC)
         struct.pack_into("<I", d, SP74_OFF + 0x04, 0x0B)
         struct.pack_into("<Q", d, SP74_OFF + 0x08, 0xA01002000)
@@ -742,7 +742,7 @@ def build_selftest(diag: bool = True) -> bytes:
         struct.pack_into("<I", d, SP74_OFF + 0x2C, 9)
         for i in range(208):
             d[SP74_OFF + 0x30 + i] = i & 0xFF
-        # 04.76 PD74 read-only profile snapshot.
+        # 04.77 PD74 read-only profile snapshot.
         struct.pack_into("<I", d, PD74_OFF, PD74_MAGIC)
         struct.pack_into("<I", d, PD74_OFF + 0x04, 0x0F)
         struct.pack_into("<Q", d, PD74_OFF + 0x08, 0xA037D3000)
