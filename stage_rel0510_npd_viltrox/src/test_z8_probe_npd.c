@@ -160,10 +160,23 @@ void z8p_host_sleep(uint32_t ms)
 /* ------------------------------------------------------------------ */
 #define NPD_CTX_VA_T   0xA03870C80ull
 #define NPD_LENS_VA_T  0xA037D963Cull
+#define NPD_EXIF_VA_T  0xA0456AAD8ull
+#define NPD_AFINFO_VA  0xA037DBA50ull
+#define NPD_AFX10_VA   0xA037DBC00ull
+#define NPD_AFX9_VA    0xA037DBD00ull
+#define NPD_AFROOT_VA  0xA03751398ull
+#define NPD_ROOTOBJ_VA 0xA03752000ull
 #define MOCK_CTX_BYTES 0x8C000u
 
 _Alignas(64) static uint8_t g_ctx[MOCK_CTX_BYTES];
 _Alignas(16) static uint8_t g_lens[8];
+_Alignas(16) static uint8_t g_exif_lens[64];
+_Alignas(16) static uint8_t g_afinfo[64];
+_Alignas(16) static uint8_t g_afx10[128];
+_Alignas(16) static uint8_t g_afx9[16];
+_Alignas(16) static uint8_t g_afroot[8];
+_Alignas(16) static uint8_t g_rootobj[32];
+static int g_mock_lens_id_en;
 static uint64_t g_block_lo, g_block_hi;
 
 const uint8_t *z8p_test_np2k_map(uint64_t va)
@@ -176,6 +189,20 @@ const uint8_t *z8p_test_np2k_map(uint64_t va)
     }
     if (va >= NPD_LENS_VA_T && va < NPD_LENS_VA_T + sizeof(g_lens)) {
         return g_lens + (size_t)(va - NPD_LENS_VA_T);
+    }
+    if (g_mock_lens_id_en) {
+        if (va >= NPD_EXIF_VA_T && va < NPD_EXIF_VA_T + sizeof(g_exif_lens))
+            return g_exif_lens + (size_t)(va - NPD_EXIF_VA_T);
+        if (va >= NPD_AFINFO_VA && va < NPD_AFINFO_VA + sizeof(g_afinfo))
+            return g_afinfo + (size_t)(va - NPD_AFINFO_VA);
+        if (va >= NPD_AFX10_VA && va < NPD_AFX10_VA + sizeof(g_afx10))
+            return g_afx10 + (size_t)(va - NPD_AFX10_VA);
+        if (va >= NPD_AFX9_VA && va < NPD_AFX9_VA + sizeof(g_afx9))
+            return g_afx9 + (size_t)(va - NPD_AFX9_VA);
+        if (va >= NPD_AFROOT_VA && va < NPD_AFROOT_VA + sizeof(g_afroot))
+            return g_afroot + (size_t)(va - NPD_AFROOT_VA);
+        if (va >= NPD_ROOTOBJ_VA && va < NPD_ROOTOBJ_VA + sizeof(g_rootobj))
+            return g_rootobj + (size_t)(va - NPD_ROOTOBJ_VA);
     }
     return NULL;
 }
@@ -344,6 +371,13 @@ static void mock_reset(uint64_t cntfrq)
 
     memset(g_ctx, 0, sizeof(g_ctx));
     memset(g_lens, 0, sizeof(g_lens));
+    memset(g_exif_lens, 0, sizeof(g_exif_lens));
+    memset(g_afinfo, 0, sizeof(g_afinfo));
+    memset(g_afx10, 0, sizeof(g_afx10));
+    memset(g_afx9, 0, sizeof(g_afx9));
+    memset(g_afroot, 0, sizeof(g_afroot));
+    memset(g_rootobj, 0, sizeof(g_rootobj));
+    g_mock_lens_id_en = 0;
     memset(z8p_test_control, 0, sizeof(z8p_test_control));
     memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
     g_block_lo = 0ull;
@@ -587,6 +621,13 @@ static void compute_same_curve_ref(const int32_t *L, const int32_t *R,
     }
     memset(out, 0, sizeof(*out));
     z8_npd_infer_q7_scalar(g_ref_ws.q7, out, &g_ref_ws);
+    z8_npd_apply_support_mask(g_ref_ws.q7, out);
+    for (w = 0; w < 16; w++) {
+        if (out->valid[w] != 0u) {
+            out->disp_single_q8[w] -= 32;
+            out->disp_fused_q8[w] -= 32;
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1144,6 +1185,16 @@ static void check_header_matches_state(const uint8_t *file,
           r32(file, Z8P_NPD_H_ACTIVE_DEADBAND_KEPT) == st->active_deadband_kept &&
           r32(file, Z8P_NPD_H_ACTIVE_CLAMPED_SKIP) == st->active_clamped_skip,
           "hdr active counters mismatch");
+    CHECK(r32(file, Z8P_NPD_H_LENS_PROFILE_ID) == st->lens_profile_id &&
+          r32(file, Z8P_NPD_H_LENS_F_NUM_Q8) == st->lens_f_num_q8 &&
+          r32(file, Z8P_NPD_H_LENS_MOUNT_PROP) == st->lens_mount_prop &&
+          rs32(file, Z8P_NPD_H_LENS_DISP_BIAS_Q8) == st->lens_disp_bias_q8 &&
+          r32(file, Z8P_NPD_H_ACTIVE_SPARSE_REDBOX) ==
+              st->active_sparse_redbox_frames &&
+          r32(file, Z8P_NPD_H_LENS_DETECT_FLAGS) == st->lens_detect_flags &&
+          memcmp(file + Z8P_NPD_H_LENS_MAKE, st->lens_make, 8u) == 0 &&
+          memcmp(file + Z8P_NPD_H_LENS_MODEL, st->lens_model, 48u) == 0,
+          "hdr v3 lens telemetry mismatch");
     if (total == 0ull) {
         CHECK(r32(file, Z8P_NPD_H_INFER_MIN_US) == 0u,
               "hdr empty min");
@@ -1656,6 +1707,196 @@ static void test_active_writeback(void)
     printf("NPD active writeback/linearize/redbox/deadband PASS\n");
 }
 
+/* ------------------------------------------------------------------ */
+/* Test 9: 05.10.00 Viltrox 135/1.8 lens routing, support mask, sparse */
+/* ------------------------------------------------------------------ */
+static void w64(uint8_t *p, uint32_t o, uint64_t v)
+{
+    w32(p, o, (uint32_t)v);
+    w32(p, o + 4u, (uint32_t)(v >> 32));
+}
+
+static void mock_set_lens_id(const char *make, const char *model,
+                             uint16_t f_num_q8, uint32_t mount_2c,
+                             uint16_t prop_44)
+{
+    memset(g_exif_lens, 0, sizeof(g_exif_lens));
+    memset(g_afinfo, 0, sizeof(g_afinfo));
+    memset(g_afx10, 0, sizeof(g_afx10));
+    memset(g_afx9, 0, sizeof(g_afx9));
+    memset(g_afroot, 0, sizeof(g_afroot));
+    memset(g_rootobj, 0, sizeof(g_rootobj));
+    if (make != NULL) {
+        size_t n = strlen(make);
+        if (n > 5u) n = 5u;
+        memcpy(g_exif_lens + 0u, make, n);
+    }
+    if (model != NULL) {
+        size_t n = strlen(model);
+        if (n > 47u) n = 47u;
+        memcpy(g_exif_lens + 6u, model, n);
+    }
+    w64(g_afinfo, 0x28u, NPD_AFX10_VA);
+    w64(g_afinfo, 0x30u, NPD_AFX9_VA);
+    w32(g_afx10, 0x2Cu, mount_2c);
+    w16(g_afx10, 0x44u, prop_44);
+    w16(g_afx9, 0x02u, f_num_q8);
+    w64(g_afroot, 0x00u, NPD_ROOTOBJ_VA);
+    w32(g_rootobj, 0x00u, 0x11223344u);
+    w32(g_rootobj, 0x04u, 0x55667788u);
+    w32(g_rootobj, 0x08u, 0xAABBCCDDu);
+    w32(g_rootobj, 0x0Cu, 0xDEADBEEFu);
+    g_mock_lens_id_en = 1;
+}
+
+static void test_viltrox_lens_and_support_mask(void)
+{
+    z8p_npd_shadow_state_t *st;
+    z8_npd_frame_out_t out, ref_raw;
+    uint32_t i;
+
+    /* 9a: mode==2 support-mask readout blocks lag=14 (-35.8 px) edge peak */
+    {
+        uint8_t q7[16][4][65];
+        memset(q7, 0, sizeof(q7));
+        memset(&out, 0, sizeof(out));
+        for (i = 22u; i <= 42u; i++) {
+            q7[0][2][i] = 127u;
+            q7[0][3][i] = 127u;
+        }
+        /* Fake zero-pad void peak at lag=14 (q=240) + true peak at lag=32 (200) */
+        out.score_single[0][14] = 240u;
+        out.score_single[0][32] = 200u;
+        out.score_fused[0][14] = 240u;
+        out.score_fused[0][32] = 200u;
+        out.valid[0] = 220u;
+        out.quality[0] = 230u;
+        CHECK(z8_npd_readout_q8(out.score_fused[0]) < -8000,
+              "raw readout should see lag=14 (-36px) got %d",
+              z8_npd_readout_q8(out.score_fused[0]));
+        z8_npd_apply_support_mask(q7, &out);
+        CHECK(out.valid[0] == 220u &&
+              iabs32(out.disp_fused_q8[0]) <= 32 &&
+              iabs32(out.disp_single_q8[0]) <= 32,
+              "support mask failed disp_f=%d disp_s=%d",
+              out.disp_fused_q8[0], out.disp_single_q8[0]);
+
+        /* 9b: severely disjoint L=[3..23] vs R_rev=[41..61] -> rejected! */
+        memset(q7[1], 0, sizeof(q7[1]));
+        for (i = 3u; i <= 23u; i++) q7[1][2][i] = 127u;
+        for (i = 41u; i <= 61u; i++) q7[1][3][i] = 127u;
+        out.score_fused[1][34] = 235u;
+        out.valid[1] = 210u;
+        out.quality[1] = 235u;
+        z8_npd_apply_support_mask(q7, &out);
+        CHECK(out.valid[1] == 0u && out.quality[1] == 0u &&
+              out.disp_fused_q8[1] == 0,
+              "disjoint mode=2 guard failed valid=%u q=%u",
+              out.valid[1], out.quality[1]);
+    }
+
+    /* Compute uncalibrated raw ref for bias verification */
+    for (i = 0u; i < 16u; i++)
+        z8_npd_normalize_window(g_good_L, g_good_R, g_ref_ws.q7[i]);
+    memset(&ref_raw, 0, sizeof(ref_raw));
+    z8_npd_infer_q7_scalar(g_ref_ws.q7, &ref_raw, &g_ref_ws);
+    z8_npd_apply_support_mask(g_ref_ws.q7, &ref_raw);
+
+    /* 9c-1: Viltrox AF 135/1.8 LAB Z auto-detection -> Profile 1 (-48 Q8) */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+    mock_setup_layout(g_good_L, g_good_R, ref_raw.disp_fused_q8[0] + 400, 0u);
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->lens_profile_id == Z8P_NPD_LENS_PROF_VILTROX_135 &&
+          st->lens_disp_bias_q8 == -48 &&
+          st->lens_f_num_q8 == 0x01CDu &&
+          st->lens_mount_prop == (1u | (135u << 16)) &&
+          st->lens_root_sig[0] == 0x11223344u &&
+          (st->lens_detect_flags & (Z8P_NPD_LDET_EXIF_MODEL |
+           Z8P_NPD_LDET_AF_FNUM | Z8P_NPD_LDET_Z_ROOT |
+           Z8P_NPD_LDET_AF_X10)) == (Z8P_NPD_LDET_EXIF_MODEL |
+           Z8P_NPD_LDET_AF_FNUM | Z8P_NPD_LDET_Z_ROOT |
+           Z8P_NPD_LDET_AF_X10) &&
+          strcmp((const char *)st->lens_model,
+                 "Viltrox AF 135/1.8 LAB Z") == 0 &&
+          rs32(rec_at(g_layout_k[0]), 0x3B4u) == ref_raw.disp_fused_q8[0] - 48,
+          "viltrox 135 routing failed prof=%u bias=%d f=%#x disp=%d/%d",
+          st->lens_profile_id, st->lens_disp_bias_q8, st->lens_f_num_q8,
+          rs32(rec_at(g_layout_k[0]), 0x3B4u), ref_raw.disp_fused_q8[0] - 48);
+
+    /* 9c-2: NIKKOR Z 24-70mm f/2.8 S -> Profile 0 (-32 Q8) */
+    mock_reset(24000000ull);
+    mock_set_lens_id("NIKON", "NIKKOR Z 24-70mm f/2.8 S", 0x02D4u, 1u, 70u);
+    mock_setup_layout(g_good_L, g_good_R, ref_raw.disp_fused_q8[0] + 400, 0u);
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->lens_profile_id == Z8P_NPD_LENS_PROF_NIKKOR &&
+          st->lens_disp_bias_q8 == -32 &&
+          strcmp((const char *)st->lens_make, "NIKON") == 0 &&
+          rs32(rec_at(g_layout_k[0]), 0x3B4u) == ref_raw.disp_fused_q8[0] - 32,
+          "nikkor routing failed prof=%u bias=%d make=%s",
+          st->lens_profile_id, st->lens_disp_bias_q8,
+          (const char *)st->lens_make);
+
+    /* 9c-3: Empty EXIF + F_Q8=0x1CD (f/1.8) -> Profile 2 (-48 Q8) fallback */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "", 0x01CDu, 1u, 135u);
+    mock_setup_layout(g_good_L, g_good_R, ref_raw.disp_fused_q8[0] + 400, 0u);
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->lens_profile_id == Z8P_NPD_LENS_PROF_3RDPARTY_FAST &&
+          st->lens_disp_bias_q8 == -48,
+          "f/1.8 empty-EXIF fallback failed prof=%u bias=%d",
+          st->lens_profile_id, st->lens_disp_bias_q8);
+
+    /* 9d: Shallow-DOF sparse red-box rescue (14 gated + 2 agreeing wins) */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+    mock_setup_layout(NULL, NULL, 0x3E700, 3u);
+    set_rec_curve(g_layout_k[5], g_good_L, g_good_R);
+    set_rec_curve(g_layout_k[6], g_good_L, g_good_R);
+    for (i = 0u; i < 16u; i++) {
+        uint32_t gr = (g_cell_row[i] + 3u) * 29u + g_cell_col[i];
+        w32(rec_at(g_layout_k[i]), 0x004u, 0u);
+        w32(rec_at(g_layout_k[i]), 0x028u, 0u);
+        w16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * gr, 3u);
+        mock_grid_e(gr, 0x000Fu);
+    }
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    {
+        uint32_t g5 = (g_cell_row[5] + 3u) * 29u + g_cell_col[5];
+        uint32_t g0 = (g_cell_row[0] + 3u) * 29u + g_cell_col[0];
+        CHECK(st->active_sparse_redbox_frames == 1u &&
+              st->active_redbox_frames == 1u &&
+              st->active_redbox_wins == 2u &&
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g5) < 3u &&
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0) == 3u,
+              "viltrox sparse redbox failed sp=%u rb=%u wins=%u D5=%u D0=%u",
+              st->active_sparse_redbox_frames, st->active_redbox_frames,
+              st->active_redbox_wins,
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g5),
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0));
+    }
+
+    /* Same 14-gated sparse red-box on NIKKOR Profile 0 -> NOT rescued */
+    mock_reset(24000000ull);
+    mock_set_lens_id("NIKON", "NIKKOR Z 24-70mm f/2.8 S", 0x02D4u, 1u, 70u);
+    mock_setup_layout(NULL, NULL, 0x3E700, 3u);
+    set_rec_curve(g_layout_k[5], g_good_L, g_good_R);
+    set_rec_curve(g_layout_k[6], g_good_L, g_good_R);
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->active_sparse_redbox_frames == 0u &&
+          st->active_redbox_frames == 0u &&
+          st->active_redbox_wins == 0u,
+          "nikkor should not trigger sparse redbox sp=%u rb=%u",
+          st->active_sparse_redbox_frames, st->active_redbox_frames);
+
+    printf("NPD 05.10 Viltrox lens routing / support-mask / sparse-redbox PASS\n");
+}
+
 int main(int argc, char **argv)
 {
     const char *parity_path;
@@ -1676,9 +1917,10 @@ int main(int argc, char **argv)
         test_ring_flush_layout();
         test_aperture_rejection();
         test_active_writeback();
+        test_viltrox_lens_and_support_mask();
         test_parser_showcase();
     }
-    printf("R0500 NPD active PASS checks=%d failures=%d\n",
+    printf("R0510 NPD viltrox PASS checks=%d failures=%d\n",
            g_checks, g_failures);
     return (g_failures == 0) ? 0 : 1;
 }

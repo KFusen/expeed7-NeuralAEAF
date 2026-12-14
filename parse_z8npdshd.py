@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Decode Nikon Z8 C 4.85 `Z8NPDSHD.BIN` (NSH1) live Neural PDAF shadow file.
+"""Decode Nikon Z8 C 4.85 / C 5.10 `Z8NPDSHD.BIN` (NSH1) Neural PDAF shadow file.
 
 Layout (little endian, exactly 62,472 bytes):
-  1,024 B  scorecard header (magic "NSH1", version 1 or 2; version 2 adds
-           eight Active Neural PDAF u32 counters at 0x220..0x23C)
+  1,024 B  scorecard header (magic "NSH1", version 1, 2 or 3; version 2 adds
+           eight Active Neural PDAF u32 counters at 0x220..0x23C; version 3
+           adds lens identification/calibration telemetry at 0x240..0x29F)
  61,440 B  320-slot frame ring (320 x 192 B = 64 B summary + 16 x 8 B tuples)
       8 B  footer ("END5" + CRC32 over bytes [0:62468])
 
@@ -35,7 +36,7 @@ CRC_LEN = CRC_OFF
 MAGIC = b"NSH1"
 END_MAGIC = b"END5"
 FRAME_MAGIC = b"SH85"
-VALID_VERSIONS = (1, 2)
+VALID_VERSIONS = (1, 2, 3)
 
 # Header field offsets (must match z8_probe_npd.h).
 OFF_H_MAGIC = 0x000
@@ -95,6 +96,21 @@ OFF_H_ACTIVE_DEADBAND_KEPT = 0x238
 OFF_H_ACTIVE_CLAMPED_SKIP = 0x23C
 OFF_H_RESERVED_V1 = 0x220
 OFF_H_RESERVED_V2 = 0x240
+OFF_H_LENS_PROFILE_ID = 0x240      # u32 (0=NIKKOR/Default, 1=Viltrox 135/1.8, 2=3rd-Party Fast)
+OFF_H_LENS_F_NUM_Q8 = 0x244        # u32 live aperture F_Q8 (e.g. 0x1CD = f/1.8)
+OFF_H_LENS_MOUNT_PROP = 0x248      # u32 mount2c | (prop44 << 16)
+OFF_H_LENS_DISP_BIAS_Q8 = 0x24C    # s32 active per-lens disp bias in Q8
+OFF_H_LENS_ROOT_SIG = 0x250        # u32[4] Z-mount lens root header
+OFF_H_ACTIVE_SPARSE_REDBOX = 0x260 # u32 shallow-DOF sparse red-box rescues
+OFF_H_LENS_DETECT_FLAGS = 0x264    # u32 detect bitmask
+OFF_H_LENS_MAKE = 0x268            # char[8] EXIF LensMake
+OFF_H_LENS_MODEL = 0x270           # char[48] EXIF LensModel
+OFF_H_RESERVED_V3 = 0x2A0
+LENS_PROFILE_NAMES = {
+    0: "NIKKOR/Default",
+    1: "Viltrox AF 135/1.8 LAB Z",
+    2: "3rd-Party Fast Prime",
+}
 
 INFER_HIST_LABELS = [
     "0-100us", "100-200", "200-300", "300-400", "400-500", "500-600",
@@ -162,8 +178,12 @@ def decode(data: bytes) -> dict:
         errors.append(f"writes {hdr['writes']} < 1")
     if hdr["cntfrq"] == 0:
         errors.append("cntfrq == 0")
-    reserved_off = (OFF_H_RESERVED_V2 if hdr["version"] >= 2
-                    else OFF_H_RESERVED_V1)
+    if hdr["version"] >= 3:
+        reserved_off = OFF_H_RESERVED_V3
+    elif hdr["version"] >= 2:
+        reserved_off = OFF_H_RESERVED_V2
+    else:
+        reserved_off = OFF_H_RESERVED_V1
     if any(data[reserved_off:RING_OFF]):
         # reserved bytes may be touched only by future versions; flag non-zero
         errors.append("header reserved bytes non-zero")
@@ -237,6 +257,36 @@ def decode(data: bytes) -> dict:
         key: u32(data, off) if hdr["version"] >= 2 else 0
         for key, off in active_offs.items()
     }
+    hdr["active"]["sparse_redbox_frames"] = (
+        u32(data, OFF_H_ACTIVE_SPARSE_REDBOX) if hdr["version"] >= 3 else 0)
+
+    if hdr["version"] >= 3:
+        hdr["lens"] = {
+            "profile_id": u32(data, OFF_H_LENS_PROFILE_ID),
+            "f_num_q8": u32(data, OFF_H_LENS_F_NUM_Q8),
+            "f_num": u32(data, OFF_H_LENS_F_NUM_Q8) / 256.0,
+            "mount_prop": u32(data, OFF_H_LENS_MOUNT_PROP),
+            "disp_bias_q8": s32(u32(data, OFF_H_LENS_DISP_BIAS_Q8)),
+            "root_sig": list(
+                struct.unpack_from("<4I", data, OFF_H_LENS_ROOT_SIG)),
+            "detect_flags": u32(data, OFF_H_LENS_DETECT_FLAGS),
+            "make": need(OFF_H_LENS_MAKE, 8).split(b"\0", 1)[0].decode(
+                "ascii", "ignore"),
+            "model": need(OFF_H_LENS_MODEL, 48).split(b"\0", 1)[0].decode(
+                "ascii", "ignore"),
+        }
+    else:
+        hdr["lens"] = {
+            "profile_id": 0,
+            "f_num_q8": 0,
+            "f_num": 0.0,
+            "mount_prop": 0,
+            "disp_bias_q8": 0,
+            "root_sig": [0, 0, 0, 0],
+            "detect_flags": 0,
+            "make": "",
+            "model": "",
+        }
 
     footer_magic = need(FOOTER_OFF, 4)
     stored_crc = u32(data, CRC_OFF)
@@ -287,6 +337,7 @@ def decode(data: bytes) -> dict:
             "bimodal": bool(rec["flags"] & 1),
             "redbox": bool(rec["flags"] & 2),
             "h20_burst": bool(rec["flags"] & 4),
+            "sparse_redbox": bool(rec["flags"] & 8),
         }
         for wi in range(WIN_TUPLES):
             to = FRAME_SUMMARY + wi * WIN_TUPLE_BYTES
@@ -437,7 +488,21 @@ def print_report(path: pathlib.Path, rep: dict) -> None:
               f"redbox_frames={a['redbox_frames']} "
               f"redbox_wins={a['redbox_wins']} "
               f"deadband_kept={a['deadband_kept']} "
-              f"clamped_skip={a['clamped_skip']}")
+              f"clamped_skip={a['clamped_skip']} "
+              f"sparse_redbox={a.get('sparse_redbox_frames', 0)}")
+    if h["version"] >= 3:
+        ln = h["lens"]
+        pid = ln["profile_id"]
+        sig = ",".join(f"0x{v:08x}" for v in ln["root_sig"])
+        print(f"Lens: profile_id={pid} "
+              f"({LENS_PROFILE_NAMES.get(pid, 'unknown')}) "
+              f"model={ln['model']!r} make={ln['make']!r} "
+              f"f_num={ln['f_num']:.2f} "
+              f"disp_bias_q8={ln['disp_bias_q8']} "
+              f"({ln['disp_bias_q8'] / 256.0:+.4f}px) "
+              f"detect_flags=0x{ln['detect_flags']:08x} "
+              f"mount_prop=0x{ln['mount_prop']:08x} "
+              f"root_sig=[{sig}]")
 
     recs = rep["ring_records"]
     if recs:
@@ -461,7 +526,8 @@ def print_report(path: pathlib.Path, rep: dict) -> None:
                   f"flags=0x{fl:02x}"
                   f"{'(B)' if fl & 1 else ''}"
                   f"{'(R)' if fl & 2 else ''}"
-                  f"{'(H20)' if fl & 4 else ''}")
+                  f"{'(H20)' if fl & 4 else ''}"
+                  f"{'(SR)' if fl & 8 else ''}")
             print("    win: " + " ".join(
                 f"{w['index']}:m{w['mode']}/D{w['state_D']}"
                 f"{'G' if w['gated'] else ''} q{w['nn_qual']} v{w['nn_valid']} "

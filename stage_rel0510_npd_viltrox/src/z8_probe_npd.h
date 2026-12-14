@@ -66,7 +66,7 @@
 #define Z8P_NPD_SHADOW_MAGIC             0x3148534Eu /* "NSH1" */
 #define Z8P_NPD_SHADOW_END_MAGIC         0x35444E45u /* "END5" */
 #define Z8P_NPD_SHADOW_FRAME_MAGIC       0x35384853u /* "SH85" */
-#define Z8P_NPD_SHADOW_VERSION           2u
+#define Z8P_NPD_SHADOW_VERSION           3u
 
 /* Private 80 KiB RW window offsets. */
 #define Z8P_NPD_WS_OFF                   0x00000u
@@ -142,7 +142,27 @@
 #define Z8P_NPD_H_ACTIVE_REDBOX_WINS     0x234u
 #define Z8P_NPD_H_ACTIVE_DEADBAND_KEPT   0x238u
 #define Z8P_NPD_H_ACTIVE_CLAMPED_SKIP    0x23Cu
-#define Z8P_NPD_H_RESERVED               0x240u /* ..0x3FF zero           */
+/* 05.10.00 Live multi-lens identification & third-party calibration telemetry */
+#define Z8P_NPD_H_LENS_PROFILE_ID        0x240u /* u32 profile enum       */
+#define Z8P_NPD_H_LENS_F_NUM_Q8          0x244u /* u32 live aperture Q8   */
+#define Z8P_NPD_H_LENS_MOUNT_PROP        0x248u /* u32 mount2c | prop44<<16 */
+#define Z8P_NPD_H_LENS_DISP_BIAS_Q8      0x24Cu /* s32 active bias Q8     */
+#define Z8P_NPD_H_LENS_ROOT_SIG          0x250u /* u32[4] Z-mount root    */
+#define Z8P_NPD_H_ACTIVE_SPARSE_REDBOX   0x260u /* u32 sparse rescues     */
+#define Z8P_NPD_H_LENS_DETECT_FLAGS      0x264u /* u32 source bitmask     */
+#define Z8P_NPD_H_LENS_MAKE              0x268u /* char[8] EXIF LensMake  */
+#define Z8P_NPD_H_LENS_MODEL             0x270u /* char[48] EXIF LensModel */
+#define Z8P_NPD_H_RESERVED               0x2A0u /* ..0x3FF zero           */
+
+#define Z8P_NPD_LENS_PROF_NIKKOR         0u
+#define Z8P_NPD_LENS_PROF_VILTROX_135    1u
+#define Z8P_NPD_LENS_PROF_3RDPARTY_FAST  2u
+
+#define Z8P_NPD_LDET_EXIF_MODEL          0x01u
+#define Z8P_NPD_LDET_EXIF_MAKE           0x02u
+#define Z8P_NPD_LDET_AF_FNUM             0x04u
+#define Z8P_NPD_LDET_Z_ROOT              0x08u
+#define Z8P_NPD_LDET_AF_X10              0x10u
 
 /* 64 B frame summary offsets (little endian). */
 #define Z8P_NPD_FR_MAGIC                 0x00u
@@ -168,6 +188,7 @@
 #define Z8P_NPD_FR_FLAG_BIMODAL          0x01u
 #define Z8P_NPD_FR_FLAG_REDBOX           0x02u
 #define Z8P_NPD_FR_FLAG_H20_BURST        0x04u
+#define Z8P_NPD_FR_FLAG_SPARSE_REDBOX    0x08u
 
 /* 8 B per-window tuple offsets. */
 #define Z8P_NPD_WT_MODE_D                0u /* u8 (mode<<4)|(state_D&0xF) */
@@ -201,6 +222,10 @@
 #define Z8P_NPD_LIN_TBL_VA        0xA037D2FD0ull
 #define Z8P_NPD_LENS_POS_VA       0xA037D963Cull
 #define Z8P_NPD_LENS_TGT_VA       0xA037D9640ull
+#define Z8P_NPD_EXIF_LENS_MAKE_VA  0xA0456AAD8ull
+#define Z8P_NPD_EXIF_LENS_MODEL_VA 0xA0456AADEull
+#define Z8P_NPD_AF_LENS_INFO_VA    0xA037DBA50ull
+#define Z8P_NPD_AF_LENS_ROOT_VA    0xA03751398ull
 #define Z8P_NPD_INVALID_DISPARITY 0x3E700
 
 #define Z8P_NPD_STATE_MAGIC 0x5353504Eu /* "NPSS" */
@@ -283,7 +308,15 @@ typedef struct z8p_npd_shadow_state {
     uint32_t active_redbox_wins;
     uint32_t active_deadband_kept;
     uint32_t active_clamped_skip;
-    uint32_t reserved[4];
+    uint32_t active_sparse_redbox_frames;
+    uint32_t lens_profile_id;
+    uint32_t lens_f_num_q8;
+    uint32_t lens_mount_prop;
+    int32_t  lens_disp_bias_q8;
+    uint32_t lens_detect_flags;
+    uint32_t lens_root_sig[4];
+    uint8_t  lens_make[8];
+    uint8_t  lens_model[48];
 } z8p_npd_shadow_state_t;
 
 _Static_assert(sizeof(z8p_npd_shadow_state_t) <= 1024u,

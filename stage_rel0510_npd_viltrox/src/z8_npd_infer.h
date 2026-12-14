@@ -108,6 +108,12 @@ void z8_npd_normalize_window_into(const int32_t L[65], const int32_t R[65],
  * NEON object so z8_probe_npd.c remains 100% division-free). */
 int32_t z8_npd_nikon_linearize(int32_t raw_c0, uint32_t w2_4e, int32_t c_lin);
 
+/* 05.10.00 mode==2 non-zero support-mask readout & disjoint-support guard
+ * (implemented in NEON/scalar inference objects so z8_probe_npd.c stays
+ * 100% division-free while eliminating zero-pad edge peak hallucinations). */
+void z8_npd_apply_support_mask(const uint8_t q7[16][4][65],
+                               z8_npd_frame_out_t *out);
+
 /* ------------------------------------------------------------------ */
 /* Shared exact integer helpers (static inline, single definition)     */
 /* ------------------------------------------------------------------ */
@@ -283,6 +289,100 @@ static inline int32_t z8_npd_readout_q8(const uint8_t score[65])
         iso = (num + (W >> 1)) / W;
     }
     return (int32_t)(2 * iso - 16384);
+}
+
+/* Support-masked 5-tap nonnegative quadratic centroid readout -> disp_q8.
+ * Restricts peak selection and 5-tap weights strictly to lags where
+ * (maskL[l] | maskR[l]) != 0, preventing mode==2 zero-padded edge/void peaks
+ * (e.g., lag 14 = -35.8 px outside [22..42]).  Bit-identical to
+ * z8_npd_readout_q8 whenever all 65 lags are non-zero. */
+static inline int32_t z8_npd_readout_masked_q8(const uint8_t score[65],
+                                               const uint8_t maskL[65],
+                                               const uint8_t maskR[65])
+{
+    int i0 = -1;
+    uint8_t best = 0;
+    for (int l = 0; l < 65; l++) {
+        if ((maskL[l] | maskR[l]) == 0u) continue;
+        if (i0 < 0 || score[l] > best) {
+            best = score[l];
+            i0 = l;
+        }
+    }
+    if (i0 < 0) return z8_npd_readout_q8(score);
+    if (i0 < 1) i0 = 1;
+    if (i0 > 63) i0 = 63;
+
+    int idx[5];
+    int vals[5];
+    for (int k = 0; k < 5; k++) {
+        int j = i0 + (k - 2);
+        if (j < 0) j = 0;
+        if (j > 64) j = 64;
+        idx[k] = j;
+        vals[k] = ((maskL[j] | maskR[j]) != 0u) ? (int)score[j] : 0;
+    }
+    int smin = vals[0];
+    for (int k = 1; k < 5; k++) {
+        if (vals[k] < smin) smin = vals[k];
+    }
+    int64_t w2[5];
+    int64_t W = 0;
+    for (int k = 0; k < 5; k++) {
+        int d = vals[k] - smin;
+        w2[k] = (int64_t)d * (int64_t)d;
+        W += w2[k];
+    }
+    int64_t iso;
+    if (W == 0) {
+        iso = (int64_t)i0 * 256;
+    } else {
+        int64_t num = 0;
+        for (int k = 0; k < 5; k++) {
+            num += w2[k] * (int64_t)idx[k] * 256;
+        }
+        iso = (num + (W >> 1)) / W;
+    }
+    return (int32_t)(2 * iso - 16384);
+}
+
+static inline void z8_npd_apply_support_mask_impl(const uint8_t q7[16][4][65],
+                                                  z8_npd_frame_out_t *out)
+{
+    for (int w = 0; w < 16; w++) {
+        int l0 = 65, l1 = -1, r0 = 65, r1 = -1;
+        int n_zero = 0;
+        for (int l = 0; l < 65; l++) {
+            uint8_t ml = q7[w][2][l];
+            uint8_t mr = q7[w][3][l];
+            if (ml != 0u) {
+                if (l < l0) l0 = l;
+                l1 = l;
+            }
+            if (mr != 0u) {
+                if (l < r0) r0 = l;
+                r1 = l;
+            }
+            if ((ml | mr) == 0u) n_zero++;
+        }
+        /* Full 65-lag curve (mode 0/4) or empty curve: nothing to mask. */
+        if (n_zero == 0 || l1 < 0 || r1 < 0) continue;
+
+        /* Severely disjoint mode==2 L/R_rev support (>7 lag gap, vs real clean
+         * worst-case 4 lag gap): binocular match is physically impossible. */
+        if (l0 > r1 + 7 || r0 > l1 + 7) {
+            out->valid[w] = 0u;
+            out->quality[w] = 0u;
+            out->disp_single_q8[w] = 0;
+            out->disp_fused_q8[w] = 0;
+            continue;
+        }
+
+        out->disp_single_q8[w] = z8_npd_readout_masked_q8(
+            out->score_single[w], q7[w][2], q7[w][3]);
+        out->disp_fused_q8[w] = z8_npd_readout_masked_q8(
+            out->score_fused[w], q7[w][2], q7[w][3]);
+    }
 }
 
 /* Stage B: quality-weighted global consensus + 3x3 spatial fusion + valid

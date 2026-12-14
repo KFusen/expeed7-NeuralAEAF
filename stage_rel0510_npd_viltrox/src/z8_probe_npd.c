@@ -135,9 +135,41 @@ typedef struct npd_fs {
     uint32_t active_redbox_wins;
     uint32_t active_deadband_kept;
     uint32_t active_clamped_skip;
+    uint32_t active_sparse_redbox_frames;
     uint32_t flags;
     uint32_t af_period_us;
 } npd_fs_t;
+
+typedef struct npd_lens_profile {
+    uint32_t profile_id;
+    int32_t  disp_bias_q8;
+    uint8_t  sparse_enabled;
+    uint8_t  sparse_min_gated;
+    uint8_t  sparse_min_wins;
+    uint8_t  sparse_min_q;
+    int32_t  sparse_max_spread_q8;
+} npd_lens_profile_t;
+
+typedef struct npd_lens_obs {
+    uint32_t profile_id;
+    uint32_t f_num_q8;
+    uint32_t mount_prop;
+    int32_t  disp_bias_q8;
+    uint32_t detect_flags;
+    uint32_t root_sig[4];
+    uint8_t  make[8];
+    uint8_t  model[48];
+    const npd_lens_profile_t *prof;
+} npd_lens_obs_t;
+
+static const npd_lens_profile_t npd_lens_profiles[3] = {
+    /* 0: NIKKOR Z / Default (-0.125 px calibrated center, standard 4-win redbox) */
+    { Z8P_NPD_LENS_PROF_NIKKOR,        -32, 0u, 16u, 4u, 180u, 512 },
+    /* 1: Viltrox AF 135/1.8 LAB Z (-0.188 px center + shallow-DOF sparse rescue) */
+    { Z8P_NPD_LENS_PROF_VILTROX_135,   -48, 1u, 10u, 2u, 190u, 512 },
+    /* 2: Third-Party Fast Prime (-0.188 px center + strict sparse rescue) */
+    { Z8P_NPD_LENS_PROF_3RDPARTY_FAST, -48, 1u, 10u, 2u, 195u, 384 },
+};
 
 static inline void npd_dmb(void)
 {
@@ -148,18 +180,42 @@ static inline void npd_dmb(void)
 #endif
 }
 
-__attribute__((noinline))
+__attribute__((noinline, optimize("no-tree-loop-distribute-patterns")))
 static void npd_memzero(void *dst, uint32_t n)
 {
     uint8_t *p = (uint8_t *)dst;
+    if ((((uintptr_t)p & 7u) == 0u) && (n >= 8u)) {
+        uint64_t *p64 = (uint64_t *)(void *)p;
+        uint32_t nw = n >> 3;
+        while (nw-- != 0u) *p64++ = 0ull;
+        p = (uint8_t *)p64;
+        n &= 7u;
+    }
     while (n-- != 0u) *p++ = 0u;
 }
 
-__attribute__((noinline))
+__attribute__((noinline, optimize("no-tree-loop-distribute-patterns")))
 static void npd_memcpy(void *dst, const void *src, uint32_t n)
 {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
+    if (((((uintptr_t)d | (uintptr_t)s) & 7u) == 0u) && (n >= 8u)) {
+        uint64_t *d64 = (uint64_t *)(void *)d;
+        const uint64_t *s64 = (const uint64_t *)(const void *)s;
+        uint32_t nw = n >> 3;
+        while (nw-- != 0u) *d64++ = *s64++;
+        d = (uint8_t *)d64;
+        s = (const uint8_t *)s64;
+        n &= 7u;
+    } else if (((((uintptr_t)d | (uintptr_t)s) & 3u) == 0u) && (n >= 4u)) {
+        uint32_t *d32 = (uint32_t *)(void *)d;
+        const uint32_t *s32 = (const uint32_t *)(const void *)s;
+        uint32_t nw = n >> 2;
+        while (nw-- != 0u) *d32++ = *s32++;
+        d = (uint8_t *)d32;
+        s = (const uint8_t *)s32;
+        n &= 3u;
+    }
     while (n-- != 0u) *d++ = *s++;
 }
 
@@ -268,7 +324,7 @@ static int npd_ram_ok2(uint64_t p, uint32_t n)
     return npd_ram_ok_m(p, n, 1ull);
 }
 
-__attribute__((noinline))
+__attribute__((noinline, optimize("no-tree-loop-distribute-patterns")))
 static int npd_cp_m(uint8_t *d, uint64_t va, uint32_t n, uint64_t mask)
 {
     const uint8_t *s;
@@ -283,6 +339,23 @@ static int npd_cp_m(uint8_t *d, uint64_t va, uint32_t n, uint64_t mask)
 #else
     s = (const uint8_t *)(uintptr_t)va;
 #endif
+    if (((((uintptr_t)d | (uintptr_t)s) & 7u) == 0u) && (n >= 8u)) {
+        uint64_t *d64 = (uint64_t *)(void *)d;
+        const uint64_t *s64 = (const uint64_t *)(const void *)s;
+        uint32_t nw = n >> 3;
+        for (i = 0u; i < nw; i++) d64[i] = s64[i];
+        d = (uint8_t *)(d64 + nw);
+        s = (const uint8_t *)(s64 + nw);
+        n &= 7u;
+    } else if (((((uintptr_t)d | (uintptr_t)s) & 3u) == 0u) && (n >= 4u)) {
+        uint32_t *d32 = (uint32_t *)(void *)d;
+        const uint32_t *s32 = (const uint32_t *)(const void *)s;
+        uint32_t nw = n >> 2;
+        for (i = 0u; i < nw; i++) d32[i] = s32[i];
+        d = (uint8_t *)(d32 + nw);
+        s = (const uint8_t *)(s32 + nw);
+        n &= 3u;
+    }
     for (i = 0u; i < n; i++) d[i] = s[i];
     return 1;
 }
@@ -290,6 +363,17 @@ static int npd_cp_m(uint8_t *d, uint64_t va, uint32_t n, uint64_t mask)
 static int npd_cp(uint8_t *d, uint64_t va, uint32_t n)
 {
     return npd_cp_m(d, va, n, 3ull);
+}
+
+static int npd_ld64(uint64_t va, uint64_t *out)
+{
+    uint8_t b[8];
+    if (npd_cp_m(b, va, 8u, 7ull) == 0) return 0;
+    *out = (uint64_t)b[0] | ((uint64_t)b[1] << 8) |
+           ((uint64_t)b[2] << 16) | ((uint64_t)b[3] << 24) |
+           ((uint64_t)b[4] << 32) | ((uint64_t)b[5] << 40) |
+           ((uint64_t)b[6] << 48) | ((uint64_t)b[7] << 56);
+    return 1;
 }
 
 static int npd_ld16(uint64_t va, uint16_t *out)
@@ -684,10 +768,141 @@ static uint32_t npd_mode_class(uint32_t sm)
 }
 
 /* ------------------------------------------------------------------ */
+/* 05.10.00 Live multi-lens identification & profile routing          */
+/* ------------------------------------------------------------------ */
+static uint8_t npd_ascii_lower(uint8_t c)
+{
+    if (c >= (uint8_t)'A' && c <= (uint8_t)'Z') return (uint8_t)(c + 32u);
+    return c;
+}
+
+static int npd_str_has_ci(const uint8_t *hay, uint32_t hay_max,
+                          const char *needle)
+{
+    uint32_t i, j;
+    if (needle[0] == '\0') return 0;
+    for (i = 0u; i < hay_max && hay[i] != 0u; i++) {
+        for (j = 0u; needle[j] != '\0'; j++) {
+            if (i + j >= hay_max || hay[i + j] == 0u) return 0;
+            if (npd_ascii_lower(hay[i + j]) !=
+                npd_ascii_lower((uint8_t)needle[j])) break;
+        }
+        if (needle[j] == '\0') return 1;
+    }
+    return 0;
+}
+
+static void npd_sanitize_ascii(uint8_t *buf, uint32_t cap)
+{
+    uint32_t i;
+    int nul_seen = 0;
+    if (cap == 0u) return;
+    for (i = 0u; i < cap - 1u; i++) {
+        if (nul_seen != 0 || buf[i] == 0u) {
+            nul_seen = 1;
+            buf[i] = 0u;
+        } else if (buf[i] < 0x20u || buf[i] > 0x7Eu) {
+            nul_seen = 1;
+            buf[i] = 0u;
+        }
+    }
+    buf[cap - 1u] = 0u;
+}
+
+/* Read live EXIF LensMake/LensModel + AF aperture F_Q8 + Z-mount lens root
+ * (all byte-verified in C 3.11 eg311.bin, strictly aperture-checked). */
+static void npd_detect_lens(npd_lens_obs_t *obs)
+{
+    uint64_t p_x10 = 0ull, p_x9 = 0ull, p_root = 0ull;
+    uint32_t pid = Z8P_NPD_LENS_PROF_NIKKOR;
+    int is_nikkor = 0;
+
+    npd_memzero(obs, (uint32_t)sizeof(*obs));
+
+    if (npd_cp_m(obs->make, Z8P_NPD_EXIF_LENS_MAKE_VA, 6u, 0ull) != 0) {
+        npd_sanitize_ascii(obs->make, 8u);
+        if (obs->make[0] != 0u) obs->detect_flags |= Z8P_NPD_LDET_EXIF_MAKE;
+    }
+    if (npd_cp_m(obs->model, Z8P_NPD_EXIF_LENS_MODEL_VA, 47u, 0ull) != 0) {
+        npd_sanitize_ascii(obs->model, 48u);
+        if (obs->model[0] != 0u) obs->detect_flags |= Z8P_NPD_LDET_EXIF_MODEL;
+    }
+
+    if (npd_ld64(Z8P_NPD_AF_LENS_INFO_VA + 0x28ull, &p_x10) != 0 &&
+        p_x10 != 0ull) {
+        uint32_t m2c = 0u;
+        uint16_t p44 = 0u;
+        if (npd_ld32(p_x10 + 0x2Cull, &m2c) != 0 &&
+            npd_ld16(p_x10 + 0x44ull, &p44) != 0) {
+            obs->mount_prop = (m2c & 0xFFFFu) | ((uint32_t)p44 << 16);
+            obs->detect_flags |= Z8P_NPD_LDET_AF_X10;
+        }
+    }
+    if (npd_ld64(Z8P_NPD_AF_LENS_INFO_VA + 0x30ull, &p_x9) != 0 &&
+        p_x9 != 0ull) {
+        uint16_t fq8 = 0u;
+        if (npd_ld16(p_x9 + 0x02ull, &fq8) != 0) {
+            obs->f_num_q8 = (uint32_t)fq8;
+            obs->detect_flags |= Z8P_NPD_LDET_AF_FNUM;
+        }
+    }
+    if (npd_ld64(Z8P_NPD_AF_LENS_ROOT_VA, &p_root) != 0 && p_root != 0ull) {
+        uint32_t w0 = 0u, w1 = 0u, w2 = 0u, w3 = 0u;
+        if (npd_ld32(p_root + 0x00ull, &w0) != 0 &&
+            npd_ld32(p_root + 0x04ull, &w1) != 0 &&
+            npd_ld32(p_root + 0x08ull, &w2) != 0 &&
+            npd_ld32(p_root + 0x0Cull, &w3) != 0) {
+            obs->root_sig[0] = w0;
+            obs->root_sig[1] = w1;
+            obs->root_sig[2] = w2;
+            obs->root_sig[3] = w3;
+            obs->detect_flags |= Z8P_NPD_LDET_Z_ROOT;
+        }
+    }
+
+    is_nikkor = (npd_str_has_ci(obs->model, 48u, "nikkor") != 0 ||
+                 npd_str_has_ci(obs->make, 8u, "nikon") != 0) ? 1 : 0;
+
+    if (obs->model[0] != 0u) {
+        if (npd_str_has_ci(obs->model, 48u, "viltrox") != 0 &&
+            npd_str_has_ci(obs->model, 48u, "135") != 0) {
+            pid = Z8P_NPD_LENS_PROF_VILTROX_135;
+        } else if (is_nikkor == 0 &&
+                   (npd_str_has_ci(obs->model, 48u, "135/1.8") != 0 ||
+                    npd_str_has_ci(obs->model, 48u, "135mm f/1.8") != 0)) {
+            pid = Z8P_NPD_LENS_PROF_VILTROX_135;
+        } else if (is_nikkor != 0) {
+            pid = Z8P_NPD_LENS_PROF_NIKKOR;
+        } else if (npd_str_has_ci(obs->model, 48u, "viltrox") != 0 ||
+                   npd_str_has_ci(obs->model, 48u, "sigma") != 0 ||
+                   npd_str_has_ci(obs->model, 48u, "tamron") != 0 ||
+                   npd_str_has_ci(obs->model, 48u, "ttartisan") != 0 ||
+                   npd_str_has_ci(obs->model, 48u, "sirui") != 0 ||
+                   npd_str_has_ci(obs->model, 48u, "samyang") != 0 ||
+                   npd_str_has_ci(obs->model, 48u, "meike") != 0 ||
+                   npd_str_has_ci(obs->model, 48u, "laowa") != 0 ||
+                   npd_str_has_ci(obs->model, 48u, "7artisans") != 0 ||
+                   npd_str_has_ci(obs->model, 48u, "yongnuo") != 0) {
+            pid = Z8P_NPD_LENS_PROF_3RDPARTY_FAST;
+        } else if (obs->f_num_q8 >= 0x100u && obs->f_num_q8 <= 0x200u) {
+            pid = Z8P_NPD_LENS_PROF_3RDPARTY_FAST;
+        }
+    } else if (obs->f_num_q8 >= 0x180u && obs->f_num_q8 <= 0x1F8u) {
+        /* EXIF LensModel not yet populated; fast ~f/1.8 prime fallback. */
+        pid = Z8P_NPD_LENS_PROF_3RDPARTY_FAST;
+    }
+
+    obs->profile_id = pid;
+    obs->prof = &npd_lens_profiles[pid];
+    obs->disp_bias_q8 = obs->prof->disp_bias_q8;
+}
+
+/* ------------------------------------------------------------------ */
 /* Frame scoring                                                      */
 /* ------------------------------------------------------------------ */
 static void npd_score_frame(const z8_npd_workspace_t *ws, npd_probe_aux_t *aux,
-                            const npd_ctx_info_t *ci, uint32_t n_win,
+                            const npd_ctx_info_t *ci,
+                            const npd_lens_profile_t *prof, uint32_t n_win,
                             npd_fs_t *fs)
 {
     const z8_npd_frame_out_t *out = &ws->out;
@@ -737,7 +952,7 @@ static void npd_score_frame(const z8_npd_workspace_t *ws, npd_probe_aux_t *aux,
         npd_win_meta_t *wm = &aux->win[i];
         int64_t es, ef;
         int okraw;
-        int32_t nn_raw, nn_final;
+        int32_t nn_raw = 0, nn_final;
 
         if (wm->valid_disp == 0u) continue;
         fs->clean_cnt++;
@@ -832,6 +1047,33 @@ static void npd_score_frame(const z8_npd_workspace_t *ws, npd_probe_aux_t *aux,
             }
             if (consistent >= 4u) fs->redbox_frames_nn_rescued = 1u;
         }
+        /* 05.10.00 Shallow-DOF sparse red-box rescue (fast f/1.8 primes):
+         * when >=10/16 windows are empty-gated (shallow bokeh), rescue if
+         * >=2 very high-confidence windows tightly agree within spread limit. */
+        if (fs->redbox_frames_nn_rescued == 0u &&
+            prof != 0 && prof->sparse_enabled != 0u &&
+            fs->n_gated_empty >= (uint32_t)prof->sparse_min_gated) {
+            uint32_t ns = 0u;
+            for (i = 0u; i < n_win; i++) {
+                npd_win_meta_t *wm = &aux->win[i];
+                if (wm->gate == 0u && out->valid[i] >= 128u &&
+                    out->quality[i] >= prof->sparse_min_q) {
+                    aux->nnvals[ns++] = out->disp_fused_q8[i];
+                }
+            }
+            if (ns >= (uint32_t)prof->sparse_min_wins) {
+                int32_t sp_med = npd_median(aux->nnvals, ns);
+                int32_t sp_spread = npd_clamp_s32(
+                    (int64_t)aux->nnvals[ns - 1u] - (int64_t)aux->nnvals[0]);
+                if (sp_spread <= prof->sparse_max_spread_q8) {
+                    fs->nn_med = sp_med;
+                    fs->nn_spread = sp_spread;
+                    fs->redbox_frames_nn_rescued = 1u;
+                    fs->active_sparse_redbox_frames = 1u;
+                    fs->flags |= Z8P_NPD_FR_FLAG_SPARSE_REDBOX;
+                }
+            }
+        }
     }
 }
 
@@ -872,21 +1114,27 @@ static int npd_write_rescued_win(uint64_t ctx_va, uint64_t rec,
     return 1;
 }
 
-/* 05.00.00 Full Active Neural PDAF (Scheme B) writeback into live Nikon ctx. */
+/* 05.10.00 Full Active Neural PDAF (Scheme B) writeback into live Nikon ctx. */
 static void npd_active_writeback(uint64_t ctx_va, const z8_npd_workspace_t *ws,
                                  const npd_probe_aux_t *aux,
-                                 const npd_ctx_info_t *ci, uint32_t n_win,
-                                 npd_fs_t *fs)
+                                 const npd_ctx_info_t *ci,
+                                 const npd_lens_profile_t *prof,
+                                 uint32_t n_win, npd_fs_t *fs)
 {
     const z8_npd_frame_out_t *out = &ws->out;
     uint32_t i;
 
     if (ci->K_lens == 0u || ci->scale_0c == 0u) return;
 
-    /* Case 1: All-red-box frame (Nikon 0/16 valid).  Only engage if >=4
-     * high-confidence Neural windows agree within <=2 px (rejects blank
-     * walls / pure noise frames). */
+    /* Case 1: All-red-box frame (Nikon 0/16 valid).  Standard rescue requires
+     * >=4 high-confidence Neural windows agreeing within <=2 px; on shallow-DOF
+     * fast-prime profiles, sparse rescue allows >=2 very high-conf windows
+     * agreeing tightly when >=10 windows are empty-gated. */
     if (fs->n_valid_nikon == 0u) {
+        uint8_t min_q = (fs->active_sparse_redbox_frames != 0u && prof != 0)
+                            ? prof->sparse_min_q : 128u;
+        int32_t max_d = (fs->active_sparse_redbox_frames != 0u && prof != 0)
+                            ? prof->sparse_max_spread_q8 : 512;
         if (fs->redbox_frames_nn_rescued == 0u) return;
         for (i = 0u; i < n_win; i++) {
             const npd_win_meta_t *wm = &aux->win[i];
@@ -897,11 +1145,11 @@ static void npd_active_writeback(uint64_t ctx_va, const z8_npd_workspace_t *ws,
             uint64_t rec;
 
             if (wm->gate != 0u || out->valid[i] < 128u ||
-                out->quality[i] < 128u) continue;
+                out->quality[i] < min_q) continue;
             nn_disp = out->disp_fused_q8[i];
             d = (int64_t)nn_disp - (int64_t)fs->nn_med;
             if (d < 0) d = -d;
-            if (d > 512) continue;
+            if (d > max_d) continue;
             k_eff_ch = (wm->k_ch > 0) ? wm->k_ch : wm->k_lr;
             if (k_eff_ch <= 0) continue;
             raw_c0 = npd_nikon_raw_c0(wm->mode, nn_disp, ci->K_lens,
@@ -1014,6 +1262,7 @@ static void npd_active_writeback(uint64_t ctx_va, const z8_npd_workspace_t *ws,
 /* Live scorecard update (seqlock; CPU0 never blocks)                 */
 /* ------------------------------------------------------------------ */
 static void npd_score_apply(z8p_npd_shadow_state_t *st, const npd_fs_t *fs,
+                            const npd_lens_obs_t *lobs,
                             uint64_t now, uint64_t f,
                             int did_infer, uint32_t n_win,
                             uint64_t infer_ticks, uint64_t norm_ticks,
@@ -1093,6 +1342,18 @@ static void npd_score_apply(z8p_npd_shadow_state_t *st, const npd_fs_t *fs,
         st->active_redbox_wins += fs->active_redbox_wins;
         st->active_deadband_kept += fs->active_deadband_kept;
         st->active_clamped_skip += fs->active_clamped_skip;
+        st->active_sparse_redbox_frames += fs->active_sparse_redbox_frames;
+        if (lobs != 0) {
+            uint32_t li;
+            st->lens_profile_id = lobs->profile_id;
+            st->lens_f_num_q8 = lobs->f_num_q8;
+            st->lens_mount_prop = lobs->mount_prop;
+            st->lens_disp_bias_q8 = lobs->disp_bias_q8;
+            st->lens_detect_flags = lobs->detect_flags;
+            for (li = 0u; li < 4u; li++) st->lens_root_sig[li] = lobs->root_sig[li];
+            npd_memcpy(st->lens_make, lobs->make, 8u);
+            npd_memcpy(st->lens_model, lobs->model, 48u);
+        }
     }
     npd_dmb();
     st->score_seq++;
@@ -1212,6 +1473,7 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
     npd_probe_aux_t *aux;
     npd_fs_t fs;
     npd_ctx_info_t ci;
+    npd_lens_obs_t lobs;
     z8p_control_t *c;
     uint64_t t_hook0, t_infer0, t_infer1, t_hook1;
     uint64_t now, f, infer_ticks = 0ull, hook_ticks, norm_ticks = 0ull;
@@ -1225,6 +1487,7 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
     aux = (npd_probe_aux_t *)(void *)ws->aux;
     npd_memzero(&fs, (uint32_t)sizeof(fs));
     npd_memzero(&ci, (uint32_t)sizeof(ci));
+    npd_detect_lens(&lobs);
 
     t_hook0 = z8p_read_cv();
     now = t_hook0;
@@ -1302,16 +1565,30 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
     }
 
     if (have_win != 0) {
+        uint32_t wi;
         t_infer0 = z8p_read_cv();
         norm_ticks = (t_infer0 >= t_hook0) ? (t_infer0 - t_hook0) : 0ull;
         z8_npd_infer_q7_neon(ws->q7, &ws->out, ws);
+        z8_npd_apply_support_mask(ws->q7, &ws->out);
+        if (lobs.disp_bias_q8 != 0) {
+            for (wi = 0u; wi < n_win; wi++) {
+                if (ws->out.valid[wi] != 0u) {
+                    ws->out.disp_single_q8[wi] = npd_clamp_s32(
+                        (int64_t)ws->out.disp_single_q8[wi] +
+                        (int64_t)lobs.disp_bias_q8);
+                    ws->out.disp_fused_q8[wi] = npd_clamp_s32(
+                        (int64_t)ws->out.disp_fused_q8[wi] +
+                        (int64_t)lobs.disp_bias_q8);
+                }
+            }
+        }
         t_infer1 = z8p_read_cv();
         infer_ticks = (t_infer1 >= t_infer0) ? (t_infer1 - t_infer0) : 0ull;
         did_infer = 1;
         infer_us = npd_ticks_to_us(infer_ticks);
-        npd_score_frame(ws, aux, &ci, n_win, &fs);
+        npd_score_frame(ws, aux, &ci, lobs.prof, n_win, &fs);
 #if Z8P_NPD_ACTIVE_ENABLED
-        npd_active_writeback(ctx_va, ws, aux, &ci, n_win, &fs);
+        npd_active_writeback(ctx_va, ws, aux, &ci, lobs.prof, n_win, &fs);
 #endif
         if (shoot_mode >= 0x20Du) fs.flags |= Z8P_NPD_FR_FLAG_H20_BURST;
         t_hook1 = z8p_read_cv();
@@ -1323,7 +1600,7 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
     hook_us = npd_ticks_to_us(hook_ticks);
 
     /* Update the cumulative live scorecard on EVERY AF frame. */
-    npd_score_apply(st, &fs, now, f, did_infer, n_win,
+    npd_score_apply(st, &fs, &lobs, now, f, did_infer, n_win,
                     infer_ticks, norm_ticks, hook_ticks,
                     infer_us, hook_us, shoot_mode,
                     period_valid, af_period_us);
@@ -1443,6 +1720,18 @@ static void npd_hdr_write(uint8_t *img, const z8p_npd_shadow_state_t *st,
     npd_put32(img + Z8P_NPD_H_ACTIVE_REDBOX_WINS, st->active_redbox_wins);
     npd_put32(img + Z8P_NPD_H_ACTIVE_DEADBAND_KEPT, st->active_deadband_kept);
     npd_put32(img + Z8P_NPD_H_ACTIVE_CLAMPED_SKIP, st->active_clamped_skip);
+    npd_put32(img + Z8P_NPD_H_LENS_PROFILE_ID, st->lens_profile_id);
+    npd_put32(img + Z8P_NPD_H_LENS_F_NUM_Q8, st->lens_f_num_q8);
+    npd_put32(img + Z8P_NPD_H_LENS_MOUNT_PROP, st->lens_mount_prop);
+    npd_put32(img + Z8P_NPD_H_LENS_DISP_BIAS_Q8, (uint32_t)st->lens_disp_bias_q8);
+    for (i = 0u; i < 4u; i++) {
+        npd_put32(img + Z8P_NPD_H_LENS_ROOT_SIG + 4u * i, st->lens_root_sig[i]);
+    }
+    npd_put32(img + Z8P_NPD_H_ACTIVE_SPARSE_REDBOX,
+              st->active_sparse_redbox_frames);
+    npd_put32(img + Z8P_NPD_H_LENS_DETECT_FLAGS, st->lens_detect_flags);
+    npd_memcpy(img + Z8P_NPD_H_LENS_MAKE, st->lens_make, 8u);
+    npd_memcpy(img + Z8P_NPD_H_LENS_MODEL, st->lens_model, 48u);
 }
 
 /* ------------------------------------------------------------------ */

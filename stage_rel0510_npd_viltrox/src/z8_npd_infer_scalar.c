@@ -112,3 +112,13 @@ void z8_npd_infer_raw_scalar(const int32_t L[16][65],
     }
     z8_npd_infer_q7_scalar(ws->q7, out, ws);
 }
+
+/* Provide z8_npd_apply_support_mask when scalar is linked without neon. */
+#if !defined(__aarch64__) && !defined(Z8_NPD_LINK_WITH_NEON)
+__attribute__((weak))
+void z8_npd_apply_support_mask(const uint8_t q7[16][4][65],
+                               z8_npd_frame_out_t *out)
+{
+    z8_npd_apply_support_mask_impl(q7, out);
+}
+#endif
