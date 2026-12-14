@@ -1,4 +1,4 @@
-/* 04.56.00 R21: stationary AF-C zero-velocity servo.
+/* 04.57.00 R21: stationary AF-C zero-velocity servo.
  *
  * Hook #4 at 0x40E0E810 (stock `cmp w9, #0x2d4` inside the verified 100 Hz
  * still-photo AF-C stationary servo 0x40E0E530) calls these pure integer
@@ -8,6 +8,8 @@
 #define Z8_PROBE_STATIC_AF_H
 
 #include <stdint.h>
+
+#include "z8_probe_rev.h"
 
 /* Decision codes returned to the assembly trampoline. */
 #define Z8P_STATIC_AF_HOLD     0
@@ -32,5 +34,13 @@ int32_t z8p_af_damp_gain(int32_t target_pos, int32_t cur_pos,
 /* 3/8 (FTZ) or 5/8 (Native Z / Viltrox Z) damped focus step, 1-pulse min. */
 int32_t z8p_static_af_damp(int32_t target_pos, int32_t cur_pos,
                            uint32_t mount);
+
+/* R22b shared drive-exit helper.  Applies one damped target to cmd[1]/hist[1]
+ * and, for the predictive op == 3 frame, kills the old velocity lead and
+ * remaps drive_op to Native/Viltrox Z op 4 or FTZ op 2.  Kept in this object
+ * so Hook #9's two damped paths share one copy and stay below the cave limit. */
+void z8p_af_apply_damped(z8p_servo_out_arg_t *arg, uint32_t op,
+                         int32_t damped, volatile int32_t *hist,
+                         uint64_t mnt);
 
 #endif /* Z8_PROBE_STATIC_AF_H */

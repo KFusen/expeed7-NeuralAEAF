@@ -82,24 +82,24 @@ HOOK6_SRC = HERE / "r20_clean_partB_hook7.S"
 START_SRC = HERE / "r20_clean_partB_start.S"
 SERVO_SRC = HERE / "src" / "stage_r21_servo.S"
 REV_SRC = HERE / "src" / "stage_r22_rev.S"
-MOCK_BIN = HERE.parent / "build_rel0456_r1" / "mock" / "z8_probe_linked.bin"
-MOCK_LINK = HERE.parent / "build_rel0456_r1" / "mock" / "z8_probe_link.json"
+MOCK_BIN = HERE.parent / "build_rel0457_r1" / "mock" / "z8_probe_linked.bin"
+MOCK_LINK = HERE.parent / "build_rel0457_r1" / "mock" / "z8_probe_link.json"
 L2_PARSER = HERE / "src" / "parse_l2af.py"
 AF_PARSER = HERE / "src" / "parse_z8br_af6b.py"
 B2_PARSER = HERE / "parse_b2p.py"
 CR1_SRC = HERE.parent / "real_z8_capture_04_crop_c4" / "Z8BR_CR1.BIN"
 CROP_X0 = 494
 CROP_Y0 = 288
-FIRMWARE = ROOT / "dist-release-0456-r1" / "Z_8_0456.bin"
-MANIFEST = ROOT / "dist-release-0456-r1" / "MANIFEST.json"
+FIRMWARE = ROOT / "dist-release-0457-r1" / "Z_8_0457.bin"
+MANIFEST = ROOT / "dist-release-0457-r1" / "MANIFEST.json"
 FW_BYTES = 99_051_117
 FW_SHA = ""   # validated against MANIFEST.json at run time
 PROBE_BYTES = 0
 PROBE_SHA = ""
 # Production (non-mock) release probe pinned by pack_r20_clean.py.
-PROD_PROBE_BYTES = 130_840
-PROD_PROBE_SHA = "1745795828045498f8ff1dbdd5ec18b19557bf49c27e7d86e9cd677a454e7f3a"
-PROD_PROBE_INSNS = 15_032
+PROD_PROBE_BYTES = 130_888
+PROD_PROBE_SHA = "c052b64cf36aa7ad92c9201b902df465e19161b47f66d15a3dc57317393b4dfa"
+PROD_PROBE_INSNS = 15_055
 
 CONTROL_VA = 0xA101D4000
 STATUS_VA = 0xA1021A800
@@ -124,7 +124,7 @@ L2_FILE_BYTES = L2_HEADER + 16 * L2_SNAP + 4
 GEAR_SNAPS = 4
 GEAR_LEN = L2_HEADER + GEAR_SNAPS * L2_SNAP + 4
 MAGIC = 0x5A385035
-STATUS_WORDS = 1320
+STATUS_WORDS = 1400
 
 S = {
     "done": 0, "slim_rc": 1, "veto_rc1": 2, "veto_rc2": 3, "smp_diag": 4,
@@ -149,6 +149,25 @@ S = {
     "rev_hold_flag": 1314, "rev_delta0_target": 1315,
     "rev_null_tag": 1316, "rev_magic_target": 1317,
     "rev_mutex_target": 1318, "rev_clamp_tag": 1319,
+    "rev_brake_dir": 1320, "rev_first_peak": 1321,
+    "rev_small_target": 1322, "rev_small_gain": 1323,
+    "rev_small_until": 1324, "rev_small_init": 1325,
+    "rev_small_lastcmd": 1326, "rev_smith_t10": 1327,
+    "rev_smith_t20": 1328, "rev_smith_fast": 1329,
+    "rev_smith_deadline": 1330, "rev_smith_expired": 1331,
+    "rev_smith_exp_gain": 1332, "rev_gatea_target": 1333,
+    "rev_gatea_gain": 1334, "rev_gatea_peak": 1335,
+    "rev_gatea_next": 1336, "rev_escape_target": 1337,
+    "rev_escape_gain": 1338, "rev_escape_peak": 1339,
+    "rev_second60_target": 1340, "rev_second60_gain": 1341,
+    "rev_second60_until": 1342, "rev_second60_init": 1343,
+    "rev_second60_cont": 1344, "rev_second60_contgn": 1345,
+    "rev_wrap_until": 1346, "rev_wrap_active": 1347,
+    "rev_wrap_deadline": 1348, "rev_wrap_expired": 1349,
+    "rev_wrap_gain": 1350, "rev_hold_clear_gain": 1351,
+    "rev_hold_clear_tgt": 1352, "rev_mutex_clear_gain": 1353,
+    "rev_mutex_clear_tgt": 1354, "rev_hold_clear_dir": 1355,
+    "rev_second60_exp": 1356,
     "l2_attach": 10, "l2_guard_fail": 11, "l2_guard_writes": 12,
     "l2_guard_thr": 13,
     "l2_cap0": 14, "l2_cap1": 15, "l2_cap2": 16, "l2_cap3": 17,
@@ -799,8 +818,8 @@ def main() -> int:
     fw = FIRMWARE.read_bytes()
     if (len(fw) != FW_BYTES or
             sha(fw) != manifest["package"]["sha256"] or
-            manifest.get("identity") != "04.56.00"):
-        raise SystemExit("04.56.00 firmware identity mismatch")
+            manifest.get("identity") != "04.57.00"):
+        raise SystemExit("04.57.00 firmware identity mismatch")
     link = json.loads(MOCK_LINK.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     probe = MOCK_BIN.read_bytes()
@@ -843,8 +862,8 @@ def main() -> int:
     ]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True)
-    report = {"schema": "z8-release-0456-r1-partB/v1",
-              "status": "FAIL", "stage": "REL0456_R1_R21", "part": "B"}
+    report = {"schema": "z8-release-0457-r1-partB/v1",
+              "status": "FAIL", "stage": "REL0457_R1_R21", "part": "B"}
     guard = {"tripped": None}
     stop_guard = threading.Event()
     qlog = out / "qemu-debug.log"
@@ -1119,6 +1138,57 @@ def main() -> int:
                 int(st["rev_magic_target"]) == 2000,
             "rev_brake_hook4_mutex":
                 int(st["rev_mutex_target"]) == 2000,
+            "rev_brake_first_peak_1000": int(st["rev_first_peak"]) == 1000,
+            "rev_brake_small_arm_50ms":
+                int(st["rev_small_target"]) == 750 and
+                int(st["rev_small_gain"]) == 4 and
+                int(st["rev_small_until"]) == 2050 and
+                int(st["rev_small_init"]) == 500,
+            "rev_brake_small_dir": int(st["rev_brake_dir"]) == 0xFF,
+            "rev_brake_smith_t10": int(st["rev_smith_t10"]) == 662,
+            "rev_brake_smith_t20":
+                int(st["rev_smith_t20"]) == 628 and
+                int(st["rev_small_lastcmd"]) == 628,
+            "rev_brake_smith_fast_no_extra":
+                int(st["rev_smith_fast"]) == 550,
+            "rev_brake_smith_deadline_active":
+                int(st["rev_smith_deadline"]) == 525,
+            "rev_brake_smith_expiry":
+                int(st["rev_smith_expired"]) == 500 and
+                int(st["rev_smith_exp_gain"]) == 0,
+            "rev_brake_gate_a_no_window":
+                int(st["rev_gatea_target"]) == 250 and
+                int(st["rev_gatea_gain"]) == 0 and
+                int(st["rev_gatea_peak"]) == 1500,
+            "rev_brake_gate_a_next_1x":
+                (int(st["rev_gatea_next"]) & 0xFFFFFFFF) == 0xFFFFFE0C,
+            "rev_brake_escape_b":
+                (int(st["rev_escape_target"]) & 0xFFFFFFFF) == 0xFFFFFF38 and
+                int(st["rev_escape_gain"]) == 0 and
+                int(st["rev_escape_peak"]) == 1100,
+            "rev_brake_second60_arm":
+                int(st["rev_second60_target"]) == 1750 and
+                int(st["rev_second60_gain"]) == 3 and
+                int(st["rev_second60_until"]) == 4080 and
+                int(st["rev_second60_init"]) == 2000,
+            "rev_brake_second60_continuation":
+                int(st["rev_second60_cont"]) == 2141 and
+                int(st["rev_second60_contgn"]) == 3 and
+                int(st["rev_second60_exp"]) == 0,
+            "rev_brake_wrap_window":
+                int(st["rev_wrap_until"]) == 0x22 and
+                int(st["rev_wrap_active"]) == ((662 << 8) | 4) and
+                int(st["rev_wrap_deadline"]) == ((628 << 8) | 4),
+            "rev_brake_wrap_expiry":
+                int(st["rev_wrap_expired"]) == 500 and
+                int(st["rev_wrap_gain"]) == 0,
+            "rev_brake_hold_clears_window":
+                int(st["rev_hold_clear_gain"]) == 0 and
+                int(st["rev_hold_clear_tgt"]) == 500 and
+                int(st["rev_hold_clear_dir"]) == 0xFF,
+            "rev_brake_mutex_clears_window":
+                int(st["rev_mutex_clear_gain"]) == 0 and
+                int(st["rev_mutex_clear_tgt"]) == 500,
 
             "l2_attach": int(st["l2_attach"]) == 1,
             "guard_reject_zero_writes": int(st["l2_guard_writes"]) == 0,
@@ -1530,7 +1600,7 @@ def main() -> int:
                         "z8_probe_elf.disasm.txt")
         disasm_hits = []
         disasm_present = 0
-        build_dir = HERE.parent / "build_rel0456_r1"
+        build_dir = HERE.parent / "build_rel0457_r1"
         for name in disasm_names:
             p = build_dir / name
             if p.exists() and p.stat().st_size > 4_000:

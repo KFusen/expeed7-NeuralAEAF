@@ -1,4 +1,4 @@
-/* 04.56.00 R22: Hook #9 far-to-near overshoot reversal brake.
+/* 04.57.00 R22: Hook #9 far-to-near overshoot reversal brake.
  *
  * Hook #9 is the single unified drive exit of the 100 Hz still-photo AF-C
  * servo 0x40E0E530, immediately before Nikon's official focus-limiter clamp

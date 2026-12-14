@@ -429,21 +429,31 @@ typedef struct z8p_p0_state {
     uint32_t ff_seq_odd;       /* ff seqlock observed odd at apply          */
     uint32_t reserved0;
     uint32_t table09_writes;   /* diagnostic mirror of the L2 writer        */
-    /* R21 (04.56.00): stationary AF-C zero-velocity servo state.  It lives
+    /* R21 (04.57.00): stationary AF-C zero-velocity servo state.  It lives
      * inside the former reserved[] tail so sizeof(z8p_p0_state_t) stays 104 B
      * and sizeof(z8p_control_t) stays exactly 0x2000.  ctl_init() zeroes the
      * whole control page on boot and on a genuine kernel reset. */
     volatile int8_t   static_af_sign;   /* last stationary error sign -1/0/+1 */
-    /* R22 (04.56.00) Hook #9 reversal-brake state.  All fields reuse the
+    /* R22 (04.57.00) Hook #9 reversal-brake state.  All fields reuse the
      * former alignment/reserved tail; sizeof(z8p_p0_state_t) stays 104 B. */
     uint8_t           static_af_damped_flag; /* Hook #4 produced a damped target */
     int8_t            rev_last_dir;     /* last drive direction -1/+1      */
     uint8_t           rev_count;        /* consecutive reversals, 0..8     */
     uint8_t           rev_same_streak;  /* consecutive same-direction frames*/
-    uint8_t           static_af_reserved[3];
+    /* 04.57.00 R22b: active settling-brake state.  These three bytes replace
+     * the former static_af_reserved[3] padding; every existing offset and
+     * sizeof(z8p_p0_state_t) == 104 B are unchanged. */
+    int8_t            brake_dir;        /* active brake direction -1/+1    */
+    uint8_t           brake_gain;       /* 0 off, 4 = 0.50x, 3 = 0.375x    */
+    uint8_t           rev_pad;          /* reserved, always 0              */
     volatile uint32_t static_af_ms;     /* timestamp of static_af_sign, ms */
     uint32_t          rev_last_ms;      /* timestamp of rev_last_dir, ms   */
-    uint32_t reserved[4];
+    /* 04.57.00 R22b: Smith-predictor / overshoot state, replacing reserved[4]
+     * at the same tail base (offset 88) so the control block stays 0x2000. */
+    uint32_t          rev_run_peak;       /* peak |delta| of current run    */
+    uint32_t          rev_brake_until_ms; /* active 50/60 ms brake deadline */
+    uint32_t          rev_brake_init_mag; /* initial overshoot |delta|      */
+    int32_t           rev_last_cmd_target;/* last commanded target u_{k-1}  */
 } z8p_p0_state_t;
 
 typedef z8p_p0_state_t z8p_r16_state_t;
@@ -462,10 +472,24 @@ _Static_assert(offsetof(z8p_p0_state_t, rev_count) == 75u,
                "R22 reversal count offset");
 _Static_assert(offsetof(z8p_p0_state_t, rev_same_streak) == 76u,
                "R22 same-direction streak offset");
+_Static_assert(offsetof(z8p_p0_state_t, brake_dir) == 77u,
+               "R22b brake direction offset");
+_Static_assert(offsetof(z8p_p0_state_t, brake_gain) == 78u,
+               "R22b brake gain offset");
+_Static_assert(offsetof(z8p_p0_state_t, rev_pad) == 79u,
+               "R22b brake pad offset");
 _Static_assert(offsetof(z8p_p0_state_t, static_af_ms) == 80u,
                "R21 static AF ms offset");
 _Static_assert(offsetof(z8p_p0_state_t, rev_last_ms) == 84u,
                "R22 reversal timestamp offset");
+_Static_assert(offsetof(z8p_p0_state_t, rev_run_peak) == 88u,
+               "R22b run peak offset");
+_Static_assert(offsetof(z8p_p0_state_t, rev_brake_until_ms) == 92u,
+               "R22b brake deadline offset");
+_Static_assert(offsetof(z8p_p0_state_t, rev_brake_init_mag) == 96u,
+               "R22b initial overshoot offset");
+_Static_assert(offsetof(z8p_p0_state_t, rev_last_cmd_target) == 100u,
+               "R22b last commanded target offset");
 
 /* ------------------------------------------------------------------ */
 /* Phase R19: error-coast + shadow depth split vote + Animal Slim state */

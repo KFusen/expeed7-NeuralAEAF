@@ -101,12 +101,12 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-release-0456-r1" / "MANIFEST.json"
+MANIFEST = ROOT / "dist-release-0457-r1" / "MANIFEST.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.56.00"
+IDENTITY = "04.57.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -1330,7 +1330,7 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-release-0456-r1" / "Z_8_0456.bin")
+                    default=ROOT / "dist-release-0457-r1" / "Z_8_0457.bin")
     ap.add_argument("--card", type=pathlib.Path, required=True)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
@@ -1350,11 +1350,11 @@ def main() -> int:
         encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0456.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0457.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0456.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0457.bin"]["sha256"]))
 
     stock_seed = None
     if args.fresh_card:
@@ -1574,7 +1574,7 @@ def main() -> int:
         "fsck_no_errors": fsck["fsck_exit"] == 0,
 
         # ---- firmware / runtime identity -----------------------------
-        "runtime_identity_04_56_00": runtime_id == IDENTITY.encode(),
+        "runtime_identity_04_57_00": runtime_id == IDENTITY.encode(),
         # ---- 04.54.01 live CPU1/CPU2 worker identity -----------------
         "slim_task_live": (ctl["slim_task_id"] != 0 and
                            ctl["slim_smp_spawned"] == 1 and
@@ -1611,9 +1611,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-release-0456-r1-partC/v1",
+        "schema": "z8-release-0457-r1-partC/v1",
         "status": status,
-        "stage": "REL0456_R1_R22",
+        "stage": "REL0457_R1_R22",
         "part": "C",
         "firmware": {"path": str(args.firmware), "bytes": args.firmware.stat().st_size,
                      "sha256": firmware_sha, "identity": IDENTITY},

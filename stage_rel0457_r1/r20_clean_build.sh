@@ -10,10 +10,10 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0456_r1/src
-OUT=build_rel0456_r1
-STAGE=stage_rel0456_r1
-DIST=../../dist-release-0456-r1
+SRC=stage_rel0457_r1/src
+OUT=build_rel0457_r1
+STAGE=stage_rel0457_r1
+DIST=../../dist-release-0457-r1
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -21,6 +21,7 @@ CF=(
   -fno-asynchronous-unwind-tables -fno-unwind-tables
   -fno-tree-loop-distribute-patterns -fno-pie -fno-pic
   -fomit-frame-pointer
+  -fno-guess-branch-probability
   -mgeneral-regs-only -march=armv8-a -mstrict-align -Wall -Wextra
   -ffunction-sections -fdata-sections
   "$CARD_DEF" "$REL_DEF"
@@ -125,7 +126,14 @@ for f in z8_probe.c z8_probe_crop.c z8_probe_af.c z8_probe_l2af.c \
          z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c \
          z8_probe_rev.c; do
   case "$f" in
-    z8_probe_b2p.c) fc=("${CF[@]}" -fno-tree-forwprop) ;;
+    z8_probe_b2p.c) fc=("${CF[@]}" -fno-tree-forwprop -fno-tree-vrp) ;;
+    z8_probe_crop.c) fc=("${CF[@]}" -fno-tree-dominator-opts) ;;
+    z8_probe_l2af.c) fc=("${CF[@]}" -fno-tree-vrp) ;;
+    z8_probe_r20.c) fc=("${CF[@]}" -fno-tree-vrp) ;;
+    z8_probe_r19.c) fc=("${CF[@]}" -fno-tree-dominator-opts) ;;
+    z8_probe_r19_animal.c) fc=("${CF[@]}" -fno-tree-dominator-opts) ;;
+    z8_probe_static_af.c) fc=("${CF[@]}" -fno-tree-vrp) ;;
+    z8_probe_rev.c) fc=("${CF[@]}" -fno-tree-dominator-opts) ;;
     *)              fc=("${CF[@]}") ;;
   esac
   aarch64-linux-gnu-gcc "${fc[@]}" -c "$SRC/$f" \
@@ -168,14 +176,14 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0456_r1_asm_audit.json" \
+  --json "$OUT/stage_rel0457_r1_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
 
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0456_r1_link_audit.json" \
+  --json "$OUT/stage_rel0457_r1_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
 
@@ -273,7 +281,7 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 04.56.00 firmware (dist-release-0456-r1) =="
+echo "== pack 04.57.00 firmware (dist-release-0457-r1) =="
 mkdir -p "$DIST"
 python3 "$STAGE/pack_r20_clean.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
@@ -281,7 +289,7 @@ tail -25 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0456_r1_verify.json" \
+  --json "$STAGE/stage_rel0457_r1_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0

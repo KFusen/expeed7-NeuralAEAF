@@ -12,7 +12,7 @@
 set -eu
 cd "$(dirname "$0")"
 SRC=src
-OUT=../build_rel0456_r1/mock
+OUT=../build_rel0457_r1/mock
 mkdir -p "$OUT"
 
 CF=(

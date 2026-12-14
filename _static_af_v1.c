@@ -162,3 +162,27 @@ int32_t z8p_static_af_damp(int32_t target_pos, int32_t cur_pos,
         c->r16.static_af_damped_flag = 1u;
     return out;
 }
+
+/* R22b: one shared copy of the Hook #9 command/velocity write. */
+void z8p_af_apply_damped(z8p_servo_out_arg_t *arg, uint32_t op,
+                         int32_t damped, volatile int32_t *hist,
+                         uint64_t mnt)
+{
+    uint32_t mount;
+
+    arg->cmd[1] = damped;
+    hist[1] = damped;
+
+    if (op == 3u) {
+        /* Predictive velocity tracking: kill the old direction's lead so the
+         * brake cannot be overridden by the predictor. */
+        arg->cmd[0] = 0;
+        hist[0] = 0;
+
+        /* Mount record is NULL-guarded; default 1 (Native/Viltrox Z). */
+        mount = 1u;
+        if (mnt != 0u)
+            mount = *(volatile uint32_t *)(uintptr_t)(mnt + 0x2cu);
+        *arg->drive_op = (mount == 3u) ? 2u : 4u;
+    }
+}

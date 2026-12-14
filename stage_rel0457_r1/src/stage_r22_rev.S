@@ -1,5 +1,5 @@
 /*
- * 04.56.00 R22 Part B: execute the real linked 0x40E0EB30 Hook #9
+ * 04.57.00 R22 Part B: execute the real linked 0x40E0EB30 Hook #9
  * trampoline on ARM64 EL1.
  *
  * u64 run_rev_brake_test(u64 fn, u64 arg, u64 out)

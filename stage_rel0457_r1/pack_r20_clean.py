@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack Phase R19 (04.52.rJ) on top of the proven 04.52.r6 package.
+"""Pack the 04.57.00 R22b release on top of the proven 04.52.r6 package.
 
 Base: dist-birdref-af-r6/Z_8_0452.bin (99,051,117 B, identity 04.52.r6).
 
@@ -44,14 +44,14 @@ BASE_MANIFEST = ROOT / "dist-birdref-af-r6" / "MANIFEST.json"
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
-PROBE_BIN = HERE.parent / "build_rel0456_r1" / "z8_probe_linked.bin"
-PROBE_LINK = HERE.parent / "build_rel0456_r1" / "z8_probe_link.json"
-PROBE_ASM = (HERE.parent / "build_rel0456_r1" /
-             "stage_rel0456_r1_asm_audit.json")
-PROBE_LINK_AUDIT = (HERE.parent / "build_rel0456_r1" /
-                    "stage_rel0456_r1_link_audit.json")
-OUT_DIR = ROOT / "dist-release-0456-r1"
-OUT_NAME = "Z_8_0456.bin"
+PROBE_BIN = HERE.parent / "build_rel0457_r1" / "z8_probe_linked.bin"
+PROBE_LINK = HERE.parent / "build_rel0457_r1" / "z8_probe_link.json"
+PROBE_ASM = (HERE.parent / "build_rel0457_r1" /
+             "stage_rel0457_r1_asm_audit.json")
+PROBE_LINK_AUDIT = (HERE.parent / "build_rel0457_r1" /
+                    "stage_rel0457_r1_link_audit.json")
+OUT_DIR = ROOT / "dist-release-0457-r1"
+OUT_NAME = "Z_8_0457.bin"
 
 EG_LEN = 81_807_711
 PACKAGE_BYTES = 99_051_117
@@ -71,10 +71,10 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 Z8AF_OFF = 0x00C9F688
 Z8AF_CALL = "5e92cf97"
-IDENTITY = "04.56.00"
+IDENTITY = "04.57.00"
 BASE_IDENTITY = "04.52.r6"
-EG_NAME = "eg2070_045600.bi"
-TEMP_EG_NAME = "eg2070_0456r1.bi"
+EG_NAME = "eg2070_045700.bi"
+TEMP_EG_NAME = "eg2070_0457r1.bi"
 BASE_EG_NAME = "eg2070_0452r6.bi"
 OFFICIAL_EG_NAME = "eg2070_0311b0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools",
@@ -83,11 +83,11 @@ EXPECTED_BASE_SHA = \
     "93e3c47d50671afe8204c4fd1521a068be79971bf89f8e8beafec63358665bdb"
 EXPECTED_OFFICIAL_SHA = \
     "d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96"
-EXPECTED_PROBE_BYTES = 130_840
+EXPECTED_PROBE_BYTES = 130_888
 EXPECTED_PROBE_SHA = \
-    "1745795828045498f8ff1dbdd5ec18b19557bf49c27e7d86e9cd677a454e7f3a"
-EXPECTED_PROBE_SPARE = 232
-EXPECTED_PROBE_INSNS = 15_032
+    "c052b64cf36aa7ad92c9201b902df465e19161b47f66d15a3dc57317393b4dfa"
+EXPECTED_PROBE_SPARE = 184
+EXPECTED_PROBE_INSNS = 15_055
 EXPECTED_S2B_SHA = \
     "fe7c33deec249b6f3d8d977152acb33df758007cb5bc49d2c38f3d16299f94db"
 EXPECTED_S2B_BYTES = 1_543_726
@@ -364,12 +364,12 @@ def main() -> int:
     args = ap.parse_args()
     started = time.time()
 
-    require(args.out_dir.name == "dist-release-0456-r1",
+    require(args.out_dir.name == "dist-release-0457-r1",
             f"refusing unexpected output dir {args.out_dir}")
     # Idempotent rebuild: an existing release directory may be overwritten only
     # when it contains nothing but this packer's own known deliverables.
     if args.out_dir.exists() and any(args.out_dir.iterdir()):
-        allowed = {"Z_8_0456.bin", "MANIFEST.json", "packer_audit.json",
+        allowed = {"Z_8_0457.bin", "MANIFEST.json", "packer_audit.json",
                    "SHA256SUMS.txt", "RELEASE_NOTES.md"}
         names = {p.name for p in args.out_dir.iterdir()}
         require(names <= allowed,
@@ -529,16 +529,16 @@ def main() -> int:
     require(eg[Z8AF_OFF:Z8AF_OFF + 4].hex() == Z8AF_CALL, "z8af changed")
     # Public display version: the proven 04.52 base carries the exact Nikon
     # instruction triple at 0xEB29FC..0xEB2A08; the ONLY changing word is
-    # 0xEB2A04 (`mov w9, #0x32` -> `mov w9, #0x36`), i.e. "04.52" -> "04.56".
+    # 0xEB2A04 (`mov w9, #0x32` -> `mov w9, #0x37`), i.e. "04.52" -> "04.57".
     require(eg[0xEB29FC:0xEB2A08] == public_words("04.52"),
             "base public display version is not 04.52")
     require(struct.unpack_from("<I", base_eg, 0xEB2A04)[0] == 0x52800649,
             "base 0xEB2A04 is not mov w9,#0x32")
-    eg[0xEB29FC:0xEB2A08] = public_words("04.56")
-    require(eg[0xEB29FC:0xEB2A08] == public_words("04.56"),
-            "public display version is not 04.56")
-    require(struct.unpack_from("<I", eg, 0xEB2A04)[0] == 0x528006C9,
-            "0xEB2A04 is not mov w9,#0x36")
+    eg[0xEB29FC:0xEB2A08] = public_words("04.57")
+    require(eg[0xEB29FC:0xEB2A08] == public_words("04.57"),
+            "public display version is not 04.57")
+    require(struct.unpack_from("<I", eg, 0xEB2A04)[0] == 0x528006E9,
+            "0xEB2A04 is not mov w9,#0x37")
     eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8] = IDENTITY.encode("ascii")
     eg[TRAILER_ID_OFF:TRAILER_ID_OFF + 8] = IDENTITY.encode("ascii")
     eg[-2:] = b"\0\0"
@@ -638,13 +638,13 @@ def main() -> int:
     tmp.replace(out_path)
 
     manifest = {
-        "schema": "z8-release-0456-r1/v1",
+        "schema": "z8-release-0457-r1/v1",
         "status": "BUILT",
-        "stage": "REL0456_R1",
-        "gate": "RELEASE_04_56_00_R22_REVERSAL_BRAKE",
+        "stage": "REL0457_R1",
+        "gate": "RELEASE_04_57_00_R22B_SMITH_SETTLING_BRAKE",
         "generated_at": datetime.now(timezone.utc).astimezone().isoformat(
             timespec="seconds"),
-        "variant": "REL0456-R1-R22-REVERSAL-BRAKE",
+        "variant": "REL0457-R1-R22B-SMITH-SETTLING-BRAKE",
         "identity": IDENTITY,
         "control_size": 0x2000,
         "eg_name": EG_NAME,
@@ -665,9 +665,10 @@ def main() -> int:
             "T/8 shadow depth voting, raw-error coasting and Animal Slim; "
             "04.54.01 adds all-subject visual sync, class-capped Gear 2, "
             "mode-0-only land5 eye writeback and the CPU1-exclusive 1:1 "
-            "96x64 highres rescue; 04.56.00 adds the Hook #9 overshoot "
-            "reversal brake at 0x40E0EB30 while keeping the complete 04.55.00 "
-            "P0/R19/R20/R21 stack intact."),
+            "96x64 highres rescue; 04.57.00 adds the Hook #9 Smith-predictor "
+            "in-flight estimator and small-overshoot 50/60 ms settling brake "
+            "at 0x40E0EB30 while keeping the complete 04.56.00 "
+            "P0/R19/R20/R21/R22b stack intact."),
         "base_variant": "V2-AF6G-R6",
         "parameters": {
             "loader_off": hex(LOADER_OFF),
@@ -678,7 +679,7 @@ def main() -> int:
             "second_cave_bytes_written": 0,
         },
         "outputs": {
-            "Z_8_0456.bin": {
+            "Z_8_0457.bin": {
                 "path": str(OUT_DIR / OUT_NAME),
                 "bytes": PACKAGE_BYTES,
                 "sha256": sha(new_raw),
@@ -740,7 +741,7 @@ def main() -> int:
         },
         "p0_autosleep": {
             "identity": IDENTITY,
-            "public_display": "04.56",
+            "public_display": "04.57",
             "no_at_s1e1r": True,
             "no_par_el1": True,
             "null_safe_l2_buf_ptr": True,
@@ -812,9 +813,14 @@ def main() -> int:
                 "trampoline": "z8_probe_rev_brake_trampoline",
                 "tail_clamp": "0x40e0f0d8",
                 "return_to": "0x40e0eb34",
-                "window_ms": 350,
+                "window_ms": 500,
+                "settle_window_ms_first": 50,
+                "settle_window_ms_repeat": 60,
                 "first_reversal_gain": "4/8",
                 "repeat_reversal_gain": "3/8",
+                "small_overshoot_gate": "mag <= prev_peak/2",
+                "smith_predictor": "half in-flight effective position",
+                "escape_hatch": "init + init/4 + 16",
                 "max_reversal_count": 8,
                 "single_frame_mutex_with_hook4": True,
                 "control_size": 0x2000,
@@ -842,7 +848,7 @@ def main() -> int:
     require(len(manifest["models"]) == 7, "expected 7 models")
 
     audit = {
-        "schema": "z8-release-0456-r1-packer-audit/v1",
+        "schema": "z8-release-0457-r1-packer-audit/v1",
         "status": "PASS",
         "package_bytes": len(new_raw),
         "package_sha256": sha(new_raw),
@@ -873,10 +879,10 @@ def main() -> int:
         "card_logs_compiled_out": True,
         "release_no_card_logs": True,
         "card_path_strings_in_probe": 0,
-        "public_display_version": "04.56",
+        "public_display_version": "04.57",
         "public_version_words": [f"{w:08x}" for w in
                                  struct.unpack("<3I",
-                                               public_words("04.56"))],
+                                               public_words("04.57"))],
         "b2p_serializer_linked": False,
         "p0_no_at_s1e1r": asm_audit["elf"]["at_s1e1r_count"] == 0,
         "p0_no_par_el1": asm_audit["elf"]["par_el1_count"] == 0,
@@ -897,21 +903,21 @@ def main() -> int:
         json.dumps(audit, indent=2) + "\n", encoding="utf-8")
     (args.out_dir / "SHA256SUMS.txt").write_text(
         f"{sha(new_raw)}  {OUT_NAME}\n", encoding="utf-8")
-    notes = f"""# Z8 固件 04.56.00 过冲反向制动发布 — 发布说明
+    notes = f"""# Z8 固件 04.57.00 过冲反向制动发布 — 发布说明
 
 > 版本标识：`{IDENTITY}`（运行时 + 包尾部双重身份）
-> 公开展示版本：`C 4.56`
+> 公开展示版本：`C 4.57`
 > EG 模块名：`{EG_NAME}`
 > 包大小：**{len(new_raw):,} 字节**
 > 包 SHA-256：`{sha(new_raw)}`
 > EG SHA-256：`{sha(bytes(eg))}`
 > 探针：{len(probe):,} 字节，SHA-256 `{sha(probe)}`
-> 构建基线：`selftrain/rel_0455_r1/`（04.55.00，真实 Z8 验证），
-> 全新隔离克隆到 `selftrain/rel_0456_r1/stage_rel0456_r1/`
+> 构建基线：`selftrain/rel_0456_r1/`（04.56.00，真实 Z8 验证），
+> 全新隔离克隆到 `selftrain/rel_0457_r1/stage_rel0457_r1/`
 
 ## 1. 本版定位
 
-本版 **100% 保留 04.55.00** 的 P0 TCB/自动休眠热修复、R19 NEON 与
+本版 **100% 保留 04.56.00** 的 P0 TCB/自动休眠热修复、R19 NEON 与
 Hook #7/#8、R20 全主体同步/Gear 2 类别上限/human-eye land5/1:1 96×64
 远距小体鸟救援，以及 Hook #4 `0x40E0E810` 的静态 AF-C 孔径联动死区、
 2 帧符号确认与微步阻尼。新增 **Hook #9 `0x40E0EB30`**，即
@@ -966,7 +972,7 @@ Hook #7/#8、R20 全主体同步/Gear 2 类别上限/human-eye land5/1:1 96×64
 位于 `z8p_control_t.r16` 原有保留尾部，`sizeof(z8p_control_t) == 0x2000`
 精确不变，且 `ctl_init()` 在开机/真正重初始化时整体清零。
 
-## 3. R22：Hook #9 `0x40E0EB30` 过冲反向制动
+## 3. R22b：Hook #9 `0x40E0EB30` Smith 预测器 + 小过冲 50/60 ms 稳定制动
 
 原厂字 `0x9400016A`（`bl 0x40E0F0D8`），改为
 `bl z8_probe_rev_brake_trampoline`。24 字节跳板只保存 `x29/x30` 与
@@ -978,18 +984,34 @@ Hook #7/#8、R20 全主体同步/Gear 2 类别上限/human-eye land5/1:1 96×64
 
 - `arg == NULL` / `cmd == NULL` / `drive_op == NULL` / 控制块 magic
   未初始化 → 原厂直通；
-- `drive_op` 为 HOLD（0/1）或目标差为 0 → 不写命令，清互斥标志；
-- 首帧、同方向、或距上次方向变化 `> 350 ms` → 1.0× 直通，
+- `drive_op` 为 HOLD（0/1）或目标差为 0 → 不写命令，清互斥标志与
+  活动制动窗口；
+- 方向窗口由 350 ms 扩大到 **500 ms**，覆盖无穷远→最近对焦全程；
+- 首帧、同方向、或距上次方向变化 `> 500 ms` → 1.0× 直通，
   完全不改 `cmd` / 预测历史；
-- 350 ms 内检测到反向：第 1 次 `4/8 = 0.50×`，第 2 次及以后
+- 500 ms 内检测到反向：第 1 次 `4/8 = 0.50×`，第 2 次及以后
   `3/8 = 0.375×`；连续 2 帧同方向立即把 `rev_count` 清零；
+- **小过冲门**：`mag <= prev_peak/2` 或第 2 次以上连续反向时，
+  锁定 50 ms（首次）/ 60 ms（再次）稳定窗口；否则（有意的
+  大幅反向）只在反向帧阻尼 4/8，下一帧立即恢复 1.0×；
+- 稳定窗口内用 **Smith 预测器**：把上一拍绝对目标 `u_prev` 作为
+  在途位置，仅在 `u_prev` 严格位于 `cur_pos` 与 `target_pos` 之间
+  时，对剩余在途距离的一半做等效位置修正；严格夹在
+  `[cur_pos, target_pos]`，**零除法**；
+- **Escape Hatch B**：窗口内目标跳走且 `mag > init + init/4 + 16`
+  时，立即取消窗口、清零计数并 1.0× 放行；
 - `op == 3` 预测速度跟踪时同时清零 `cmd_vel` 与 `hist[0]`，
   并按卡口把 `drive_op` 改为 Native/Viltrox Z `4` 或 FTZ `2`；
-- Hook #4 同帧已产生阻尼目标时，Hook #9 只清除单帧互斥标志并
-  更新方向/时间，**绝不二次阻尼**。
+- Hook #4 同帧已产生阻尼目标时，Hook #9 只清除单帧互斥标志与
+  活动窗口并更新方向/时间，**绝不二次阻尼**。
 
-`cur_ms` 使用 `uint32_t` 减法，毫秒回绕安全；无 FP/SIMD/NEON、
-无整数除法、无 `.data/.bss`。
+状态字段只占用 `z8p_control_t.r16` 原有 104 字节尾部的未用槽位：
+`brake_dir` / `brake_gain` / `rev_pad` 替换 `static_af_reserved[3]`，
+`rev_run_peak` / `rev_brake_until_ms` / `rev_brake_init_mag` /
+`rev_last_cmd_target` 替换 `reserved[4]`。所有既有字段偏移与
+`sizeof(z8p_control_t) == 0x2000` 精确不变。`cur_ms` 使用
+`uint32_t` 减法，毫秒回绕安全；无 FP/SIMD/NEON、无整数除法、
+无 `.data/.bss`。
 
 ## 4. 继承的 4 项 R20 功能（保持不变）
 
@@ -1008,9 +1030,11 @@ Hook #7/#8、R20 全主体同步/Gear 2 类别上限/human-eye land5/1:1 96×64
 ## 5. 验证门（全部 PASS）
 
 - Host ASan+UBSan+LSan：核心、AF+L2、P0、release 零卡日志、R20 专用套件、
-  R22 反向制动专用套件（104 项断言），**0 failures / 0 leaks**；
+  R22b 反向制动专用套件（203 项断言），**0 failures / 0 leaks**；
   覆盖单向 1.0×、BIF 连续同向、首次 0.50×、连续 0.375×、2 帧同向恢复、
-  >350 ms 静默、`uint32_t` 回绕、Hook #4 单帧互斥、HOLD/零差/NULL/magic。
+  >500 ms 静默、`uint32_t` 回绕、Hook #4 单帧互斥、HOLD/零差/NULL/magic，
+  以及小过冲 50 ms、二次反向 60 ms、Smith 预测器 t+10/t+20/快速移动、
+  Gate A 大幅反向即时释放、Escape Hatch B、窗口到期与 HOLD/互斥清窗。
 - NEON：Host + aarch64 真实 NEON `max_abs_diff == 0`，Slim CRC `0x084F2EA9`。
 - 汇编：`at s1e1r = 0`、`par_el1 = 0`、非 worker SIMD/FP = 0、
   worker FP/sdot/MMIO = 0、`z8_probe_rev.o` 及静态 AF 对象 `sdiv/udiv = 0`。
@@ -1019,19 +1043,21 @@ Hook #7/#8、R20 全主体同步/Gear 2 类别上限/human-eye land5/1:1 96×64
   `sizeof(z8p_control_t) == 0x2000`，writable `.data/.bss = 0`。
 - QEMU Part B EL1：实际链接的 `0x40E0E810` 与 `0x40E0EB30` 跳板执行，
   Hook #9 直通 / 首次反向 / 连续反向 / FTZ 切换 / Hook #4 互斥 /
-  原厂钳位尾跳全部通过，9 个钩子全部执行。
+  小过冲 50 ms + Smith 预测器 / Gate A / Escape Hatch B /
+  二次反向 60 ms + 3/8 / `uint32_t` 回绕 / 原厂钳位尾跳全部通过，
+  9 个钩子全部执行。
 - QEMU Part C 全 RTOS（`--seconds 35`）：3 核 SMP、0 异常、
   `fsck_exit == 0`、卡上 **0 个 Z8BR 文件 / 0 字节**、
   `p0_warm_false == 0`、`p0_dup_spawn == 0`、
   `l2_buf_ptr == 0`、`b2_file_ptr == 0`，`slim_tid` 与 `veto_tid` 均存活。
 - 独立固件校验：03.11、04.52.rJ、04.53.00、04.53.01、04.54.00、04.54.01、
-  04.55.00 原位兼容；确定性重打包逐字节一致。
+  04.55.00、04.56.00 原位兼容；确定性重打包逐字节一致。
 
 ## 6. 发布物
 
 ```
-dist-release-0456-r1/
-  Z_8_0456.bin
+dist-release-0457-r1/
+  Z_8_0457.bin
   SHA256SUMS.txt
   MANIFEST.json
   packer_audit.json
@@ -1039,7 +1065,7 @@ dist-release-0456-r1/
 ```
 """
     (args.out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
-    print(f"04.56.00 packed: {out_path} bytes={len(new_raw)} "
+    print(f"04.57.00 packed: {out_path} bytes={len(new_raw)} "
           f"sha256={sha(new_raw)}")
     print(f"probe={len(probe)} spare={PROBE_RESERVE - len(probe)} "
           f"hooks={len(HOOKS)} contract={contract.get('status')}")

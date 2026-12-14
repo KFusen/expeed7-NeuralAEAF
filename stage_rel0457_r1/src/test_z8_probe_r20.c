@@ -800,7 +800,7 @@ static void test_p0_standby(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* R21 (04.56.00): stationary AF-C zero-velocity servo                  */
+/* R21 (04.57.00): stationary AF-C zero-velocity servo                  */
 /* ------------------------------------------------------------------ */
 static void servo_reset(z8p_control_t *c)
 {

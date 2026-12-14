@@ -45,6 +45,18 @@ static void print_header(void)
            offsetof(z8p_control_t, r16.rev_count));
     printf("#define Z8P_CTL_REV_SAME_STREAK_OFF 0x%zX\n",
            offsetof(z8p_control_t, r16.rev_same_streak));
+    printf("#define Z8P_CTL_BRAKE_DIR_OFF 0x%zX\n",
+           offsetof(z8p_control_t, r16.brake_dir));
+    printf("#define Z8P_CTL_BRAKE_GAIN_OFF 0x%zX\n",
+           offsetof(z8p_control_t, r16.brake_gain));
+    printf("#define Z8P_CTL_REV_RUN_PEAK_OFF 0x%zX\n",
+           offsetof(z8p_control_t, r16.rev_run_peak));
+    printf("#define Z8P_CTL_REV_BRAKE_UNTIL_OFF 0x%zX\n",
+           offsetof(z8p_control_t, r16.rev_brake_until_ms));
+    printf("#define Z8P_CTL_REV_BRAKE_INIT_OFF 0x%zX\n",
+           offsetof(z8p_control_t, r16.rev_brake_init_mag));
+    printf("#define Z8P_CTL_REV_LAST_CMD_OFF 0x%zX\n",
+           offsetof(z8p_control_t, r16.rev_last_cmd_target));
     printf("#define Z8P_CTL_REV_LAST_MS_OFF 0x%zX\n",
            offsetof(z8p_control_t, r16.rev_last_ms));
     printf("#define Z8P_CTL_STATIC_AF_MS_OFF 0x%zX\n",
@@ -87,6 +99,18 @@ int main(int argc, char **argv)
            offsetof(z8p_control_t, r16.rev_count));
     printf("r16_rev_same_streak=%zu\n",
            offsetof(z8p_control_t, r16.rev_same_streak));
+    printf("r16_brake_dir=%zu\n",
+           offsetof(z8p_control_t, r16.brake_dir));
+    printf("r16_brake_gain=%zu\n",
+           offsetof(z8p_control_t, r16.brake_gain));
+    printf("r16_rev_run_peak=%zu\n",
+           offsetof(z8p_control_t, r16.rev_run_peak));
+    printf("r16_rev_brake_until_ms=%zu\n",
+           offsetof(z8p_control_t, r16.rev_brake_until_ms));
+    printf("r16_rev_brake_init_mag=%zu\n",
+           offsetof(z8p_control_t, r16.rev_brake_init_mag));
+    printf("r16_rev_last_cmd_target=%zu\n",
+           offsetof(z8p_control_t, r16.rev_last_cmd_target));
     printf("r16_rev_last_ms=%zu\n",
            offsetof(z8p_control_t, r16.rev_last_ms));
     printf("r16_static_af_ms=%zu\n",
