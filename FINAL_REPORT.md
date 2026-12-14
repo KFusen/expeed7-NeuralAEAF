@@ -1,37 +1,35 @@
-# Nikon Z8 04.57.00 release report (R22b Hook #9 Smith settling brake)
+# Nikon Z8 04.58.00 release report (People-eye anti-tree-peeking)
 
 Date: 2026-12-13
 Workspace: `C:\Users\chyfa\.gemini\antigravity\scratch\z8-311-expeed7-models`
-Isolated build tree: `selftrain/rel_0457_r1/` (clean clone of the verified
-`selftrain/rel_0456_r1/` 04.56.00 baseline)
+Isolated build tree: `selftrain/rel_0458_r1/` (clean clone of the real-camera
+verified `selftrain/rel_0456_r1/` 04.56.00 baseline; `rel_0457_r1` was NOT
+used)
 
 ## Deliverable
 
-- Path: `dist-release-0457-r1/Z_8_0457.bin`
+- Path: `dist-release-0458-r1/Z_8_0458.bin`
 - Bytes: `99,051,117`
-- SHA-256: `8e8719efd5e1323d88197b8ab83fe8e0ea872e1843d117b6a9c5da5159c9b35c`
-- Identity: `04.57.00` (runtime and trailer)
-- EG: `eg2070_045700.bi`, `81,807,711` B
-- UI display: `C 4.57` (public instruction word `0xEB2A04 = 0x528006E9`)
+- SHA-256: `96ead09242b2a45ccfa60a2acc37d1391a9f622645f700b3266fc5e55e6d123e`
+- Identity: `04.58.00` (runtime and trailer)
+- EG: `eg2070_045800.bi`, `81,807,711` B
+- UI display: `C 4.58` (public words `04.58`, word `0xEB2A04 = 0x52800709`)
 - `boot_edits = 0`
-- Hooks: exactly `9` (same nine sites as 04.56.00)
+- Hooks: exactly `9` (identical sites to 04.56.00)
 - `sizeof(z8p_control_t) == 0x2000` exact
 
 ## Probe / first cave
 
-- Probe: `130,888` B (`z8_probe_rev.o` text `736` B,
-  `z8_probe_static_af.o` text `512` B)
-- Range: `0x40BA0000..0x40BBFF48`
+- Probe: `130,520` B (`0x40BA0000..0x40BBFDD8`)
 - First-cave limit: `131,072` B
-- Spare: `184` B (`0xB8`) inside `0x40BA0000..0x40BC0000`
-- Second 128 KiB `0x40BC0000..0x40BE0000`: `0` B written (independently
-  re-derived byte count = 0)
+- Spare: `552` B (`0x228`) inside `0x40BA0000..0x40BC0000`
+- Second 128 KiB `0x40BC0000..0x40BE0000`: `0` B written
 - Cave tail zero after the probe: PASS
 - Writable `.data` / `.bss`: `0`
-- Probe SHA-256: `c052b64cf36aa7ad92c9201b902df465e19161b47f66d15a3dc57317393b4dfa`
-- Linked instructions: `15,055`
+- Probe SHA-256: `4843c863a7c4d2a533232a1286e214ce75999b4b60931d3052dd7fc28011fe22`
+- Linked instructions: `14,955`
 
-## Hook table
+## Hook table (9, same sites as 04.56.00)
 
 | # | Site | Symbol | Stock word | Patched word |
 |---|------|--------|------------|--------------|
@@ -45,101 +43,92 @@ Isolated build tree: `selftrain/rel_0457_r1/` (clean clone of the verified
 | 8 | `0x40DFFC78` | `z8_probe_r19_err_trampoline` | `400f00b9` | `17f68232` (`b 0x40BA0540`) |
 | 9 | `0x40E0EB30` | `z8_probe_rev_brake_trampoline` | `6a010094` (`bl 0x40E0F0D8`) | `97f645f4` (`bl 0x40BA0300`) |
 
-## Hook #9 trampoline at `0x40BA0300`
+Hook #9 is byte-identical to the real-camera winning 04.56.00 crisp
+1-frame reversal brake; the 04.57 Smith predictor was not carried over.
 
-```
-40ba0300  a9be7bfd  stp x29, x30, [sp, #-32]!
-40ba0304  f9000be0  str x0, [sp, #16]
-40ba0308  94003259  bl  40bacc6c <z8p_rev_brake_hook>
-40ba030c  f9400be0  ldr x0, [sp, #16]
-40ba0310  a8c27bfd  ldp x29, x30, [sp], #32
-40ba0314  1409bb71  b   40e0f0d8 <fw_soft_limit_clamp>
-```
+## People (`mode == 0`) upgrades
 
-Exactly 24 bytes. The `BL` site preserves `x30 = 0x40E0EB34`; the
-tail-called Nikon clamp returns to the stock continuation.
+1. **Proactive No-P4 P4 synthesis (`z8_probe_b2p.c`)**
+   - `b2_land5_publish` Case A: active P4 keeps the exact 04.56.00
+     closer-eye + 45% clamp, flags `REFINE_P4` (1).
+   - Case B: no active P4, P3 or P0 active. A pure-integer anti-tree-bark
+     visibility score on the real 48x48 RGB crop picks the passing eye with
+     the larger `grad_y`; neither passing => nothing published.
+   - P3 active: existing 1.24x P3 ROI. P3 missing / P0 only: upper-P0 head
+     band `rh=max(P0.h*45/100,160)`, `rw=max(P0.w*55/100,160)`, centre
+     `cy - P0.h/4`, with a 3-zone centre/left/right counter in
+     `z8p_r20_af_state_t.land5_flags[9:8]`.
+   - Gate: `grad_y >= 180 && grad_y*4 >= grad_x*3` on a 5x5 patch of
+     `Y=(R+2G+B)>>2`; geometry `ix in [4..43]`, `iy in [4..34]`,
+     `|ix0-ix1| >= 4`.
+   - CPU0 Path B writes the full 12-byte P4 (`cx|cy<<16`, `w|h<<16`,
+     `max(score,400)|flag=0`), `w=h=clamp(P3?aw/4:aw/6,48,256)`.
+   - `z8p_b2_people_tap` immediately re-calls `z8p_b2_vis_any()` on the same
+     frame after a successful apply; People visual order is P4 > P3 > P0.
+2. **Hook #7 People center-eye x3 weight (`z8_probe_r19.c`)**
+   - `r19_grid_t` gains `has_center` / `center_val` (stack-only, 0 bytes in
+     `z8p_control_t`).
+   - People class 1: exact center cell in band gets `sup += 2` (x3 = 24
+     points); non-center clusters get `score -= 8`. 2-cell eye cluster
+     (`36`) beats 3-cell tree-trunk cluster (`20`). Bird class 2 and all
+     other classes are bit-for-bit unchanged.
+3. **Relaxed Path A (`z8p_b2_land5_apply`)**
+   - `±35%` size tolerance and `2x` position drift, age `<= 150 ms`, 45%
+     shift clamp, paired P4.cx/cy store only.
+4. **`land5 mode1 == 0`** preserved: `mode != 0` is rejected before any
+   state read; `land5_mode1` stays `0` in every suite.
 
-## R22b algorithm (pure GPR, zero division, zero FP/SIMD)
+## Release-only card-log dead code trimmed
 
-- Window widened from `350 ms` to `RB_WINDOW_MS = 500 ms` (full-stroke
-  infinity-to-MOD travel).
-- HOLD (`op != 2/3/4`) clears the Hook #4 single-frame flag and any active
-  brake window.
-- `delta == 0` clears the flag/window and leaves history untouched.
-- Single-frame mutual exclusion with Hook #4 `0x40E0E810`: a Hook #4-damped
-  frame is never damped twice; the flag and any active window are cleared and
-  only direction/time/peak history is updated.
-- A fresh reversal (`is_rev`) increments `rev_count` up to 8: first `4/8`
-  (0.50x), subsequent `3/8` (0.375x).
-- **Small-overshoot gate**: `mag <= prev_peak/2` or `rev_count >= 2` arms a
-  `50 ms` (first) or `60 ms` (repeat) settling window.
-- **Gate A**: a deliberate large reversal (`mag > prev_peak/2`, first count)
-  is damped only on the reversal frame and locks no window; the next frame is
-  immediately `1.0x`.
-- **Smith predictor**: inside an active window, if the previous commanded
-  target `u_prev` is strictly between `cur_pos` and `target_pos`, solve
-  against `cur_pos + half(u_prev - cur_pos)`; otherwise use raw `cur_pos`
-  (zero extra correction when the lens is already moving fast).
-- **Escape Hatch B**: if `mag > init + init/4 + 16` mid-window, cancel the
-  window/counts and pass `1.0x`.
-- Expiry is wrap-safe via `(int32_t)(rev_brake_until_ms - cur_ms) >= 0`.
-- `op == 3` kills `cmd_vel` / `hist[0]` and remaps `drive_op` to
-  Native/Viltrox Z `4` or FTZ `2`.
-- All state lives in the existing 104-byte `r16` tail; every pre-existing
-  offset is unchanged.
+The `Z8BR_B2P.BIN` serializer is compiled out in every release build
+(`Z8P_RELEASE_NO_CARD_LOGS=1`). To keep the first 128 KiB cave clean while
+adding the People-eye code, two diagnostic ring-buffer bodies that only fed
+that serializer were trimmed in release, keeping their live counters:
 
-Control tail layout (`r16` base + offset):
+- `b2_capture_people` (16-slot People diagnostic ring, 0x110-byte result
+  snapshot per slot): release now increments `people_seq` / `people_count`
+  only.
+- `b2_cand26_record` (26-slot cand26 index/status/snapshot ring): release
+  now increments `cand26_calls` only.
+- `z8p_b2_build` / `b2_build_r5` are explicitly released behind
+  `#if Z8P_CARD_LOGS_ENABLED` with a returning stub (GCC already eliminated
+  the unreachable call in 04.56.00, so this is a hard guard, not a size
+  change).
 
-| Field | r16 offset | absolute |
-|---|---:|---:|
-| `static_af_sign` | 72 | 5632 |
-| `static_af_damped_flag` | 73 | 5633 |
-| `rev_last_dir` | 74 | 5634 |
-| `rev_count` | 75 | 5635 |
-| `rev_same_streak` | 76 | 5636 |
-| `brake_dir` | 77 | 5637 |
-| `brake_gain` | 78 | 5638 |
-| `rev_pad` | 79 | 5639 |
-| `static_af_ms` | 80 | 5640 |
-| `rev_last_ms` | 84 | 5644 |
-| `rev_run_peak` | 88 | 5648 |
-| `rev_brake_until_ms` | 92 | 5652 |
-| `rev_brake_init_mag` | 96 | 5656 |
-| `rev_last_cmd_target` | 100 | 5660 |
+All live AF/AI logic, the `land5_rec_count` record path (read by Part B),
+and all Host/Part B checks remain intact.
 
 ## Verification
 
 | Suite | Result |
 |---|---|
 | Full clean build (`r20_clean_build.sh`) | exit 0 |
-| Host ASan/UBSan core | `1000/1000` |
+| Host ASan/UBSan core | `1043/1043` |
 | Host ASan/UBSan AF + L2 | `1038/1038` |
 | Host ASan/UBSan/LSan P0 | `143/143` |
 | Host ASan/UBSan/LSan R20 | `53533/53533` |
-| Host ASan/UBSan/LSan R22b reversal brake | `203/203` |
-| Release host (no card logs) | `98/98` |
+| Host ASan/UBSan/LSan R22 reversal brake | `104/104` |
+| Release host (no card logs) | `131/131` |
 | Release AF | `231/231` |
 | NEON host parity | 18 tiles, `max_abs_diff=0`, PASS |
 | aarch64 real-NEON parity | 18 tiles, `max_abs_diff=0`, PASS |
-| ASM strict audit | PASS, `15,055` instructions, `0` AT/PAR/SIMD-FP/dot/MMIO |
+| ASM strict audit | PASS, `14,955` instructions, 0 AT/PAR/SIMD-FP/dot/MMIO |
 | Link/cave audit | PASS, `27/27` checks |
-| Independent firmware verify | `157/157` |
-| QEMU Part B EL1 | `211/211` |
+| Independent firmware verify | `152/152` |
+| QEMU Part B EL1 | `203/203` |
 | QEMU Part C 35 s full RTOS | `56/56` |
 | Final independent checks | `83/83` |
 
-Part B runs the real linked `0x40E0EB30` trampoline on ARM64 EL1 with a
-per-tick configurable live focus position and covers: 50 ms small-overshoot
-arming, Smith predictor at `t+10/t+20/t+40 ms` (lagging and fast-moving
-positions), Gate A instant release, Escape Hatch B mid-window release,
-2nd-reversal `60 ms + 3/8`, `uint32_t` wraparound, HOLD/zero-delta clears,
-Hook #4 mutual exclusion, NULL/magic fail-safe, and all inherited 04.56.00
-checks.
+Part B adds 9 checks over the inherited 194 (total 203) and runs the real
+linked probe on ARM64 EL1: anti-bark eye gate (horizontal PASS, vertical
+bark REJECT, flat REJECT), No-P4 synthesis from P3 and P0, 12-byte P4
+writeback, same-frame visual-box refresh, Path A ±35%/2x acceptance and
+>40% rejection, People x3 override, and Bird unchanged.
 
 Part C was run exactly with:
 
 ```
---out /tmp/rel0457_partC_out --card /tmp/rel0457_partC_card.raw \
+--out /tmp/rel0458_partC_out --card /tmp/rel0458_partC_card.raw \
 --fresh-card --seconds 35
 ```
 
@@ -149,22 +138,24 @@ Result: `56/56` PASS, `fsck_exit == 0`, `0` Z8BR files/bytes on the card,
 
 ## Safety invariants
 
-- First 128 KiB only: probe `130,888 B <= 131,072 B`; second 128 KiB
+- First 128 KiB only: probe `130,520 B <= 131,072 B`; second 128 KiB
   `0x40BC0000..0x40BE0000` has `0` bytes written.
 - `at s1e1r = 0`, `par_el1 = 0`.
-- Non-worker SIMD/FP = 0; NEON only in `z8ai_infer_neon.o`.
-- `sdot/udot = 0`, MMIO = 0, PMU = 0.
+- Non-worker SIMD/FP = 0; NEON only in `z8ai_infer_neon.o` (1802 insns,
+  0 FP, 0 sdot/udot).
+- MMIO/PMU = 0.
 - No hook reaches `z8ai_*`.
 - No writable `.data` / `.bss`.
 - `sdiv/udiv = 0` in R19, R20, static-AF and R22 objects.
 - CPU1/CPU2 pointer isolation PASS.
-- Card strings/logs = 0; Part C card has `0` Z8BR files/bytes, fsck exit 0.
+- Card strings/logs = 0; Part C card has 0 Z8BR files/bytes, fsck exit 0.
 - Control struct size `0x2000` and all inherited field offsets unchanged.
 
 ## Isolation
 
-- All new source/build/test work is under `selftrain/rel_0457_r1/`.
+- All new source/build/test work is under `selftrain/rel_0458_r1/`.
 - The final package is the only write outside that tree:
-  `dist-release-0457-r1/Z_8_0457.bin` (plus its manifest/sums/notes).
-- `selftrain/rel_0456_r1/`, `dist-release-0456-r1/`, and all other
-  protected baseline/probe/capture paths were only read, never modified.
+  `dist-release-0458-r1/Z_8_0458.bin` plus its manifest/sums/notes.
+- `selftrain/rel_0456_r1/`, `dist-release-0456-r1/`, `selftrain/rel_0457_r1/`,
+  `dist-release-0457-r1/`, `e:\3059\Z_8_0311.bin` and all other protected
+  baseline/probe/capture paths were only read, never modified.

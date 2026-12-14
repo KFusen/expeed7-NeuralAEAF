@@ -1,0 +1,287 @@
+#!/usr/bin/env bash
+# 04.54.01 Clean Isolated R20 release build (Z_8_0454.bin).
+#
+# Clean clone of the real-Z8-verified 04.53.01 base (stage_rel0453_r1) with
+# ONLY the four R20 features layered on.  All 04.53.01 P0 fixes are kept:
+# ctl_init() before the spawn CAS, TCB || heartbeat liveness, lv_on standby
+# silence, epoch generation, NULL-safe L2/B2, owner-tagged b2p lock, seq
+# window 0..6, zero-area guards, ZERO AT S1E1R / PAR_EL1 and ZERO extra
+# Pool-0 heap.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+
+SRC=stage_rel0458_r1/src
+OUT=build_rel0458_r1
+STAGE=stage_rel0458_r1
+DIST=../../dist-release-0458-r1
+CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
+REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
+CF=(
+  -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
+  -fno-asynchronous-unwind-tables -fno-unwind-tables
+  -fno-tree-loop-distribute-patterns -fno-pie -fno-pic
+  -fomit-frame-pointer
+  -mgeneral-regs-only -march=armv8-a -mstrict-align -Wall -Wextra
+  -ffunction-sections -fdata-sections
+  "$CARD_DEF" "$REL_DEF"
+  -I../z8_fw_module -I../c_engine -I"$SRC"
+)
+NCF=(
+  -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
+  -fno-asynchronous-unwind-tables -fno-unwind-tables
+  -fno-tree-loop-distribute-patterns -fno-pie -fno-pic
+  -march=armv8-a+simd -fomit-frame-pointer -Wall -Wextra
+  -ffunction-sections -fdata-sections
+  -DZ8AI_NO_TRACE -DZ8AI_VECTORISED_ONLY
+  -I../z8_fw_module -I../c_engine -I"$SRC"
+)
+HOST_CF=(
+  -O1 -g -std=c11 -D_POSIX_C_SOURCE=199309L -Wall -Wextra
+  -DZ8_PROBE_HOST_TEST -DZ8P_L2_MOCK_DDR
+  -fsanitize=address,undefined -fno-sanitize-recover=all
+  -fno-omit-frame-pointer -I../z8_fw_module -I../c_engine -I"$SRC" -pthread
+)
+RELHOST_CF=("${HOST_CF[@]}" "$REL_DEF")
+
+mkdir -p "$OUT"
+rm -rf "$OUT/host_out" "$OUT/af_out" "$OUT/rel_host_out" "$OUT/rel_af_out"
+mkdir -p "$OUT/host_out" "$OUT/af_out" "$OUT/rel_host_out" "$OUT/rel_af_out"
+
+HOST_SRCS=(
+  "$SRC/z8_probe.c" "$SRC/z8_probe_crop.c" "$SRC/z8_probe_af.c"
+  "$SRC/z8_probe_l2af.c" "$SRC/z8_probe_b2p.c" "$SRC/z8_probe_r19.c"
+  "$SRC/z8_probe_r19_animal.c" "$SRC/z8_probe_r20.c"
+  "$SRC/z8_probe_static_af.c"
+  "$SRC/z8_probe_blobs.c" "$SRC/z8_probe_host_tile.c"
+)
+
+echo "== host ASan+UBSan builds (proven full logic, no release flag) =="
+gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_host" \
+  "$SRC/test_z8_probe_host.c" "${HOST_SRCS[@]}" \
+  ../c_engine/z8ai_infer.c \
+  -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
+  > "$OUT/host_build.log" 2>&1 || { cat "$OUT/host_build.log"; exit 1; }
+gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_af" \
+  "$SRC/test_z8_probe_af.c" "${HOST_SRCS[@]}" \
+  ../c_engine/z8ai_infer.c \
+  -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
+  > "$OUT/af_host_build.log" 2>&1 || { cat "$OUT/af_host_build.log"; exit 1; }
+gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_p0" \
+  "$SRC/test_z8_probe_p0.c" "${HOST_SRCS[@]}" \
+  ../c_engine/z8ai_infer.c \
+  -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
+  > "$OUT/p0_host_build.log" 2>&1 || { cat "$OUT/p0_host_build.log"; exit 1; }
+gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_r20" \
+  "$SRC/test_z8_probe_r20.c" "${HOST_SRCS[@]}" \
+  ../c_engine/z8ai_infer.c \
+  -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
+  > "$OUT/r20_host_build.log" 2>&1 || { cat "$OUT/r20_host_build.log"; exit 1; }
+gcc "${HOST_CF[@]}" -o "$OUT/test_z8ai_neon" \
+  "$SRC/test_z8ai_neon.c" "$SRC/z8_probe_blobs.c" \
+  "$SRC/z8_probe_host_tile.c" \
+  ../c_engine/z8ai_infer.c \
+  -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
+  > "$OUT/neon_host_build.log" 2>&1 || { cat "$OUT/neon_host_build.log"; exit 1; }
+gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_rev" \
+  "$SRC/test_z8_probe_rev.c" "$SRC/z8_probe_static_af.c" \
+  "$SRC/z8_probe_rev.c" \
+  > "$OUT/rev_host_build.log" 2>&1 || { cat "$OUT/rev_host_build.log"; exit 1; }
+
+echo "== host ASan+UBSan release-mode builds (Z8P_RELEASE_NO_CARD_LOGS=1) =="
+gcc "${RELHOST_CF[@]}" -o "$OUT/test_z8_probe_rel_host" \
+  "$SRC/test_z8_probe_host.c" "${HOST_SRCS[@]}" \
+  ../c_engine/z8ai_infer.c \
+  -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
+  > "$OUT/rel_host_build.log" 2>&1 || { cat "$OUT/rel_host_build.log"; exit 1; }
+gcc "${RELHOST_CF[@]}" -o "$OUT/test_z8_probe_rel_af" \
+  "$SRC/test_z8_probe_af.c" "${HOST_SRCS[@]}" \
+  ../c_engine/z8ai_infer.c \
+  -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
+  > "$OUT/rel_af_build.log" 2>&1 || { cat "$OUT/rel_af_build.log"; exit 1; }
+
+echo "== aarch64 NEON-vs-scalar parity binary (qemu-aarch64 user mode) =="
+aarch64-linux-gnu-gcc -O1 -static -std=c11 -D_POSIX_C_SOURCE=199309L \
+  -Wall -Wextra \
+  -I../z8_fw_module -I../c_engine -I"$SRC" \
+  -DZ8AI_NEON_NAMESPACE -DZ8AI_VECTORISED_ONLY -DZ8AI_NO_TRACE \
+  -o "$OUT/test_z8ai_neon_a64" \
+  "$SRC/test_z8ai_neon.c" "$SRC/z8_probe_blobs.c" \
+  "$SRC/z8_probe_host_tile.c" \
+  ../c_engine/z8ai_infer.c "$SRC/z8ai_infer_neon.c" \
+  > "$OUT/neon_a64_build.log" 2>&1 || { cat "$OUT/neon_a64_build.log"; exit 1; }
+
+echo "== control layout + generated hook offsets =="
+gcc -I"$SRC" -I../z8_fw_module -I../c_engine "$STAGE/offsets_r20_clean.c" \
+  -o "$OUT/offsets_r20_clean" || exit 1
+"$OUT/offsets_r20_clean" --header > "$OUT/z8p_r5_offsets.h" || exit 1
+"$OUT/offsets_r20_clean" > "$OUT/offsets.txt" || exit 1
+head -1 "$OUT/offsets.txt"
+grep -E '^(r16_|sizeof|b2p_file_bytes|b2p_reid_bytes|r19_|r20hr_|af_r20)' \
+  "$OUT/offsets.txt" || true
+
+echo "== release firmware objects (-Os -mgeneral-regs-only, function sections) =="
+for f in z8_probe.c z8_probe_crop.c z8_probe_af.c z8_probe_l2af.c \
+         z8_probe_b2p.c z8_probe_blobs.c z8_probe_r19.c \
+         z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c \
+         z8_probe_rev.c; do
+  case "$f" in
+    z8_probe_b2p.c) fc=("${CF[@]}" -fno-tree-forwprop) ;;
+    *)              fc=("${CF[@]}") ;;
+  esac
+  aarch64-linux-gnu-gcc "${fc[@]}" -c "$SRC/$f" \
+    -o "$OUT/${f%.c}.o" || exit 1
+done
+aarch64-linux-gnu-gcc "${NCF[@]}" -c "$SRC/z8ai_infer_neon.c" \
+  -o "$OUT/z8ai_infer_neon.o" || exit 1
+aarch64-linux-gnu-gcc -I"$OUT" -I"$SRC" -c "$SRC/z8_probe_hooks.S" \
+  -o "$OUT/z8_probe_hooks.o" || exit 1
+aarch64-linux-gnu-ld -r --gc-sections -u z8_probe_entry \
+  -u z8_probe_result_trampoline -u z8_probe_publish_trampoline \
+  -u z8_probe_spawn_trampoline -u z8_probe_static_servo_trampoline \
+  -u z8_probe_rev_brake_trampoline \
+  -u z8_probe_mode_tap_trampoline -u z8_probe_cand_tap_trampoline \
+  -u z8_probe_r19_vote_trampoline -u z8_probe_r19_err_trampoline \
+  -o "$OUT/z8_probe_combined.o" \
+  "$OUT/z8_probe.o" "$OUT/z8_probe_crop.o" "$OUT/z8_probe_af.o" \
+  "$OUT/z8_probe_l2af.o" "$OUT/z8_probe_b2p.o" "$OUT/z8_probe_r19.o" \
+  "$OUT/z8_probe_r19_animal.o" "$OUT/z8_probe_r20.o" \
+  "$OUT/z8_probe_static_af.o" "$OUT/z8_probe_rev.o" \
+  "$OUT/z8ai_infer_neon.o" \
+  "$OUT/z8_probe_blobs.o" "$OUT/z8_probe_hooks.o" || exit 1
+
+echo "== checked link at 0x40BA0000 (limit 0x40BC0000 = 128 KiB) =="
+python3 "$SRC/stage4b_link.py" "$OUT/z8_probe_combined.o" \
+  --bin "$OUT/z8_probe_linked.bin" --json "$OUT/z8_probe_link.json" \
+  --limit 0x40BC0000 > "$OUT/link.log" 2>&1 || { cat "$OUT/link.log"; exit 1; }
+cat "$OUT/link.log"
+
+echo "== audit ELF at 0x40BA0000 (same object, normal ELF view) =="
+aarch64-linux-gnu-ld -T "$SRC/z8_probe_elf.ld" -o "$OUT/z8_probe.elf" \
+  "$OUT/z8_probe_combined.o" || exit 1
+
+echo "== objdump + strict audit (0 SIMD/FP, 0 AT/PAR, NEON only in worker) =="
+aarch64-linux-gnu-objdump -d "$OUT/z8_probe_combined.o" \
+  > "$OUT/z8_probe_full.disasm.txt" || exit 1
+aarch64-linux-gnu-objdump -d "$OUT/z8_probe.elf" \
+  > "$OUT/z8_probe_elf.disasm.txt" || exit 1
+aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
+  > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
+python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
+  --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
+  --json "$OUT/stage_rel0458_r1_asm_audit.json" \
+  > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
+tail -5 "$OUT/asm_audit.log"
+
+echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
+python3 "$STAGE/r20_clean_link_audit.py" \
+  --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
+  --json "$OUT/stage_rel0458_r1_link_audit.json" \
+  > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
+cat "$OUT/link_audit.log"
+
+echo "== host core test =="
+ASAN_OPTIONS=detect_leaks=0 "$OUT/test_z8_probe_host" \
+  "$OUT/host_out" "$SRC/parse_z8br_dump.py" python3 "$SRC" \
+  "$SRC/parse_z8br_crop.py" "$STAGE/parse_b2p.py" \
+  > "$OUT/host_test.log" 2>&1
+rc=$?
+echo "$rc" > "$OUT/host_test.exit"
+tail -12 "$OUT/host_test.log"
+
+echo "== host AF + L2 test (ASan+UBSan) =="
+ASAN_OPTIONS=detect_leaks=0 "$OUT/test_z8_probe_af" "$OUT/af_out" \
+  "$SRC/parse_z8br_af6b.py" python3 "$SRC/parse_l2af.py" \
+  > "$OUT/af_test.log" 2>&1
+rc2=$?
+echo "$rc2" > "$OUT/af_test.exit"
+tail -12 "$OUT/af_test.log"
+
+echo "== dedicated P0 Auto-Sleep suite (ASan+UBSan+LeakSanitizer) =="
+ASAN_OPTIONS=detect_leaks=1 "$OUT/test_z8_probe_p0" \
+  > "$OUT/p0_test.log" 2>&1
+rcp0=$?
+echo "$rcp0" > "$OUT/p0_test.exit"
+cat "$OUT/p0_test.log"
+
+echo "== dedicated R20 suite (ASan+UBSan+LeakSanitizer) =="
+ASAN_OPTIONS=detect_leaks=1 "$OUT/test_z8_probe_r20" \
+  > "$OUT/r20_test.log" 2>&1
+rcr20=$?
+echo "$rcr20" > "$OUT/r20_test.exit"
+cat "$OUT/r20_test.log"
+
+echo "== dedicated R22 reversal-brake suite (ASan+UBSan+LeakSanitizer) =="
+ASAN_OPTIONS=detect_leaks=1 "$OUT/test_z8_probe_rev" \
+  > "$OUT/rev_test.log" 2>&1
+rcrev=$?
+echo "$rcrev" > "$OUT/rev_test.exit"
+cat "$OUT/rev_test.log"
+
+echo "== static CPU1/CPU2 buffer-isolation check =="
+python3 "$STAGE/r20_clean_static_isolation.py" \
+  --json "$OUT/r20_static_isolation.json" \
+  > "$OUT/r20_static_isolation.log" 2>&1 || {
+    cat "$OUT/r20_static_isolation.log"; exit 1; }
+cat "$OUT/r20_static_isolation.log"
+
+echo "== host NEON parity (scalar twin vs c_engine reference) =="
+ASAN_OPTIONS=detect_leaks=0 "$OUT/test_z8ai_neon" 2 \
+  > "$OUT/neon_host_test.log" 2>&1
+rc3=$?
+echo "$rc3" > "$OUT/neon_host_test.exit"
+tail -12 "$OUT/neon_host_test.log"
+
+echo "== aarch64 real-NEON parity (qemu-aarch64 -cpu max) =="
+qemu-aarch64 -cpu max "$OUT/test_z8ai_neon_a64" 8 \
+  > "$OUT/neon_a64_test.log" 2>&1
+rc4=$?
+echo "$rc4" > "$OUT/neon_a64_test.exit"
+tail -12 "$OUT/neon_a64_test.log"
+
+echo "== release no-card-log host proof (ASan+UBSan) =="
+ASAN_OPTIONS=detect_leaks=0 "$OUT/test_z8_probe_rel_host" \
+  "$OUT/rel_host_out" "$SRC/parse_z8br_dump.py" python3 "$SRC" \
+  "$SRC/parse_z8br_crop.py" "$STAGE/parse_b2p.py" \
+  > "$OUT/rel_host_test.log" 2>&1
+rc5=$?
+echo "$rc5" > "$OUT/rel_host_test.exit"
+tail -8 "$OUT/rel_host_test.log"
+ASAN_OPTIONS=detect_leaks=0 "$OUT/test_z8_probe_rel_af" "$OUT/rel_af_out" \
+  "$SRC/parse_z8br_af6b.py" python3 "$SRC/parse_l2af.py" \
+  > "$OUT/rel_af_test.log" 2>&1
+rc6=$?
+echo "$rc6" > "$OUT/rel_af_test.exit"
+tail -8 "$OUT/rel_af_test.log"
+
+if [ "$(cat "$OUT/host_test.exit")" != "0" ] || \
+   [ "$(cat "$OUT/af_test.exit")" != "0" ] || \
+   [ "$(cat "$OUT/p0_test.exit")" != "0" ] || \
+   [ "$(cat "$OUT/r20_test.exit")" != "0" ] || \
+   [ "$(cat "$OUT/rev_test.exit")" != "0" ] || \
+   [ "$(cat "$OUT/neon_host_test.exit")" != "0" ] || \
+   [ "$(cat "$OUT/neon_a64_test.exit")" != "0" ] || \
+   [ "$(cat "$OUT/rel_host_test.exit")" != "0" ] || \
+   [ "$(cat "$OUT/rel_af_test.exit")" != "0" ]; then
+  echo "FAILED: host=$rc af=$rc2 p0=$rcp0 r20=$rcr20 rev=$rcrev neon_host=$rc3 neon_a64=$rc4 rel_host=$rc5 rel_af=$rc6"
+  exit 1
+fi
+
+echo "== build complete =="
+python3 - "$OUT/z8_probe_link.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
+PY
+
+echo "== pack 04.58.00 firmware (dist-release-0458-r1) =="
+mkdir -p "$DIST"
+python3 "$STAGE/pack_r20_clean.py" --out-dir "$DIST" \
+  > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
+tail -25 "$OUT/pack.log"
+
+echo "== independent firmware verification =="
+python3 "$STAGE/verify_r20_clean_fw.py" \
+  --json "$STAGE/stage_rel0458_r1_verify.json" \
+  > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
+tail -30 "$OUT/verify.log"
+exit 0
