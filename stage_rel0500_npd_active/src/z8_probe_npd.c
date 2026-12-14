@@ -71,25 +71,28 @@ typedef struct npd_win_meta {
     uint8_t state_d;
     uint8_t valid_disp;
     uint8_t gate;
+    int32_t k_lr;
     int32_t k_ch;
     int32_t disp_q8;
     int32_t offset_10;
     int32_t raw_c0;
     int32_t field_curv;
     int32_t final_a;
+    uint16_t e_flags;
+    uint16_t pad0;
 } npd_win_meta_t;
 
 typedef struct npd_probe_aux {
-    npd_win_meta_t win[16];      /* 448 B */
+    npd_win_meta_t win[16];      /* 576 B */
     uint16_t sel_k[16];          /*  32 B */
     uint16_t sel_g[16];          /*  32 B */
     int32_t nvals[16];           /*  64 B */
     int32_t nnvals[16];          /*  64 B */
     uint8_t rec[Z8P_NPD_SHADOW_FRAME_BYTES]; /* 192 B */
-    uint8_t pad[192];            /* 192 B -> 1,024 B */
+    uint8_t pad[64];             /*  64 B -> 1,024 B */
 } npd_probe_aux_t;
 
-_Static_assert(sizeof(npd_win_meta_t) == 28u, "npd win meta size");
+_Static_assert(sizeof(npd_win_meta_t) == 36u, "npd win meta size");
 _Static_assert(sizeof(npd_probe_aux_t) == 1024u, "npd probe aux size");
 
 typedef struct npd_fs {
@@ -125,6 +128,13 @@ typedef struct npd_fs {
     uint32_t redbox_frames;
     uint32_t redbox_frames_nonempty;
     uint32_t redbox_frames_nn_rescued;
+    uint32_t active_frames_written;
+    uint32_t active_clean_wins;
+    uint32_t active_d3_rescued_wins;
+    uint32_t active_redbox_frames;
+    uint32_t active_redbox_wins;
+    uint32_t active_deadband_kept;
+    uint32_t active_clamped_skip;
     uint32_t flags;
     uint32_t af_period_us;
 } npd_fs_t;
@@ -298,6 +308,46 @@ static int npd_ld32(uint64_t va, uint32_t *out)
     *out = (uint32_t)b[0] | ((uint32_t)b[1] << 8) |
            ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
     return 1;
+}
+
+__attribute__((noinline))
+static int npd_st_m(uint64_t va, const uint8_t *src, uint32_t n, uint64_t mask)
+{
+    volatile uint8_t *d;
+    uint32_t i;
+
+    if (npd_ram_ok_m(va, n, mask) == 0) return 0;
+    if (n == 0u) return 1;
+#ifdef Z8_PROBE_HOST_TEST
+    {
+        const uint8_t *p0 = z8p_test_np2k_map(va);
+        if (p0 == 0) return 0;
+        if (n > 1u && z8p_test_np2k_map(va + (uint64_t)n - 1ull) == 0) return 0;
+        d = (volatile uint8_t *)(uintptr_t)p0;
+    }
+#else
+    d = (volatile uint8_t *)(uintptr_t)va;
+#endif
+    for (i = 0u; i < n; i++) d[i] = src[i];
+    return 1;
+}
+
+static int npd_st16(uint64_t va, uint16_t v)
+{
+    uint8_t b[2];
+    b[0] = (uint8_t)v;
+    b[1] = (uint8_t)(v >> 8);
+    return npd_st_m(va, b, 2u, 1ull);
+}
+
+static int npd_st32(uint64_t va, uint32_t v)
+{
+    uint8_t b[4];
+    b[0] = (uint8_t)v;
+    b[1] = (uint8_t)(v >> 8);
+    b[2] = (uint8_t)(v >> 16);
+    b[3] = (uint8_t)(v >> 24);
+    return npd_st_m(va, b, 4u, 3ull);
 }
 
 /* ------------------------------------------------------------------ */
@@ -485,7 +535,8 @@ static uint64_t npd_ms_ticks(uint64_t f, uint32_t ms)
     return per_s * (uint64_t)ms;
 }
 
-/* Exact Phase-1 0x40DF9538 raw_defocus conversion for modes 2/4/6. */
+/* Exact Phase-1 0x40DF9538 raw_defocus conversion for modes 0/2/4/6.
+ * Mode 0 (all-red-box fallback) uses dual-channel K_LR with mode 2 math. */
 static int32_t npd_nikon_raw_c0(uint32_t mode, int32_t disp_q8,
                                 uint32_t K_lens, uint32_t K_ch,
                                 uint32_t scale_0c, uint32_t mode6_shift,
@@ -494,12 +545,20 @@ static int32_t npd_nikon_raw_c0(uint32_t mode, int32_t disp_q8,
     uint32_t K_eff;
     int64_t x12, num, a, w24;
 
-    if (mode != 2u && mode != 4u && mode != 6u) {
+    if (mode != 0u && mode != 2u && mode != 4u && mode != 6u) {
+        *ok = 0;
+        return 0;
+    }
+    if (K_lens == 0u || K_ch == 0u || scale_0c == 0u) {
         *ok = 0;
         return 0;
     }
     K_eff = (uint32_t)(((uint64_t)K_lens * (uint32_t)K_ch) >> 8);
-    if (mode == 2u || mode == 4u) {
+    if (K_eff == 0u) {
+        *ok = 0;
+        return 0;
+    }
+    if (mode != 6u) {
         x12 = (int64_t)disp_q8 * (int64_t)scale_0c + (int64_t)offset_10;
     } else {
         x12 = (int64_t)disp_q8 * (int64_t)scale_0c *
@@ -510,6 +569,37 @@ static int32_t npd_nikon_raw_c0(uint32_t mode, int32_t disp_q8,
     w24 = npd_floor_shr(a, 8u);
     *ok = 1;
     return (int32_t)(uint32_t)w24;
+}
+
+/* Aperture-checked read of Nikon 0xA037D2FD0 linearization constant c_lin
+ * matching 0x40DF9948..0x40DF9A14.  Returns 0 if table is unmapped/zero. */
+static int32_t npd_read_c_lin(uint32_t mode, uint32_t scale_0c)
+{
+    uint32_t raw9 = 0u, c_lin = 0u;
+    uint16_t lim10 = 0u, lim8 = 0u;
+    uint32_t abs9, off;
+
+    if (npd_ld32(Z8P_NPD_LIN_TBL_VA + 0x004ull, &raw9) == 0 ||
+        npd_ld16(Z8P_NPD_LIN_TBL_VA + 0x402ull, &lim10) == 0 ||
+        npd_ld16(Z8P_NPD_LIN_TBL_VA + 0x404ull, &lim8) == 0) {
+        return 0;
+    }
+    abs9 = ((int32_t)raw9 < 0) ? (uint32_t)(-(int64_t)(int32_t)raw9) : raw9;
+    if (mode == 6u) {
+        if (abs9 <= (uint32_t)lim10) off = 0x5E4u;
+        else if (abs9 <= (uint32_t)lim8) off = 0x5E8u;
+        else off = 0x5ECu;
+    } else if ((scale_0c & 0xFFFFu) == 3u) {
+        if (abs9 <= (uint32_t)lim10) off = 0x6A8u;
+        else if (abs9 <= (uint32_t)lim8) off = 0x6ACu;
+        else off = 0x6B0u;
+    } else {
+        if (abs9 <= (uint32_t)lim10) off = 0x5D8u;
+        else if (abs9 <= (uint32_t)lim8) off = 0x5DCu;
+        else off = 0x5E0u;
+    }
+    if (npd_ld32(Z8P_NPD_LIN_TBL_VA + (uint64_t)off, &c_lin) == 0) return 0;
+    return (int32_t)c_lin;
 }
 
 static int32_t npd_clamp_s32(int64_t v)
@@ -665,11 +755,16 @@ static void npd_score_frame(const z8_npd_workspace_t *ws, npd_probe_aux_t *aux,
         if (npd_sign_match(out->disp_fused_q8[i], wm->disp_q8) != 0)
             fs->fused_sign_ok++;
 
-        nn_raw = npd_nikon_raw_c0(wm->mode,
-                                  out->disp_fused_q8[i],
-                                  ci->K_lens, wm->k_ch,
-                                  ci->scale_0c, ci->mode6_shift,
-                                  wm->offset_10, &okraw);
+        okraw = 0;
+        if (wm->mode == 2u || wm->mode == 4u || wm->mode == 6u) {
+            nn_raw = npd_nikon_raw_c0(wm->mode,
+                                      out->disp_fused_q8[i],
+                                      ci->K_lens,
+                                      (wm->k_ch > 0) ? (uint32_t)wm->k_ch
+                                                     : (uint32_t)wm->k_lr,
+                                      ci->scale_0c, ci->mode6_shift,
+                                      wm->offset_10, &okraw);
+        }
         if (okraw != 0) {
             int64_t er = (int64_t)nn_raw - (int64_t)wm->raw_c0;
             if (er < 0) er = -er;
@@ -739,6 +834,181 @@ static void npd_score_frame(const z8_npd_workspace_t *ws, npd_probe_aux_t *aux,
         }
     }
 }
+
+#if Z8P_NPD_ACTIVE_ENABLED
+static int npd_write_rescued_win(uint64_t ctx_va, uint64_t rec,
+                                 uint16_t gidx, const npd_win_meta_t *wm,
+                                 int32_t nn_disp, int32_t raw_c0,
+                                 int32_t lin_14, int32_t final_a,
+                                 uint32_t new_d)
+{
+    uint32_t sub = (new_d == 2u) ? 2u : 0u;
+    uint16_t e_new = (uint16_t)((wm->e_flags & 0xFFF0u) |
+                                ((new_d & 3u) << 2) | (sub & 3u));
+
+    if (wm->mode == 0u) {
+        if (npd_st32(rec + 0x004ull, 2u) == 0) return 0;
+    }
+    if (npd_st32(rec + 0x014ull, (uint32_t)lin_14) == 0 ||
+        npd_st32(rec + 0x018ull, new_d) == 0 ||
+        npd_st32(rec + 0x088ull, (uint32_t)final_a) == 0 ||
+        npd_st32(rec + 0x08Cull, sub) == 0 ||
+        npd_st32(rec + 0x0C0ull, (uint32_t)raw_c0) == 0 ||
+        npd_st32(rec + 0x340ull, 0u) == 0 ||
+        npd_st16(rec + 0x3AAull, 1u) == 0 ||
+        npd_st32(rec + 0x3B4ull, (uint32_t)nn_disp) == 0) {
+        return 0;
+    }
+    if (npd_st32(ctx_va + Z8P_NPD_CTX_GRID_A + 4ull * (uint64_t)gidx,
+                 (uint32_t)final_a) == 0 ||
+        npd_st32(ctx_va + Z8P_NPD_CTX_GRID_B + 4ull * (uint64_t)gidx,
+                 0u) == 0 ||
+        npd_st16(ctx_va + Z8P_NPD_CTX_GRID_D + 2ull * (uint64_t)gidx,
+                 (uint16_t)new_d) == 0 ||
+        npd_st16(ctx_va + Z8P_NPD_CTX_GRID_E + 2ull * (uint64_t)gidx,
+                 e_new) == 0) {
+        return 0;
+    }
+    return 1;
+}
+
+/* 05.00.00 Full Active Neural PDAF (Scheme B) writeback into live Nikon ctx. */
+static void npd_active_writeback(uint64_t ctx_va, const z8_npd_workspace_t *ws,
+                                 const npd_probe_aux_t *aux,
+                                 const npd_ctx_info_t *ci, uint32_t n_win,
+                                 npd_fs_t *fs)
+{
+    const z8_npd_frame_out_t *out = &ws->out;
+    uint32_t i;
+
+    if (ci->K_lens == 0u || ci->scale_0c == 0u) return;
+
+    /* Case 1: All-red-box frame (Nikon 0/16 valid).  Only engage if >=4
+     * high-confidence Neural windows agree within <=2 px (rejects blank
+     * walls / pure noise frames). */
+    if (fs->n_valid_nikon == 0u) {
+        if (fs->redbox_frames_nn_rescued == 0u) return;
+        for (i = 0u; i < n_win; i++) {
+            const npd_win_meta_t *wm = &aux->win[i];
+            int32_t nn_disp, k_eff_ch, raw_c0, c_lin, lin_14, final_a;
+            int64_t d;
+            int okraw = 0;
+            uint32_t new_d;
+            uint64_t rec;
+
+            if (wm->gate != 0u || out->valid[i] < 128u ||
+                out->quality[i] < 128u) continue;
+            nn_disp = out->disp_fused_q8[i];
+            d = (int64_t)nn_disp - (int64_t)fs->nn_med;
+            if (d < 0) d = -d;
+            if (d > 512) continue;
+            k_eff_ch = (wm->k_ch > 0) ? wm->k_ch : wm->k_lr;
+            if (k_eff_ch <= 0) continue;
+            raw_c0 = npd_nikon_raw_c0(wm->mode, nn_disp, ci->K_lens,
+                                      (uint32_t)k_eff_ch, ci->scale_0c,
+                                      ci->mode6_shift, wm->offset_10, &okraw);
+            if (okraw == 0) continue;
+            c_lin = npd_read_c_lin(wm->mode, ci->scale_0c);
+            lin_14 = z8_npd_nikon_linearize(raw_c0, ci->w2_4e, c_lin);
+            final_a = (int32_t)((uint32_t)lin_14 + (uint32_t)wm->field_curv +
+                                (uint32_t)ci->g_off70);
+            new_d = (out->valid[i] >= 176u && out->quality[i] >= 176u)
+                        ? 1u : 2u;
+            rec = ctx_va + Z8P_NPD_CTX_REC_BASE +
+                  (uint64_t)aux->sel_k[i] * Z8P_NPD_REC_STRIDE;
+            if (npd_write_rescued_win(ctx_va, rec, aux->sel_g[i], wm,
+                                      nn_disp, raw_c0, lin_14, final_a,
+                                      new_d) != 0) {
+                fs->active_redbox_wins++;
+                fs->active_redbox_frames = 1u;
+                fs->active_frames_written = 1u;
+            }
+        }
+        return;
+    }
+
+    /* Case 2: Full Active across all high-confidence windows (clean override +
+     * micro-deadband guard + isolated branch suppression + D==3 rescue). */
+    for (i = 0u; i < n_win; i++) {
+        const npd_win_meta_t *wm = &aux->win[i];
+        int32_t nn_disp, k_eff_ch, raw_c0, c_lin, lin_14, final_a;
+        int okraw = 0;
+        uint64_t rec;
+
+        if (wm->gate != 0u || out->valid[i] < 128u ||
+            out->quality[i] < 128u) continue;
+        k_eff_ch = (wm->k_ch > 0) ? wm->k_ch : wm->k_lr;
+        if (k_eff_ch <= 0) continue;
+        nn_disp = out->disp_fused_q8[i];
+        rec = ctx_va + Z8P_NPD_CTX_REC_BASE +
+              (uint64_t)aux->sel_k[i] * Z8P_NPD_REC_STRIDE;
+
+        if (wm->state_d < 3u) {
+            int64_t an = (wm->disp_q8 < 0) ? -(int64_t)wm->disp_q8
+                                           : (int64_t)wm->disp_q8;
+            int64_t ann = (nn_disp < 0) ? -(int64_t)nn_disp
+                                        : (int64_t)nn_disp;
+            int64_t diff = (int64_t)nn_disp - (int64_t)wm->disp_q8;
+            if (diff < 0) diff = -diff;
+
+            /* In-focus micro-deadband guard: keep stock D==0 zero untouched. */
+            if (wm->state_d == 0u && an <= 64 && ann <= 96 && diff <= 96) {
+                fs->active_deadband_kept++;
+                continue;
+            }
+            /* Large-jump sanity guard (>24 px jump on clean D==0 requires
+             * strong >=6-win Neural consensus matching nn_med within 2 px). */
+            if (wm->state_d == 0u && diff > 6144) {
+                int64_t dm = (int64_t)nn_disp - (int64_t)fs->nn_med;
+                if (dm < 0) dm = -dm;
+                if (!(fs->n_highconf_nn >= 6u && dm <= 512)) {
+                    fs->active_clamped_skip++;
+                    continue;
+                }
+            }
+            raw_c0 = npd_nikon_raw_c0(wm->mode, nn_disp, ci->K_lens,
+                                      (uint32_t)k_eff_ch, ci->scale_0c,
+                                      ci->mode6_shift, wm->offset_10, &okraw);
+            if (okraw == 0) continue;
+            c_lin = npd_read_c_lin(wm->mode, ci->scale_0c);
+            lin_14 = z8_npd_nikon_linearize(raw_c0, ci->w2_4e, c_lin);
+            final_a = (int32_t)((uint32_t)lin_14 + (uint32_t)wm->field_curv +
+                                (uint32_t)ci->g_off70);
+            if (npd_st32(rec + 0x014ull, (uint32_t)lin_14) != 0 &&
+                npd_st32(rec + 0x088ull, (uint32_t)final_a) != 0 &&
+                npd_st32(rec + 0x0C0ull, (uint32_t)raw_c0) != 0 &&
+                npd_st32(rec + 0x3B4ull, (uint32_t)nn_disp) != 0 &&
+                npd_st32(ctx_va + Z8P_NPD_CTX_GRID_A +
+                         4ull * (uint64_t)aux->sel_g[i],
+                         (uint32_t)final_a) != 0) {
+                fs->active_clean_wins++;
+                fs->active_frames_written = 1u;
+            }
+        } else {
+            int64_t dm = (int64_t)nn_disp - (int64_t)fs->nn_med;
+            uint32_t new_d;
+            if (dm < 0) dm = -dm;
+            if (dm > 512) continue;
+            raw_c0 = npd_nikon_raw_c0(wm->mode, nn_disp, ci->K_lens,
+                                      (uint32_t)k_eff_ch, ci->scale_0c,
+                                      ci->mode6_shift, wm->offset_10, &okraw);
+            if (okraw == 0) continue;
+            c_lin = npd_read_c_lin(wm->mode, ci->scale_0c);
+            lin_14 = z8_npd_nikon_linearize(raw_c0, ci->w2_4e, c_lin);
+            final_a = (int32_t)((uint32_t)lin_14 + (uint32_t)wm->field_curv +
+                                (uint32_t)ci->g_off70);
+            new_d = (out->valid[i] >= 176u && out->quality[i] >= 176u)
+                        ? 1u : 2u;
+            if (npd_write_rescued_win(ctx_va, rec, aux->sel_g[i], wm,
+                                      nn_disp, raw_c0, lin_14, final_a,
+                                      new_d) != 0) {
+                fs->active_d3_rescued_wins++;
+                fs->active_frames_written = 1u;
+            }
+        }
+    }
+}
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Live scorecard update (seqlock; CPU0 never blocks)                 */
@@ -816,6 +1086,13 @@ static void npd_score_apply(z8p_npd_shadow_state_t *st, const npd_fs_t *fs,
         st->redbox_frames += fs->redbox_frames;
         st->redbox_frames_nonempty += fs->redbox_frames_nonempty;
         st->redbox_frames_nn_rescued += fs->redbox_frames_nn_rescued;
+        st->active_frames_written += fs->active_frames_written;
+        st->active_clean_wins += fs->active_clean_wins;
+        st->active_d3_rescued_wins += fs->active_d3_rescued_wins;
+        st->active_redbox_frames += fs->active_redbox_frames;
+        st->active_redbox_wins += fs->active_redbox_wins;
+        st->active_deadband_kept += fs->active_deadband_kept;
+        st->active_clamped_skip += fs->active_clamped_skip;
     }
     npd_dmb();
     st->score_seq++;
@@ -977,27 +1254,33 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
             if (i < n_win) {
                 uint64_t rec = ctx_va + Z8P_NPD_CTX_REC_BASE +
                                (uint64_t)aux->sel_k[i] * Z8P_NPD_REC_STRIDE;
-                uint32_t v_mode, v_d, v_kch, v_disp, v_off, v_raw;
+                uint32_t v_mode, v_d, v_klr, v_kch, v_disp, v_off, v_raw;
                 uint32_t v_fc, v_final;
+                uint16_t v_eflags = 0u;
                 if (npd_ld32(rec + 0x004ull, &v_mode) == 0 ||
                     npd_ld32(rec + 0x018ull, &v_d) == 0 ||
+                    npd_ld32(rec + 0x01Cull, &v_klr) == 0 ||
                     npd_ld32(rec + 0x028ull, &v_kch) == 0 ||
                     npd_ld32(rec + 0x3B4ull, &v_disp) == 0 ||
                     npd_ld32(rec + 0x3ACull, &v_off) == 0 ||
                     npd_ld32(rec + 0x0C0ull, &v_raw) == 0 ||
                     npd_ld32(rec + 0x04Cull, &v_fc) == 0 ||
-                    npd_ld32(rec + 0x088ull, &v_final) == 0) {
+                    npd_ld32(rec + 0x088ull, &v_final) == 0 ||
+                    npd_ld16(ctx_va + Z8P_NPD_CTX_GRID_E +
+                             2ull * (uint64_t)aux->sel_g[i], &v_eflags) == 0) {
                     ok = 0;
                     break;
                 }
                 wm->mode = (uint8_t)(v_mode & 0xFFu);
                 wm->state_d = (uint8_t)(v_d & 0xFFu);
+                wm->k_lr = (int32_t)v_klr;
                 wm->k_ch = (int32_t)v_kch;
                 wm->disp_q8 = (int32_t)v_disp;
                 wm->offset_10 = (int32_t)v_off;
                 wm->raw_c0 = (int32_t)v_raw;
                 wm->field_curv = (int32_t)v_fc;
                 wm->final_a = (int32_t)v_final;
+                wm->e_flags = v_eflags;
                 wm->valid_disp = (wm->state_d < 3u &&
                                   wm->disp_q8 != Z8P_NPD_INVALID_DISPARITY)
                                      ? 1u : 0u;
@@ -1027,6 +1310,9 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
         did_infer = 1;
         infer_us = npd_ticks_to_us(infer_ticks);
         npd_score_frame(ws, aux, &ci, n_win, &fs);
+#if Z8P_NPD_ACTIVE_ENABLED
+        npd_active_writeback(ctx_va, ws, aux, &ci, n_win, &fs);
+#endif
         if (shoot_mode >= 0x20Du) fs.flags |= Z8P_NPD_FR_FLAG_H20_BURST;
         t_hook1 = z8p_read_cv();
     } else {
@@ -1148,6 +1434,15 @@ static void npd_hdr_write(uint8_t *img, const z8p_npd_shadow_state_t *st,
     npd_put32(img + Z8P_NPD_H_RING_SEQ, st->ring_seq);
     npd_put32(img + Z8P_NPD_H_DROPPED_FLUSH, st->dropped_flushing);
     npd_put64(img + Z8P_NPD_H_NORM_TICKS_SUM, st->norm_ticks_sum);
+    npd_put32(img + Z8P_NPD_H_ACTIVE_ENABLED,
+              (uint32_t)Z8P_NPD_ACTIVE_ENABLED);
+    npd_put32(img + Z8P_NPD_H_ACTIVE_FRAMES, st->active_frames_written);
+    npd_put32(img + Z8P_NPD_H_ACTIVE_CLEAN_WINS, st->active_clean_wins);
+    npd_put32(img + Z8P_NPD_H_ACTIVE_D3_WINS, st->active_d3_rescued_wins);
+    npd_put32(img + Z8P_NPD_H_ACTIVE_REDBOX_FRAMES, st->active_redbox_frames);
+    npd_put32(img + Z8P_NPD_H_ACTIVE_REDBOX_WINS, st->active_redbox_wins);
+    npd_put32(img + Z8P_NPD_H_ACTIVE_DEADBAND_KEPT, st->active_deadband_kept);
+    npd_put32(img + Z8P_NPD_H_ACTIVE_CLAMPED_SKIP, st->active_clamped_skip);
 }
 
 /* ------------------------------------------------------------------ */

@@ -38,6 +38,10 @@
 #define Z8P_NPD_CAP_ENABLED 1
 #endif
 
+#ifndef Z8P_NPD_ACTIVE_ENABLED
+#define Z8P_NPD_ACTIVE_ENABLED 1
+#endif
+
 /* File / ring geometry. */
 #define Z8P_NPD_SHADOW_FILE_BYTES        62472u
 #define Z8P_NPD_SHADOW_HEADER_BYTES      1024u
@@ -62,7 +66,7 @@
 #define Z8P_NPD_SHADOW_MAGIC             0x3148534Eu /* "NSH1" */
 #define Z8P_NPD_SHADOW_END_MAGIC         0x35444E45u /* "END5" */
 #define Z8P_NPD_SHADOW_FRAME_MAGIC       0x35384853u /* "SH85" */
-#define Z8P_NPD_SHADOW_VERSION           1u
+#define Z8P_NPD_SHADOW_VERSION           2u
 
 /* Private 80 KiB RW window offsets. */
 #define Z8P_NPD_WS_OFF                   0x00000u
@@ -130,7 +134,15 @@
 #define Z8P_NPD_H_RING_SEQ               0x210u
 #define Z8P_NPD_H_DROPPED_FLUSH          0x214u
 #define Z8P_NPD_H_NORM_TICKS_SUM         0x218u
-#define Z8P_NPD_H_RESERVED               0x220u /* ..0x3FF zero           */
+#define Z8P_NPD_H_ACTIVE_ENABLED         0x220u
+#define Z8P_NPD_H_ACTIVE_FRAMES          0x224u
+#define Z8P_NPD_H_ACTIVE_CLEAN_WINS      0x228u
+#define Z8P_NPD_H_ACTIVE_D3_WINS         0x22Cu
+#define Z8P_NPD_H_ACTIVE_REDBOX_FRAMES   0x230u
+#define Z8P_NPD_H_ACTIVE_REDBOX_WINS     0x234u
+#define Z8P_NPD_H_ACTIVE_DEADBAND_KEPT   0x238u
+#define Z8P_NPD_H_ACTIVE_CLAMPED_SKIP    0x23Cu
+#define Z8P_NPD_H_RESERVED               0x240u /* ..0x3FF zero           */
 
 /* 64 B frame summary offsets (little endian). */
 #define Z8P_NPD_FR_MAGIC                 0x00u
@@ -178,11 +190,15 @@
 #define Z8P_NPD_CTX_SCALE_0C      0x8AF62u
 #define Z8P_NPD_CTX_MODE6_SHIFT   0x8AF60u
 #define Z8P_NPD_CTX_W2_4E         0x89E8Eu
+#define Z8P_NPD_CTX_GRID_A        0x73930u
+#define Z8P_NPD_CTX_GRID_B        0x740E4u
 #define Z8P_NPD_CTX_GRID_C        0x74898u
+#define Z8P_NPD_CTX_GRID_D        0x74C72u
 #define Z8P_NPD_CTX_GRID_E        0x7504Cu
 #define Z8P_NPD_CTX_REC_BASE      4u
 #define Z8P_NPD_REC_STRIDE        0x3BCu
 #define Z8P_NPD_CTX_SPAN          0x8B040u
+#define Z8P_NPD_LIN_TBL_VA        0xA037D2FD0ull
 #define Z8P_NPD_LENS_POS_VA       0xA037D963Cull
 #define Z8P_NPD_LENS_TGT_VA       0xA037D9640ull
 #define Z8P_NPD_INVALID_DISPARITY 0x3E700
@@ -260,6 +276,13 @@ typedef struct z8p_npd_shadow_state {
     uint32_t redbox_frames;
     uint32_t redbox_frames_nonempty;
     uint32_t redbox_frames_nn_rescued;
+    uint32_t active_frames_written;
+    uint32_t active_clean_wins;
+    uint32_t active_d3_rescued_wins;
+    uint32_t active_redbox_frames;
+    uint32_t active_redbox_wins;
+    uint32_t active_deadband_kept;
+    uint32_t active_clamped_skip;
     uint32_t reserved[4];
 } z8p_npd_shadow_state_t;
 

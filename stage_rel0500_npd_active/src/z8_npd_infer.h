@@ -32,7 +32,8 @@ typedef struct {
  *   q7[16][4][65]       4,160 B  canonical normalized features
  *   out                 2,240 B  inference output frame
  *   scratch union       8,320 B  phase-exclusive scratch:
- *       neon  : two packed [6,65,8] uint8 ping-pong activations (6,240 B).
+ *       neon  : two packed [6,81,8] uint8 ping-pong activations (7,776 B),
+ *               81 = 8 zero guard lags + 65 lags + 8 zero guard lags.
  *               0..255 requantized values are exact in uint8 and are widened
  *               to int16 lanes before vmlal_s16.
  *       scalar: per-window int32 activation buffers (5,460 B)
@@ -43,7 +44,10 @@ typedef struct {
 #define Z8_NPD_WS_BYTES 16384u
 #define Z8_NPD_PACK_CH 6
 #define Z8_NPD_PACK_LANES 8
-#define Z8_NPD_PACK_BYTES (Z8_NPD_PACK_CH * Z8_NPD_N_LAG * Z8_NPD_PACK_LANES)
+#define Z8_NPD_PAD_MAX 8
+#define Z8_NPD_PADDED_LAG (Z8_NPD_N_LAG + 2 * Z8_NPD_PAD_MAX)
+#define Z8_NPD_PACK_BYTES \
+    (Z8_NPD_PACK_CH * Z8_NPD_PADDED_LAG * Z8_NPD_PACK_LANES)
 
 typedef struct z8_npd_workspace {
     uint8_t q7[16][4][65];
@@ -99,6 +103,10 @@ void z8_npd_infer_raw_neon(const int32_t L[16][65], const int32_t R[16][65],
  * itself stays division-free (the integer /rng lives in the NEON object). */
 void z8_npd_normalize_window_into(const int32_t L[65], const int32_t R[65],
                                   uint8_t q7[4][65]);
+
+/* Exact Phase-1 0x40DF9938 integer large-defocus linearization (kept in the
+ * NEON object so z8_probe_npd.c remains 100% division-free). */
+int32_t z8_npd_nikon_linearize(int32_t raw_c0, uint32_t w2_4e, int32_t c_lin);
 
 /* ------------------------------------------------------------------ */
 /* Shared exact integer helpers (static inline, single definition)     */
@@ -166,13 +174,26 @@ static inline void z8_npd_norm_curve_dir(const int32_t *C, int rev,
     if (rng < 1) {
         rng = 1;
     }
+    /* One reciprocal per curve.  For rng <= 2^31-1: num <= 127.5*rng < 2^38
+     * and inv = floor(2^40/rng), so num*inv < 2^47 (no overflow) and
+     * num/rng - num*inv/2^40 < num/2^40 < 0.25.  The estimate is therefore
+     * exact or 1 too small; one compare makes it bit-exact. */
+    const uint64_t ur = (uint64_t)rng;
+    const uint64_t half = ur >> 1;
+    const int fast = (ur <= 0x7FFFFFFFull);
+    const uint64_t inv = fast ? ((1ull << 40) / ur) : 0u;
     for (int i = 0; i < 65; i++) {
         int32_t v = C[rev ? (64 - i) : i];
         if (v != 0) {
-            int64_t num = ((int64_t)v - mn) * 127;
-            int64_t q = (num + (rng >> 1)) / rng;
-            if (q < 0) q = 0;
-            if (q > 127) q = 127;
+            uint64_t num = (uint64_t)((int64_t)v - mn) * 127u + half;
+            uint64_t q;
+            if (fast) {
+                q = (num * inv) >> 40;
+                if ((q + 1u) * ur <= num) q++;
+            } else {
+                q = num / ur;
+            }
+            if (q > 127u) q = 127u;
             q7[i] = (uint8_t)q;
             mask[i] = 127;
         }
@@ -305,20 +326,22 @@ static inline void z8_npd_stage_b(z8_npd_frame_out_t *out,
 
     /* zero-padded 3x3 spatial sum over the 4x4 score map */
     for (int r = 0; r < 4; r++) {
+        const int r0 = (r > 0) ? r - 1 : 0;
+        const int r1 = (r < 3) ? r + 1 : 3;
         for (int c = 0; c < 4; c++) {
-            int w = r * 4 + c;
+            const int c0 = (c > 0) ? c - 1 : 0;
+            const int c1 = (c < 3) ? c + 1 : 3;
+            int32_t *dst = S3[r * 4 + c];
             for (int l = 0; l < 65; l++) {
-                int32_t s = 0;
-                for (int dr = -1; dr <= 1; dr++) {
-                    int rr = r + dr;
-                    if (rr < 0 || rr > 3) continue;
-                    for (int dc = -1; dc <= 1; dc++) {
-                        int cc = c + dc;
-                        if (cc < 0 || cc > 3) continue;
-                        s += S[rr * 4 + cc][l];
+                dst[l] = 0;
+            }
+            for (int rr = r0; rr <= r1; rr++) {
+                for (int cc = c0; cc <= c1; cc++) {
+                    const int32_t *src = S[rr * 4 + cc];
+                    for (int l = 0; l < 65; l++) {
+                        dst[l] += src[l];
                     }
                 }
-                S3[w][l] = s;
             }
         }
     }

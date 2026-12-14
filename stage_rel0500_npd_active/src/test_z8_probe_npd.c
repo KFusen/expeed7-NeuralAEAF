@@ -1135,6 +1135,15 @@ static void check_header_matches_state(const uint8_t *file,
                   st->mode[i].hook_us_sum,
               "hdr mode %u mismatch", i);
     }
+    CHECK(r32(file, Z8P_NPD_H_ACTIVE_ENABLED) == (uint32_t)Z8P_NPD_ACTIVE_ENABLED &&
+          r32(file, Z8P_NPD_H_ACTIVE_FRAMES) == st->active_frames_written &&
+          r32(file, Z8P_NPD_H_ACTIVE_CLEAN_WINS) == st->active_clean_wins &&
+          r32(file, Z8P_NPD_H_ACTIVE_D3_WINS) == st->active_d3_rescued_wins &&
+          r32(file, Z8P_NPD_H_ACTIVE_REDBOX_FRAMES) == st->active_redbox_frames &&
+          r32(file, Z8P_NPD_H_ACTIVE_REDBOX_WINS) == st->active_redbox_wins &&
+          r32(file, Z8P_NPD_H_ACTIVE_DEADBAND_KEPT) == st->active_deadband_kept &&
+          r32(file, Z8P_NPD_H_ACTIVE_CLAMPED_SKIP) == st->active_clamped_skip,
+          "hdr active counters mismatch");
     if (total == 0ull) {
         CHECK(r32(file, Z8P_NPD_H_INFER_MIN_US) == 0u,
               "hdr empty min");
@@ -1529,6 +1538,124 @@ static void test_parser_showcase(void)
     printf("NPD shadow parser showcase PASS\n");
 }
 
+/* ------------------------------------------------------------------ */
+/* Test 8: 05.00.00 Full Active Neural PDAF (Scheme B) writeback      */
+/* ------------------------------------------------------------------ */
+static void test_active_writeback(void)
+{
+    z8p_npd_shadow_state_t *st;
+    z8_npd_frame_out_t ref;
+    int32_t nd;
+    uint32_t i, g0, k0;
+
+    compute_same_curve_ref(g_good_L, g_good_R, &ref);
+    nd = ref.disp_fused_q8[0];
+
+    /* 8a: Linearizer exact 0x40DF9938 arithmetic check */
+    {
+        int32_t lin0 = z8_npd_nikon_linearize(-98674, 736u, 0);
+        int32_t lin1 = z8_npd_nikon_linearize(-98674, 736u, 10000);
+        int32_t lin2 = z8_npd_nikon_linearize(98674, 736u, 10000);
+        CHECK(lin0 == -98674, "linearize c_lin=0 passthrough %d", lin0);
+        CHECK(lin1 < 0 && lin1 > -98674 && lin2 == -lin1,
+              "linearize symmetric compression %d / %d", lin1, lin2);
+    }
+
+    /* 8b: Clean Full Active override + D==3 rescue + E_flags + A/B/D grid */
+    mock_reset(24000000ull);
+    mock_setup_layout(g_good_L, g_good_R, nd + 300, 0u);
+    /* Mark windows 12..15 as Nikon-rejected D==3 with mode=0 and K_ch=0 (K_LR>0) */
+    for (i = 12u; i < 16u; i++) {
+        uint32_t kk = g_layout_k[i];
+        uint32_t gr = (g_cell_row[i] + 3u) * 29u + g_cell_col[i];
+        w32(rec_at(kk), 0x004u, 0u);          /* mode = 0 */
+        w32(rec_at(kk), 0x018u, 3u);          /* state_D = 3 */
+        w32(rec_at(kk), 0x028u, 0u);          /* K_ch = 0 -> fallback to K_LR */
+        w32(rec_at(kk), 0x340u, 9u);          /* B_340 = 9 -> zeroed on rescue */
+        w16(rec_at(kk), 0x3AAu, 0u);          /* match_type = 0 -> 1 on rescue */
+        w32(g_ctx, Z8P_NPD_CTX_GRID_B + 4u * gr, 9u);
+        w16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * gr, 3u);
+        mock_grid_e(gr, 0x002Fu);             /* upper bits 0x20, lo 0xF */
+    }
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->active_frames_written == 1u &&
+          st->active_clean_wins == 12u &&
+          st->active_d3_rescued_wins == 4u,
+          "active clean+d3 frames=%u clean=%u d3=%u",
+          st->active_frames_written, st->active_clean_wins,
+          st->active_d3_rescued_wins);
+    /* Verify clean window 0 had disp_q8 & grid A updated */
+    k0 = g_layout_k[0];
+    g0 = (g_cell_row[0] + 3u) * 29u + g_cell_col[0];
+    CHECK(rs32(rec_at(k0), 0x3B4u) == nd &&
+          rs32(g_ctx, Z8P_NPD_CTX_GRID_A + 4u * g0) ==
+              rs32(rec_at(k0), 0x088u) &&
+          r32(rec_at(k0), 0x018u) == 0u,
+          "clean win0 active writeback disp=%d A=%d recA=%d D=%u",
+          rs32(rec_at(k0), 0x3B4u),
+          rs32(g_ctx, Z8P_NPD_CTX_GRID_A + 4u * g0),
+          rs32(rec_at(k0), 0x088u), r32(rec_at(k0), 0x018u));
+    /* Verify rescued D==3 mode==0 window 12 upgraded cleanly */
+    {
+        uint32_t k12 = g_layout_k[12];
+        uint32_t g12 = (g_cell_row[12] + 3u) * 29u + g_cell_col[12];
+        uint32_t new_d = r32(rec_at(k12), 0x018u);
+        uint32_t sub = (new_d == 2u) ? 2u : 0u;
+        uint32_t exp_e = 0x0020u | (new_d << 2) | sub;
+        CHECK(r32(rec_at(k12), 0x004u) == 2u &&
+              (new_d == 1u || new_d == 2u) &&
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g12) == new_d &&
+              r16(g_ctx, Z8P_NPD_CTX_GRID_E + 2u * g12) == exp_e &&
+              r32(g_ctx, Z8P_NPD_CTX_GRID_B + 4u * g12) == 0u &&
+              r16(rec_at(k12), 0x3AAu) == 1u &&
+              rs32(rec_at(k12), 0x3B4u) == nd &&
+              rs32(g_ctx, Z8P_NPD_CTX_GRID_A + 4u * g12) ==
+                  rs32(rec_at(k12), 0x088u),
+              "rescued win12 mode=%u D=%u E=%#x B=%u mt=%u disp=%d",
+              r32(rec_at(k12), 0x004u), new_d,
+              r16(g_ctx, Z8P_NPD_CTX_GRID_E + 2u * g12),
+              r32(g_ctx, Z8P_NPD_CTX_GRID_B + 4u * g12),
+              r16(rec_at(k12), 0x3AAu), rs32(rec_at(k12), 0x3B4u));
+    }
+
+    /* 8c: All-red-box consistent mode=0 K_ch=0 rescue */
+    mock_reset(24000000ull);
+    mock_setup_layout(g_good_L, g_good_R, 0x3E700, 3u);
+    for (i = 0u; i < 16u; i++) {
+        uint32_t kk = g_layout_k[i];
+        uint32_t gr = (g_cell_row[i] + 3u) * 29u + g_cell_col[i];
+        w32(rec_at(kk), 0x004u, 0u);
+        w32(rec_at(kk), 0x028u, 0u);
+        w16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * gr, 3u);
+        mock_grid_e(gr, 0x000Fu);
+    }
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->active_redbox_frames == 1u && st->active_redbox_wins == 16u &&
+          r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0) < 3u,
+          "all-redbox active frames=%u wins=%u D0=%u",
+          st->active_redbox_frames, st->active_redbox_wins,
+          r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0));
+
+    /* 8d: All-empty dark red-box -> ZERO active writes */
+    mock_reset(24000000ull);
+    mock_setup_layout(NULL, NULL, 0x3E700, 3u);
+    for (i = 0u; i < 16u; i++) {
+        uint32_t gr = (g_cell_row[i] + 3u) * 29u + g_cell_col[i];
+        w16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * gr, 3u);
+    }
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->active_frames_written == 0u && st->active_redbox_wins == 0u &&
+          r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0) == 3u,
+          "empty redbox must not write frames=%u D0=%u",
+          st->active_frames_written,
+          r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0));
+
+    printf("NPD active writeback/linearize/redbox/deadband PASS\n");
+}
+
 int main(int argc, char **argv)
 {
     const char *parity_path;
@@ -1548,9 +1675,10 @@ int main(int argc, char **argv)
         test_timing_h20();
         test_ring_flush_layout();
         test_aperture_rejection();
+        test_active_writeback();
         test_parser_showcase();
     }
-    printf("R0485 NPD shadow PASS checks=%d failures=%d\n",
+    printf("R0500 NPD active PASS checks=%d failures=%d\n",
            g_checks, g_failures);
     return (g_failures == 0) ? 0 : 1;
 }

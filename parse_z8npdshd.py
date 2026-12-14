@@ -2,7 +2,8 @@
 """Decode Nikon Z8 C 4.85 `Z8NPDSHD.BIN` (NSH1) live Neural PDAF shadow file.
 
 Layout (little endian, exactly 62,472 bytes):
-  1,024 B  scorecard header (magic "NSH1", version 1)
+  1,024 B  scorecard header (magic "NSH1", version 1 or 2; version 2 adds
+           eight Active Neural PDAF u32 counters at 0x220..0x23C)
  61,440 B  320-slot frame ring (320 x 192 B = 64 B summary + 16 x 8 B tuples)
       8 B  footer ("END5" + CRC32 over bytes [0:62468])
 
@@ -34,7 +35,7 @@ CRC_LEN = CRC_OFF
 MAGIC = b"NSH1"
 END_MAGIC = b"END5"
 FRAME_MAGIC = b"SH85"
-VERSION = 1
+VALID_VERSIONS = (1, 2)
 
 # Header field offsets (must match z8_probe_npd.h).
 OFF_H_MAGIC = 0x000
@@ -84,7 +85,16 @@ OFF_H_RING_COUNT = 0x20C
 OFF_H_RING_SEQ = 0x210
 OFF_H_DROPPED_FLUSH = 0x214
 OFF_H_NORM_TICKS_SUM = 0x218
-OFF_H_RESERVED = 0x220
+OFF_H_ACTIVE_ENABLED = 0x220  # version >= 2 only
+OFF_H_ACTIVE_FRAMES = 0x224
+OFF_H_ACTIVE_CLEAN_WINS = 0x228
+OFF_H_ACTIVE_D3_WINS = 0x22C
+OFF_H_ACTIVE_REDBOX_FRAMES = 0x230
+OFF_H_ACTIVE_REDBOX_WINS = 0x234
+OFF_H_ACTIVE_DEADBAND_KEPT = 0x238
+OFF_H_ACTIVE_CLAMPED_SKIP = 0x23C
+OFF_H_RESERVED_V1 = 0x220
+OFF_H_RESERVED_V2 = 0x240
 
 INFER_HIST_LABELS = [
     "0-100us", "100-200", "200-300", "300-400", "400-500", "500-600",
@@ -146,14 +156,15 @@ def decode(data: bytes) -> dict:
     }
     if need(OFF_H_MAGIC, 4) != MAGIC:
         errors.append(f"header magic {need(OFF_H_MAGIC, 4)!r} != b'NSH1'")
-    if hdr["version"] != VERSION:
-        errors.append(f"version {hdr['version']} != {VERSION}")
+    if hdr["version"] not in VALID_VERSIONS:
+        errors.append(f"version {hdr['version']} not in {VALID_VERSIONS}")
     if hdr["writes"] < 1:
         errors.append(f"writes {hdr['writes']} < 1")
     if hdr["cntfrq"] == 0:
         errors.append("cntfrq == 0")
-    if u32(data, OFF_H_RESERVED) != 0 or any(
-            data[OFF_H_RESERVED:RING_OFF]):
+    reserved_off = (OFF_H_RESERVED_V2 if hdr["version"] >= 2
+                    else OFF_H_RESERVED_V1)
+    if any(data[reserved_off:RING_OFF]):
         # reserved bytes may be touched only by future versions; flag non-zero
         errors.append("header reserved bytes non-zero")
 
@@ -211,6 +222,20 @@ def decode(data: bytes) -> dict:
         "seq": u32(data, OFF_H_RING_SEQ),
         "dropped_flushing": u32(data, OFF_H_DROPPED_FLUSH),
         "norm_ticks_sum": u64(data, OFF_H_NORM_TICKS_SUM),
+    }
+    active_offs = {
+        "enabled": OFF_H_ACTIVE_ENABLED,
+        "frames": OFF_H_ACTIVE_FRAMES,
+        "clean_wins": OFF_H_ACTIVE_CLEAN_WINS,
+        "d3_wins": OFF_H_ACTIVE_D3_WINS,
+        "redbox_frames": OFF_H_ACTIVE_REDBOX_FRAMES,
+        "redbox_wins": OFF_H_ACTIVE_REDBOX_WINS,
+        "deadband_kept": OFF_H_ACTIVE_DEADBAND_KEPT,
+        "clamped_skip": OFF_H_ACTIVE_CLAMPED_SKIP,
+    }
+    hdr["active"] = {
+        key: u32(data, off) if hdr["version"] >= 2 else 0
+        for key, off in active_offs.items()
     }
 
     footer_magic = need(FOOTER_OFF, 4)
@@ -405,6 +430,14 @@ def print_report(path: pathlib.Path, rep: dict) -> None:
     print(f"Ring: head={h['ring']['head']} count={h['ring']['count']} "
           f"seq={h['ring']['seq']} "
           f"dropped_flushing={h['ring']['dropped_flushing']}")
+    if h["version"] >= 2:
+        a = h["active"]
+        print(f"Active: enabled={a['enabled']} frames={a['frames']} "
+              f"clean_wins={a['clean_wins']} d3_wins={a['d3_wins']} "
+              f"redbox_frames={a['redbox_frames']} "
+              f"redbox_wins={a['redbox_wins']} "
+              f"deadband_kept={a['deadband_kept']} "
+              f"clamped_skip={a['clamped_skip']}")
 
     recs = rep["ring_records"]
     if recs:

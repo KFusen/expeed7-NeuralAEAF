@@ -68,13 +68,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0485-npd-shadow" / "MANIFEST.json"
-LINK_JSON = HERE.parent / "build_rel0485_npd_shadow" / "z8_probe_link.json"
+MANIFEST = ROOT / "dist-probe-0500-npd-active" / "MANIFEST.json"
+LINK_JSON = HERE.parent / "build_rel0500_npd_active" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.85.00"
+IDENTITY = "05.00.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -1668,17 +1668,17 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0485-npd-shadow" / "Z_8_0485.bin")
+                    default=ROOT / "dist-probe-0500-npd-active" / "Z_8_0500.bin")
     ap.add_argument("--card", type=pathlib.Path, default=None)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
     ap.add_argument("--out", type=pathlib.Path, default=None)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0485_npd_shadow_partC.json")
+                    default=HERE / "stage_rel0500_npd_active_partC.json")
     args = ap.parse_args()
 
     if args.out is None:
-        out = pathlib.Path(f"/tmp/z8_partC_0485_out_{os.getpid()}")
+        out = pathlib.Path(f"/tmp/z8_partC_0500_out_{os.getpid()}")
     else:
         out = args.out
     out = out.resolve()
@@ -1686,7 +1686,7 @@ def main() -> int:
         raise SystemExit(f"output exists: {out}")
     fresh_card = args.fresh_card
     if args.card is None:
-        card = pathlib.Path(f"/tmp/z8_partC_0485_card_{os.getpid()}.raw")
+        card = pathlib.Path(f"/tmp/z8_partC_0500_card_{os.getpid()}.raw")
         fresh_card = True
     else:
         card = args.card
@@ -1698,11 +1698,11 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0485.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0500.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0485.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0500.bin"]["sha256"]))
 
     stock_seed = None
     if fresh_card:
@@ -1785,7 +1785,7 @@ def main() -> int:
             g, int(symbols["z8p_result_hook"]["va"], 16),
             int(symbols["z8p_read_cv"]["va"], 16),
             injection["result_va_int"])
-        # 04.85 NPD Shadow: inject_b2 and inject_np2k_dual both borrow
+        # 05.00 NPD Shadow: inject_b2 and inject_np2k_dual both borrow
         # 0xA101CC000.. (up to 0xA101D3FFF) as test scratch, overlapping the
         # upper half of the Z8NPDSHD.BIN staging image and
         # z8p_npd_shadow_state_t: save before both, restore after both.
@@ -1800,7 +1800,10 @@ def main() -> int:
         npd_st_va = 0xA101D3C00
         npd_saved = [
             (npd_ctx_va + 0x000, g.read_bytes(npd_ctx_va + 0x000, 4 + 16 * 0x3BC)),
+            (npd_ctx_va + 0x73930, g.read_bytes(npd_ctx_va + 0x73930, 493 * 4)),
+            (npd_ctx_va + 0x740E4, g.read_bytes(npd_ctx_va + 0x740E4, 493 * 4)),
             (npd_ctx_va + 0x74898, g.read_bytes(npd_ctx_va + 0x74898, 493 * 2)),
+            (npd_ctx_va + 0x74C72, g.read_bytes(npd_ctx_va + 0x74C72, 493 * 2)),
             (npd_ctx_va + 0x7504C, g.read_bytes(npd_ctx_va + 0x7504C, 493 * 2)),
             (npd_ctx_va + 0x89E8E, g.read_bytes(npd_ctx_va + 0x89E8E, 2)),
             (npd_ctx_va + 0x89F2C, g.read_bytes(npd_ctx_va + 0x89F2C, 4)),
@@ -2038,7 +2041,7 @@ def main() -> int:
                  if pathlib.PurePosixPath(p).name.upper() == ppl_name]
     np2k_files = [p for p in z8br
                   if pathlib.PurePosixPath(p).name.upper() == np2k_name]
-    # 04.85 NPD Shadow: ONLY Z8NPDSHD.BIN (+ stock Nikon entries) may exist;
+    # 05.00 NPD Shadow: ONLY Z8NPDSHD.BIN (+ stock Nikon entries) may exist;
     # ZERO Z8BR* files or bytes may appear on card.
     npd_files = sorted(p for p in entries
                        if pathlib.PurePosixPath(p).name.upper().startswith("Z8NPD"))
@@ -2183,7 +2186,7 @@ def main() -> int:
         "fsck_no_errors": fsck["fsck_exit"] == 0,
 
         # ---- firmware / runtime identity -----------------------------
-        "runtime_identity_04_85_00": runtime_id == IDENTITY.encode(),
+        "runtime_identity_05_00_00": runtime_id == IDENTITY.encode(),
         "npd_el1_hook14_shadow_8": (
             npd_el1_obs.get("magic") == "0x5353504E" and
             npd_el1_obs.get("total_h14_frames", 0) >= 8 and
@@ -2234,9 +2237,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0485-npd-shadow-partC/v1",
+        "schema": "z8-probe-0500-npd-active-partC/v1",
         "status": status,
-        "stage": "REL0485_NPD_SHADOW",
+        "stage": "REL0500_NPD_ACTIVE",
         "part": "C",
         "npd_el1": npd_el1_obs,
         "npd_card_parsed": npd_parsed,

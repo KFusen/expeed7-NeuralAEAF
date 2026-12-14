@@ -84,7 +84,7 @@ NPD_OLD_PATH_B = b"B:\\Z8NPD00.BIN"
 
 
 def _no_legacy_card_paths(probe: bytes) -> bool:
-    """04.85.00 shadow-only card output: ZERO Z8BR / Z8NPD00 strings may
+    """05.00.00 shadow-only card output: ZERO Z8BR / Z8NPD00 strings may
     survive; the only card path templates are A:/B:\\Z8NPDSHD.BIN."""
     if any(s in probe for s in CARD_FILE_STRINGS):
         return False
@@ -117,10 +117,10 @@ def blob(doc, data, name, n):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0485_npd_shadow" /
+                    default=HERE.parent / "build_rel0500_npd_active" /
                     "z8_probe_linked.bin")
     ap.add_argument("--link", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0485_npd_shadow" /
+                    default=HERE.parent / "build_rel0500_npd_active" /
                     "z8_probe_link.json")
     ap.add_argument("--base-bin", type=pathlib.Path,
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
@@ -129,7 +129,7 @@ def main() -> int:
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
                     "z8_probe_link.json")
     ap.add_argument("--offsets", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0485_npd_shadow" /
+                    default=HERE.parent / "build_rel0500_npd_active" /
                     "offsets.txt")
     ap.add_argument("--json", type=pathlib.Path, default=None)
     args = ap.parse_args()
