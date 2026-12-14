@@ -96,17 +96,20 @@ flowchart LR
 
 ## 实机测试数据 / Real Z 8 Hardware Benchmarks
 
-| 镜头 / 测试集 | 帧数 / 窗口数 | 16 窗纯推理 | H20 Hook 总耗时 | 干净窗 MAE | `<0.5 px` / `<1.0 px` | 偏置 Bias | 边缘假峰跳变 |
+| 镜头 / 测试集 | 帧数 / 窗口数 | 16 窗纯推理 | H20 Hook 总耗时 | 干净窗 MAE | `<0.5 px` / `<1.0 px` / `<2.0 px` | 偏置 Bias | `clamped_skip` |
 |---|---|---|---|---|---|---|---|
-| **NIKKOR Z 24-70mm f/2.8 S** (`C 5.00` 实机) | 2,286 帧 / 36,576 窗 | **467 us** | 760 us (120 Hz) | 0.200 px | 92.6% / 98.3% | +0.128 px | 1 |
-| **NIKKOR Z 24-70mm f/2.8 S** (`C 5.10` 标定+掩码) | 同上实机数据验证 | **467 us** | ~550–650 us | **0.171 px** | **94.7%** / 98.3% | **+0.003 px** | **0** |
-| **Viltrox AF 135/1.8 LAB Z** (`C 5.00` 实机) | 915 帧 / 14,640 窗 | **568 us** | 734 us (120 Hz) | 0.315 px | 79.2% / 97.5% | +0.218 px | 25 |
-| **Viltrox AF 135/1.8 LAB Z** (`C 5.10` 实机+新包盲测) | 1,122 + 433 干净窗 | **~470–560 us** | ~550–650 us | **0.257–0.260 px** | **86.1%** / **98.6%** | **-0.031 px** | **0** |
+| **NIKKOR Z 24-70mm f/2.8 S** (`C 5.00` 实机) | 2,286 帧 / 36,576 窗 | **467 us** | 760 us (120 Hz) | 0.200 px | 92.6% / 98.3% / 99.8% | +0.128 px | 4 |
+| **NIKKOR Z 24-70mm f/2.8 S** (`C 5.10` 标定验证) | 同上实机数据验证 | **467 us** | ~550–650 us | **0.171 px** | **94.7%** / 98.3% / **100%** | **+0.003 px** | **0** |
+| **Viltrox AF 135/1.8 LAB Z** (`C 5.00` 实机) | 915 帧 / 14,640 窗 | 568 us | 734 us (120 Hz) | 0.484 px | 79.2% / 97.5% / 99.3% | +0.218 px | 25 |
+| **Viltrox AF 135/1.8 LAB Z** (`C 5.10` 实机 Run 1) | 2,022 帧 / 32,352 窗 | **454 us min** | **735 us** (492 帧 120 Hz) | 0.304 / 0.374 px | 73.9% / 95.5% / **99.67%** | **+0.064 px** | **0** |
+| **Viltrox AF 135/1.8 LAB Z** (`C 5.10` 实机 Run 2) | 1,674 帧 / **15,809 干净窗** | **456 us min** | **722 us** (171 帧 120 Hz) | **0.222 / 0.236 px** | **89.2% / 98.8% / 99.97%** | — | **0** |
 | **Viltrox 135/1.8 重度焦外硬负样本** (`Z8NPD00..23`) | 192 帧重度虚化 | — | — | — | — | — | **0/192 误触发** |
+
+> **`C 5.10` Run 2 亮点**：在 15,809 个真实唯卓仕 135/1.8 干净窗口上，单窗 MAE 低至 **`0.2224 px`**、融合 MAE **`0.2360 px`**，**`<2.0 px` 达 `99.97%`（15,804 / 15,809）**，`D==3` 救援准确率 **`86.5%`（3,061 / 3,540）**，双峰枝叶压缩胜率 **`75.3%`（201 / 267）**，两轮合计 **3,696 帧 / 59,136 窗 `clamped_skip = 0`**！
 
 ---
 
-## 仓库结构 / Repository Layout
+## 仓库结构 / Repository Layout (`C 4.52` → `C 5.10` Full Codebase)
 
 ```text
 nikon-z8-neural-af/
@@ -114,20 +117,34 @@ nikon-z8-neural-af/
 ├── LICENSE                           # MIT License
 ├── .gitignore                        # 严格屏蔽固件 .bin / 构建产物 / 原始采样
 ├── docs/
-│   ├── CHANGELOG.md                  # C 4.77 -> C 5.10 完整演进日志（双骨架、H20、Neural PDAF）
+│   ├── CHANGELOG.md                  # C 4.52 -> C 5.10 完整演进日志
 │   ├── ARCHITECTURE.md               # 架构详解：14-Hook 管线、Neural PDAF 与多镜头路由
-│   └── neural_pdaf_re_spec.md        # Nikon Z 8 EXPEED 7 PDAF 一期逆向规格书
+│   ├── neural_pdaf_re_spec.md        # Nikon Z 8 EXPEED 7 PDAF 一期逆向规格书
+│   └── audits/                       # ELF3 亚像素审计与原生追踪器 Tier-3 审计报告
 ├── firmware/
-│   ├── src/                          # C 5.10 完整探针（含 C 4.77..4.83）、Batch-8 NEON 核与单测
+│   ├── src/                          # C 5.10 完整探针（含 C 4.52..4.83 全部模块）、NEON 核与 10 组单测
 │   ├── capture_0484/                 # C 4.84 原始 PDAF 波形采集版（Z8NPD00..23.BIN）源码
 │   └── scripts/                      # 编译、ASM/Link 审计、打包、qdata_codec 与 QEMU Part C
+├── npu_compiler/                     # EXPEED 7 NeuPro-S qdata 编译器、协议规格书与闭环单测
+├── training/
+│   ├── skeleton_npu/                 # 0x1F 人像骨架 & 0x20 鸟类骨架 PyTorch 训练与 YUV420 增强
+│   ├── vision_legacy/                # C 4.52..4.63 Slim / VetoNet / Land5 视觉训练脚本
+│   ├── z8ai_format/                  # Z8AI 模型二进制格式规范
+│   └── c_engine_legacy/              # 初代 Z8AI C/ARM64 推理引擎与校验单测
 ├── neural_pdaf/
-│   ├── train/                        # Z8-NPDNet-v1 数据集增强、QAT 训练与评估报告
+│   ├── train/                        # Z8-NPDNet-v1 数据集增强、QAT 量化训练与评估报告
 │   └── parity/                       # parity_vectors.bin（16 帧实机盲测位精确校验向量）
+├── research/
+│   ├── r18_nanobird/                 # Stage R18 NanoBird 基准与泄漏审计
+│   ├── r20_npu_smallbird/            # Stage R20 NPU 小鸟检测训练与锚点研究
+│   ├── cascade_bench/                # 多级联识别速度与精度对比基准
+│   ├── z8_live_af_re/                # Stage 3a 实时 AF 调用图与 MMU 逆向研究
+│   └── z8_fw_module/                 # Stage 2a 固件模块与 QEMU 运行时验证
 └── tools/
     ├── parse_z8npdshd.py             # Z8NPDSHD.BIN (NSH1 v1/v2/v3) 遥测与镜头探针解析器
     ├── parse_z8npd.py                # Z8NPD00..23.BIN 原始 PDAF 波形与线性化校验解析器
-    └── parse_z8brnp2k_v2.py          # Z8BRNP2K.BIN v2 双骨架主体识别遥测解析器
+    ├── parse_z8brnp2k_v2.py          # Z8BRNP2K.BIN v2 双骨架主体识别遥测解析器
+    └── dataset_tools/                # 人脸对齐、关键点与鸟头裁剪数据集工具
 ```
 
 ---

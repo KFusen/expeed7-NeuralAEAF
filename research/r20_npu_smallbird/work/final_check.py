@@ -1,0 +1,16 @@
+﻿import json, pathlib
+m=json.load(open("r20_npu_metrics.json",encoding="utf-8"))
+print("verdict",m["verdict"],"primary",m["primary"])
+print("gate fails:",[k for k,v in m["gate"].items() if not v])
+c=m["candidates"]["M_a0100_b0100"]
+print("M cas",c["cascade"]["score"],"neg",c["cascade"]["neg_fp_frames"],"high g",c["highres_guarded"]["score"])
+print("M cub body/eye12",c["cub"]["body_recall_pct"],c["cub"]["eye_hit12_pct"])
+print("M parrot canvas",c["parrot"]["canvas"]["final_path"])
+print("stock cas",m["candidates"]["stock"]["cascade"]["score"],"neg",m["candidates"]["stock"]["cascade"]["neg_fp_frames"])
+print("training A saved",len(m["training"].get("saved",[])),"C saved",len(m["training_C"].get("saved",[])))
+print("iso attributable",m["isolation"]["n_hits_attributable"],"guard",m["isolation"]["write_guard"]["n_violations"])
+print("probe",{g:v["exact_overlap"] for g,v in m["isolation"]["leakage_probe"]["groups"].items()})
+r=pathlib.Path("r20_npu_report.md").read_text(encoding="utf-8")
+print("report chars",len(r),"contains None:", " None" in r or "None%" in r or "None/" in r)
+print("has stock table row:", "| `stock` | Nikon stock" in r)
+print("r20 bin exists:", pathlib.Path("pcnnp744_r20.bin").exists())
