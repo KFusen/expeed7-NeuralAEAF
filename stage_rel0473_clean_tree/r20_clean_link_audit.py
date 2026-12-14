@@ -106,10 +106,10 @@ def blob(doc, data, name, n):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0472_tree_ppl" /
+                    default=HERE.parent / "build_rel0473_clean_tree" /
                     "z8_probe_linked.bin")
     ap.add_argument("--link", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0472_tree_ppl" /
+                    default=HERE.parent / "build_rel0473_clean_tree" /
                     "z8_probe_link.json")
     ap.add_argument("--base-bin", type=pathlib.Path,
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
@@ -118,7 +118,7 @@ def main() -> int:
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
                     "z8_probe_link.json")
     ap.add_argument("--offsets", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0472_tree_ppl" / "offsets.txt")
+                    default=HERE.parent / "build_rel0473_clean_tree" / "offsets.txt")
     ap.add_argument("--json", type=pathlib.Path, default=None)
     args = ap.parse_args()
 

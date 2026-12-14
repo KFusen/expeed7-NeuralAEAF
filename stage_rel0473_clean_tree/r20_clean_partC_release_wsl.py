@@ -101,13 +101,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0472-tree-ppl" / "MANIFEST.json"
-LINK_JSON = HERE.parent / "build_rel0472_tree_ppl" / "z8_probe_link.json"
+MANIFEST = ROOT / "dist-probe-0473-clean-tree" / "MANIFEST.json"
+LINK_JSON = HERE.parent / "build_rel0473_clean_tree" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.72.00"
+IDENTITY = "04.73.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -1683,7 +1683,7 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0472-tree-ppl" / "Z_8_0472.bin")
+                    default=ROOT / "dist-probe-0473-clean-tree" / "Z_8_0473.bin")
     ap.add_argument("--card", type=pathlib.Path, required=True)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
@@ -1702,11 +1702,11 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0472.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0473.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0472.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0473.bin"]["sha256"]))
 
     stock_seed = None
     if args.fresh_card:
@@ -2024,7 +2024,8 @@ def main() -> int:
             np2k_parsed.get("hz60", {}).get("present") is True and
             np2k_parsed.get("upin", {}).get("present") is True and
             np2k_parsed["upin"]["up_inject_total"] >= 1 and
-            np2k_parsed["upin"]["up_inject_odd60"] >= 1),
+            np2k_parsed["upin"]["up_inject_odd60"] >= 1 and
+            np2k_parsed.get("up73", {}).get("present") is True),
         "np2k_v2_parsed_fields_ok": (
             np2k_parsed is not None and
             np2k_parsed["h1"]["hits"] >= 2 and
@@ -2080,9 +2081,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0472-tree-ppl-partC/v1",
+        "schema": "z8-probe-0473-clean-tree-partC/v1",
         "status": status,
-        "stage": "REL0472_TREE_PPL_NP2K",
+        "stage": "REL0473_CLEAN_TREE_NP2K",
         "part": "C",
         "np2k_dual_el1": np2k_dual_obs,
         "np2k_v2_parsed": np2k_parsed,

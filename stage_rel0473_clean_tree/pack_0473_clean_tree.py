@@ -50,8 +50,8 @@ import qdata_codec as qc  # noqa: E402
 # ---------------------------------------------------------------------------
 BASE_PACKAGE = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 BASE_EG_NAME = "eg2070_046400.bi"
-DEFAULT_OUT = ROOT / "dist-probe-0472-tree-ppl"
-OUT_NAME = "Z_8_0472.bin"
+DEFAULT_OUT = ROOT / "dist-probe-0473-clean-tree"
+OUT_NAME = "Z_8_0473.bin"
 
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
@@ -79,12 +79,12 @@ PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
 TRAILER_ID_OFF = EG_LEN - 11
 
-IDENTITY = "04.72.00"
+IDENTITY = "04.73.00"
 BASE_IDENTITY = "04.64.00"
-PUBLIC = "04.72"
+PUBLIC = "04.73"
 BASE_PUBLIC = "04.64"
-EG_NAME = "eg2070_047200.bi"
-TEMP_EG_NAME = "eg2070_0472r0.bi"
+EG_NAME = "eg2070_047300.bi"
+TEMP_EG_NAME = "eg2070_0473r0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
 
 PEOPLE_OFF = 0x1CAF7E0
@@ -479,7 +479,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--bird-qdata", default=DEFAULT_BIRD)
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT))
     ap.add_argument("--build-dir",
-                    default=str(HERE.parent / "build_rel0472_tree_ppl"))
+                    default=str(HERE.parent / "build_rel0473_clean_tree"))
     ns = ap.parse_args(argv[1:])
 
     people_path = resolve_input(ns.people_qdata)
@@ -531,8 +531,8 @@ def main(argv: list[str]) -> int:
     # ---- probe + audits --------------------------------------------------
     probe = (build / "z8_probe_linked.bin").read_bytes()
     link = json.loads((build / "z8_probe_link.json").read_text())
-    asm = json.loads((build / "stage_rel0472_tree_ppl_asm_audit.json").read_text())
-    lnk = json.loads((build / "stage_rel0472_tree_ppl_link_audit.json").read_text())
+    asm = json.loads((build / "stage_rel0473_clean_tree_asm_audit.json").read_text())
+    lnk = json.loads((build / "stage_rel0473_clean_tree_link_audit.json").read_text())
     require(len(probe) <= PROBE_LIMIT,
             f"probe {len(probe)} B exceeds {PROBE_LIMIT} B")
     require(link["size"] == len(probe), "link size != probe bytes")
@@ -696,9 +696,9 @@ def main(argv: list[str]) -> int:
     rel_people = people_path
     rel_bird = bird_path
     manifest = {
-        "schema": "z8-0472-tree-ppl-pack/v1",
+        "schema": "z8-0473-clean-tree-pack/v1",
         "generated_utc": stamp,
-        "stage": "REL0472_TREE_PPL",
+        "stage": "REL0473_CLEAN_TREE",
         "identity": IDENTITY,
         "base_identity": BASE_IDENTITY,
         "public_display_version": PUBLIC,
@@ -787,7 +787,7 @@ def main(argv: list[str]) -> int:
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (out_dir / "packer_audit.json").write_text(
         json.dumps({
-            "schema": "z8-0472-tree-ppl-audit/v1",
+            "schema": "z8-0473-clean-tree-audit/v1",
             "package": OUT_NAME,
             "package_sha256": sha(new_raw),
             "probe_sha256": sha(probe),

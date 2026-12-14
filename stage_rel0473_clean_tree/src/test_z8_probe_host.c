@@ -7954,7 +7954,7 @@ static void test_rel0468_np2k_fusion(void)
               np2k_get32(r + 0x10u + 0x14u) == 1u &&
               np2k_get32(r + 0x10u + 0x18u) == 1u &&
               np2k_get32(r + 0x10u) == 200u + i &&
-              np2k_get32(r + 0x08u) == 0x00010101u,
+              np2k_get32(r + 0x08u) == 0x00000001u,
               "People bridge record %u", i);
     }
     /* Bridge cap check at 240 frames (4 s at 60 fps): push bridge_run to 240
@@ -8266,7 +8266,8 @@ static void test_rel0471_skelmaster_60hz(void)
     CHECK(z8p_np2k_people_fuse(c, r) == 0 && live->vel_ppl.vx >= 80,
           "0471 warm vel step 2 vx=%d", live->vel_ppl.vx);
 
-    /* Fast-motion Skeleton-Master takeover over lagging native P4! */
+    /* 04.73 H20 Red-Box Fix: when Nikon already has a native eye, ALWAYS yield
+     * 100% (never hijack native sub-pixel eye with 384x256 takeover)! */
     z8p_test_cv += 1600000ull;
     r = np2k_new_result(0x100000u, 1u, ++seq);
     rec = r + 0x10u;
@@ -8277,11 +8278,11 @@ static void test_rel0471_skelmaster_60hz(void)
     bb[0].x = 216u; bb[0].y = 128u; bb[0].score = 520u; bb[0].cls = 0u; /* x=4644, div=316 */
     bb[1].x = 216u; bb[1].y = 132u; bb[1].w = 20u; bb[1].h = 20u; bb[1].score = 450u; bb[1].cls = 9u;
     np2k_h2_boxes(bb, 2u);
-    CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
-          live->skm.ppl_master_takeover == 1u &&
-          live->skm.ppl_vel_lead >= 1u &&
-          np2k_get16(rec + 0x74u) > 4644u,
-          "0471 People fast-motion takeover x=%u", np2k_get16(rec + 0x74u));
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 &&
+          live->skm.ppl_master_takeover == 0u &&
+          np2k_get16(rec + 0x74u) == 4328u,
+          "0473 People native-eye always yields x=%u tk=%u",
+          np2k_get16(rec + 0x74u), live->skm.ppl_master_takeover);
 
     /* mode==1 idle-bg bridge when mode_2c94==2; rejected when mode_2c94==5! */
     z8p_test_cv += 1600000ull;
@@ -8330,7 +8331,8 @@ static void test_rel0471_skelmaster_60hz(void)
           np2k_get16(rec + 0x74u) == z8p_np2k_map_x(212u),
           "0471 Bird H20 P4 synth + wide ROI");
 
-    /* Bird mode==1 idle-bg drop bridge (via z8p_np2k_bird_fuse). */
+    /* Bird mode==1 idle-bg drop bridge: 1-frame jump does NOT extrapolate yet
+     * (streak_x==1), then 2nd coherent frame cleanly applies clamped lead! */
     z8p_test_cv += 1200000ull; /* +19.2 ms */
     r = np2k_new_result(0x100000u, 1u, ++seq);
     put32le(r + 0x10u + 0x10u, 7u);
@@ -8341,10 +8343,24 @@ static void test_rel0471_skelmaster_60hz(void)
     np2k_h3_boxes(bb, 2u);
     CHECK(z8p_np2k_bird_fuse(c, r) == 1 &&
           live->skm.bird_bridge_drop == 1u &&
-          live->skm.bird_vel_lead >= 1u &&
+          live->skm.bird_vel_lead == 0u &&
           np2k_get32(r + 0x10u + 0x14u) == 2u &&
           np2k_get16(r + 0x10u + 0x7Eu) == 0u,
-          "0471 Bird mode==1 drop bridge + vel lead");
+          "0473 Bird bridge frame1 no single-jump lead");
+    z8p_test_cv += 1200000ull; /* +19.2 ms: 2nd coherent +10 px move */
+    r = np2k_new_result(0x100000u, 1u, ++seq);
+    put32le(r + 0x10u + 0x10u, 7u);
+    put32le(r + 0x10u + 0x14u, 6u);
+    put32le(r + 0x10u + 0x18u, 0u);
+    bb[0].x = 232u; bb[0].y = 121u; bb[0].score = 520u; bb[0].cls = 1u;
+    bb[1].x = 238u; bb[1].y = 121u; bb[1].score = 600u; bb[1].cls = 2u;
+    np2k_h3_boxes(bb, 2u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 1 &&
+          live->skm.bird_bridge_drop == 2u &&
+          live->skm.bird_vel_lead >= 1u &&
+          np2k_get16(r + 0x10u + 0x74u) > z8p_np2k_map_x(232u) &&
+          np2k_get16(r + 0x10u + 0x74u) <= z8p_np2k_map_x(232u) + 64u,
+          "0473 Bird bridge frame2 2-frame-confirmed clamped lead");
 
     /* Bird Tier 3 (crown + body) hold when eye occluded. */
     z8p_test_cv += 1200000ull;
@@ -8617,43 +8633,221 @@ static void test_rel0472_tree_upstream(void)
           "0472 bad h2_arg zero writes");
 
     /* 7. Downstream fix: cold-boot no-template + result[8]==0 + rec[8]==1
-     *    (Nikon dropped subject behind tree!) + mode==2 People routing! */
+     *    (Nikon dropped subject behind tree!) + mode==2 People routing!
+     *    04.73: rec+0x0C is clean state=1 (not 0/3), r[9..10]==0 (single rec0),
+     *    and trailing 2 status bytes of P4/P3 are cleared! */
     live->saved_ppl_has_tmpl = 0u;
     live->saved_ppl_valid = 0u;
     live->saved_ppl_cold_run = 0u;
     r = np2k_new_result(0x100000u, 2u, ++seq);
     rec = r + 0x10u;
     r[8] = 0u;                        /* Nikon: no subject copied! */
+    r[9] = 1u; r[10] = 1u;            /* stale dirty rec1/rec2!    */
     rec[8] = 1u;                      /* Nikon: drop_flag = 1!     */
     put32le(rec + 0x0Cu, 3u);         /* Nikon: stale state = 3!   */
     put32le(rec + 0x14u, 1u);         /* stale cls = 1             */
     put32le(rec + 0x18u, 1u);         /* stale valid = 1           */
+    np2k_put16(rec + 0x80u, 0x0101u); /* dirty P4 trailing flags!  */
     /* Real Z8 Person #1 eye=443 + head=518 via z8p_result_hook (mode==2!) */
     memset(bb, 0, sizeof(bb));
     bb[0].x = 233u; bb[0].y = 94u;  bb[0].w = 9u;  bb[0].h = 9u;  bb[0].score = 443u; bb[0].cls = 1u;
     bb[1].x = 235u; bb[1].y = 100u; bb[1].w = 41u; bb[1].h = 37u; bb[1].score = 518u; bb[1].cls = 9u;
     np2k_h2_boxes(bb, 2u);
     z8p_result_hook(r, 0);
-    CHECK(r[8] == 1u && rec[8] == 0u && np2k_get32(rec + 0x0Cu) == 0u &&
+    CHECK(r[8] == 1u && r[9] == 0u && r[10] == 0u &&
+          rec[8] == 0u && np2k_get32(rec + 0x0Cu) == 1u &&
           np2k_get32(rec + 0x10u) == 2u && np2k_get32(rec + 0x14u) == 1u &&
           np2k_get32(rec + 0x18u) == 1u &&
           np2k_get16(rec + 0x74u) == z8p_np2k_map_x(233u) &&
+          np2k_get16(rec + 0x80u) == 0u &&
           np2k_get16(rec + 0x60u) == z8p_np2k_map_x(233u) &&
           live->fuse.bird_calls == 0u && live->skm.ppl_cold_peek == 1u,
-          "0472 mode==2 People cold-boot drop-flag wake bird=%u cp=%u p4=%u p3=%u",
-          live->fuse.bird_calls, live->skm.ppl_cold_peek,
-          np2k_get16(rec + 0x74u), np2k_get16(rec + 0x60u));
+          "0473 mode==2 People clean-rec0 state=%u r9=%u p4f2=%u cp=%u",
+          np2k_get32(rec + 0x0Cu), r[9], np2k_get16(rec + 0x80u),
+          live->skm.ppl_cold_peek);
 
-    /* 8. UPIN block serializes cleanly at 0x420..0x43F with valid CRC32. */
+    /* 8. UPIN + UP73 blocks serialize cleanly with valid CRC32. */
     CHECK(z8p_np2k_build(fbuf, z8p_test_dma + Z8P_NP2K_STATE_OFF) == Z8P_NP2K_FILE_BYTES &&
           np2k_get32(fbuf + 0x420u) == Z8P_NP2K_UPIN_MAGIC &&
           np2k_get32(fbuf + 0x428u) == live->upin.up_inject_total &&
+          np2k_get32(fbuf + 0x440u) == Z8P_NP2K_UP73_MAGIC &&
           np2k_get32(fbuf + 0x7FCu) == z8p_crc32(fbuf, 0x7FCu),
-          "0472 UPIN telemetry serialize magic=0x%x tot=%u",
-          np2k_get32(fbuf + 0x420u), np2k_get32(fbuf + 0x428u));
+          "0473 UPIN+UP73 serialize magic=0x%x/0x%x tot=%u",
+          np2k_get32(fbuf + 0x420u), np2k_get32(fbuf + 0x440u),
+          np2k_get32(fbuf + 0x428u));
 
     printf("R0472 tree+upstream PASS U1-odd60/U2-Person2/U3-promote/U5-yield/"
-           "AFP-reject/Bird-iso/mode2-dropflag/UPIN\n");
+           "AFP-reject/Bird-iso/mode2-clean-rec0/UPIN+UP73\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* 04.73.00 a7R6-style 3-State Switching, Tier-3b/4 Tree Occlusion,   */
+/* Same-Source Clamped Motion Prediction & Native IPU-700 ID Welding  */
+/* ------------------------------------------------------------------ */
+static void test_rel0473_a7r6_clean_tree(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_live_t *live;
+    uint8_t *fc = g_np2k_ctx2;
+    uint8_t *bkt = fc + 0x60u;
+    uint64_t h2_va = Z8P_NP2K_CTX_STATE_VA + 0x29A8ull;
+    np2k_tbox_t bb[6];
+
+    memset(z8p_test_control, 0, 16384u);
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    b2_setup();
+    np2k_setup_v2();
+    c->cntfrq = 62500000ull;
+    c->r16.lv_on = 1u;
+    z8p_test_cv = 5000000000ull;
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+
+    /* T1: State 0 (NATIVE_LOCK) + 2-frame hysteresis + IPU-700 ID Welding!
+     * IPU-700 locks Person A at (100,100) [img: 500,500] while Person B stands
+     * brighter at (300,100).  2 consecutive IPU-700 frames clear up_miss_active
+     * and weld up_lock onto Person A (NOT Person B!).  Then calm odd60 YIELDS
+     * with ZERO bucket writes -> ZERO H20 30Hz rough-eye jitter! */
+    memset(bb, 0, sizeof(bb));
+    /* Person A (at x=100,y=100, lower score 420) */
+    bb[0].x = 100u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u; bb[0].score = 420u; bb[0].cls = 9u;
+    bb[1].x = 100u; bb[1].y = 96u;  bb[1].w = 8u;  bb[1].h = 8u;  bb[1].score = 380u; bb[1].cls = 0u;
+    /* Person B (at x=300,y=100, higher score 680!) */
+    bb[2].x = 300u; bb[2].y = 100u; bb[2].w = 24u; bb[2].h = 24u; bb[2].score = 680u; bb[2].cls = 9u;
+    bb[3].x = 300u; bb[3].y = 96u;  bb[3].w = 8u;  bb[3].h = 8u;  bb[3].score = 640u; bb[3].cls = 0u;
+    for (uint32_t f = 0u; f < 2u; f++) {
+        z8p_test_cv += 1050000ull; /* +16.8 ms */
+        np2k_init_h2_frame(0x713u, 1u, 0u);
+        put32le(bkt + 0u * 0x148u + 0x00u, 500u); /* IPU Face cx=100*5 */
+        put32le(bkt + 0u * 0x148u + 0x04u, 500u); /* IPU Face cy=100*5 */
+        put32le(bkt + 0u * 0x148u + 0x08u, 120u); /* IPU Face bw */
+        put32le(bkt + 0u * 0x148u + 0x140u, 1u);
+        np2k_h2_boxes_arg(bb, 4u, h2_va);
+    }
+    CHECK(live->up_native_streak == 2u && live->up_miss_active == 0u &&
+          live->up_lock_valid == 1u && live->up_lock_x == 100u,
+          "0473 T1 IPU-700 welded to Person A lock_x=%u streak=%u",
+          live->up_lock_x, live->up_native_streak);
+
+    /* Calm odd60 frame right after NATIVE_LOCK MUST YIELD (zero bucket writes)! */
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x711u, 0u, 0u);
+    np2k_h2_boxes_arg(bb, 4u, h2_va);
+    CHECK(live->up73.up_odd60_yield == 1u &&
+          np2k_get32(bkt + 0u * 0x148u + 0x140u) == 0u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x140u) == 0u &&
+          fc[0x26D0u] == 0u,
+          "0473 T1 calm odd60 yields cleanly yield=%u", live->up73.up_odd60_yield);
+
+    /* T2: Person A ducks behind tree -> IPU-700 misses (cnt0=0,cnt2=0)!
+     * Even though bystander Person B (score 680!) is still visible at x=300,
+     * Person A (now semi-occluded at x=104 with ONLY single shoulder + elbow
+     * PAF chain, Tier 3b!) MUST stay welded via Spatial+Scale priority?
+     * Check two subcases:
+     *  (a) Person A half-hidden with Head+Shoulder (score 430) vs Person B (520)
+     *      -> Spatial(+220)+Scale(+60) welds Person A (x=104*5=520)! */
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    fc[0x2730u] = 1u; /* Nikon skip_flags[0] set -> MUST be cleared to 0! */
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 104u; bb[0].y = 100u; bb[0].w = 22u; bb[0].h = 22u; bb[0].score = 430u; bb[0].cls = 9u;
+    bb[1].x = 112u; bb[1].y = 132u; bb[1].w = 24u; bb[1].h = 24u; bb[1].score = 340u; bb[1].cls = 5u;
+    bb[2].x = 300u; bb[2].y = 100u; bb[2].w = 24u; bb[2].h = 24u; bb[2].score = 520u; bb[2].cls = 9u;
+    bb[3].x = 310u; bb[3].y = 132u; bb[3].w = 24u; bb[3].h = 24u; bb[3].score = 480u; bb[3].cls = 5u;
+    np2k_h2_boxes_arg(bb, 4u, h2_va);
+    CHECK(live->up_miss_active == 1u && live->up73.up_id_welds >= 1u &&
+          fc[0x2730u] == 0u && (live->up73.up_diag_pack & 0xFFu) == 1u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x00u) == 520u && /* Person A 104*5! */
+          np2k_get16(bkt + 2u * 0x148u + 0x144u) == 500u &&
+          np2k_get16(bkt + 0u * 0x148u + 0x144u) == 500u,
+          "0473 T2 ID weld kept Person A cx=%u skip0=%u welds=%u",
+          np2k_get32(bkt + 2u * 0x148u + 0x00u), fc[0x2730u],
+          live->up73.up_id_welds);
+
+    /*  (b) Next frame is odd60 while up_miss_active==1 -> injects at 60 fps!
+     *      Person A now shows ONLY single left shoulder + left elbow below it
+     *      (Tier 3b PAF vertical arm chain)! */
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x711u, 0u, 0u);
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 106u; bb[0].y = 132u; bb[0].w = 28u; bb[0].h = 28u; bb[0].score = 350u; bb[0].cls = 5u;
+    bb[1].x = 108u; bb[1].y = 164u; bb[1].w = 24u; bb[1].h = 24u; bb[1].score = 310u; bb[1].cls = 7u;
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(live->up73.up_tree_ext_hits >= 1u &&
+          live->upin.up_inject_odd60 >= 1u &&
+          fc[0x26D0u] == 1u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 1u * 0x148u + 0x140u) == 1u,
+          "0473 T2b Tier-3b single-shldr+elbow odd60 60fps ext=%u",
+          live->up73.up_tree_ext_hits);
+
+    /* T3: Tier 4 — 2-frame temporally confirmed lone head_box vs 1-frame flicker! */
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 190u; bb[0].y = 92u; bb[0].w = 14u; bb[0].h = 14u; bb[0].score = 365u; bb[0].cls = 9u;
+    /* Frame 1: single lone head -> MUST reject (anti-flicker)! */
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK(np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u &&
+          live->up_lone_streak == 1u,
+          "0473 T3 frame1 lone head rejected streak=%u", live->up_lone_streak);
+    /* Frame 2 (+16.8 ms, +3 px shift): CONFIRMED -> injects Head+Face+Body! */
+    z8p_test_cv += 1050000ull;
+    bb[0].x = 193u; bb[0].y = 92u;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK(np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 0u * 0x148u + 0x140u) == 1u &&
+          live->up73.up_tree_ext_hits == 1u,
+          "0473 T3 frame2 lone head confirmed ext=%u bkt2=%u",
+          live->up73.up_tree_ext_hits, np2k_get32(bkt + 2u * 0x148u + 0x140u));
+
+    /* T4: Same-source 2-frame-confirmed PDAF-safe clamped upstream motion lead
+     *     + fast whip-pan odd60 injects Head+Face ONLY (ZERO rough eyes!). */
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    /* 3 coherent +10 px/frame even IPU-700 frames build native_streak>=2 AND
+     * same-source velocity vx ~ +10 px/frame! */
+    for (uint32_t f = 0u; f < 3u; f++) {
+        uint32_t px = 120u + 10u * f;
+        z8p_test_cv += 1050000ull;
+        np2k_init_h2_frame(0x713u, 1u, 0u);
+        put32le(bkt + 0u * 0x148u + 0x00u, px * 5u);
+        put32le(bkt + 0u * 0x148u + 0x04u, 500u);
+        put32le(bkt + 0u * 0x148u + 0x08u, 120u);
+        put32le(bkt + 0u * 0x148u + 0x140u, 1u);
+        memset(bb, 0, sizeof(bb));
+        bb[0].x = (uint16_t)px; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u; bb[0].score = 520u; bb[0].cls = 9u;
+        bb[1].x = (uint16_t)px; bb[1].y = 96u;  bb[1].w = 8u;  bb[1].h = 8u;  bb[1].score = 480u; bb[1].cls = 0u;
+        np2k_h2_boxes_arg(bb, 2u, h2_va);
+    }
+    /* Now fast whip-pan odd60 frame at x=150 -> injects Head+Face WITH clamped
+     * motion lead (150 < cx/5 <= 160), and ZERO rough eyes (bkt4==0, bkt5==0)! */
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x711u, 0u, 0u);
+    bb[0].x = 150u; bb[1].x = 150u;
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(live->up73.up_vel_leads >= 1u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x00u) > 750u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x00u) <= 800u && /* clamped <= 10px! */
+          np2k_get32(bkt + 4u * 0x148u + 0x140u) == 0u &&  /* NO rough LEye! */
+          np2k_get32(bkt + 5u * 0x148u + 0x140u) == 0u,    /* NO rough REye! */
+          "0473 T4 fast-pan odd60 head-only clamped lead cx=%u leads=%u e4=%u",
+          np2k_get32(bkt + 2u * 0x148u + 0x00u), live->up73.up_vel_leads,
+          np2k_get32(bkt + 4u * 0x148u + 0x140u));
+
+    printf("R0473 a7R6-clean-tree PASS NATIVE_LOCK-odd60-yield/ID-weld/skip0-clear/"
+           "Tier3b-PAF/Tier4-2f-head/PDAF-clamped-vel-lead/head-only-whip\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -8726,6 +8920,7 @@ int main(int argc, char **argv)
     test_rel0468_np2k_fusion();
     test_rel0471_skelmaster_60hz();
     test_rel0472_tree_upstream();
+    test_rel0473_a7r6_clean_tree();
     printf("r20_clean_dual_host checks=%d failures=%d %s\n",
            g_checks, g_failures, (g_failures == 0) ? "PASS" : "FAIL");
     return (g_failures == 0) ? 0 : 1;
@@ -8748,6 +8943,7 @@ int main(int argc, char **argv)
     test_rel0468_np2k_fusion();
     test_rel0471_skelmaster_60hz();
     test_rel0472_tree_upstream();
+    test_rel0473_a7r6_clean_tree();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();
@@ -8815,6 +9011,7 @@ int main(int argc, char **argv)
     test_rel0468_np2k_fusion();
     test_rel0471_skelmaster_60hz();
     test_rel0472_tree_upstream();
+    test_rel0473_a7r6_clean_tree();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();

@@ -53,6 +53,8 @@ HZ60_OFF = 0x400
 HZ60_MAGIC = 0x30365A48  # "HZ60"
 UPIN_OFF = 0x420
 UPIN_MAGIC = 0x4E495055  # "UPIN"
+UP73_OFF = 0x440
+UP73_MAGIC = 0x33375055  # "UP73"
 
 FLAGS = {
     0x0001: "LIVE",
@@ -108,6 +110,12 @@ HZ60_FIELDS = (
 UPIN_FIELDS = (
     "up_calls", "up_inject_total", "up_inject_odd60", "up_inject_miss",
     "up_inject_promote", "up_tier_pack", "up_skip_pack",
+)
+
+# 04.73 `UP73` block: magic at 0x440, then 5 u32 switching/motion/ID-weld fields.
+UP73_FIELDS = (
+    "up_odd60_yield", "up_vel_leads", "up_tree_ext_hits",
+    "up_id_welds", "up_diag_pack",
 )
 
 
@@ -332,6 +340,19 @@ def parse(data: bytes) -> dict:
         for name in UPIN_FIELDS:
             upin[name] = 0
 
+    # ---- 04.73 UP73 switching/motion/ID-weld telemetry (0x440..0x457) -
+    up73_magic = u32(data, UP73_OFF)
+    if up73_magic == UP73_MAGIC:
+        up73 = {"present": True, "magic": up73_magic}
+        for i, name in enumerate(UP73_FIELDS):
+            up73[name] = u32(data, UP73_OFF + 4 + 4 * i)
+    elif any(data[UP73_OFF:0x458]):
+        raise Np2kError(f"bad UP73 magic 0x{up73_magic:08x}")
+    else:
+        up73 = {"present": False, "magic": 0}
+        for name in UP73_FIELDS:
+            up73[name] = 0
+
     people = [decode_box(data[ANI_BOX_OFF + 16 * i:
                                ANI_BOX_OFF + 16 * (i + 1)], i,
                          PEOPLE_KP, "people") for i in range(ani_count)]
@@ -396,6 +417,7 @@ def parse(data: bytes) -> dict:
         "skm": skm,
         "hz60": hz60,
         "upin": upin,
+        "up73": up73,
         "crc32": {"stored": crc_stored, "calculated": crc_calc, "ok": True},
     }
 
@@ -510,6 +532,15 @@ def print_report(r: dict, views: bool) -> None:
               f"promote={up['up_inject_promote']}) "
               f"tiers[T1={tp & 255} T2={(tp >> 8) & 255} T3={(tp >> 16) & 255} eyes={(tp >> 24) & 255}] "
               f"skip[ptr={sp & 255} d0_0={(sp >> 8) & 255} ipu_ok={(sp >> 16) & 255} nopose={(sp >> 24) & 255}]")
+    u7 = r.get("up73", {})
+    if u7.get("present"):
+        dp = u7["up_diag_pack"]
+        vx_i = struct.unpack("<b", bytes([(dp >> 16) & 255]))[0]
+        vy_i = struct.unpack("<b", bytes([(dp >> 24) & 255]))[0]
+        print(f"UP73 switching/motion @0x440: magic=0x{u7['magic']:08x} "
+              f"odd60_yield={u7['up_odd60_yield']} vel_leads={u7['up_vel_leads']} "
+              f"tree_ext={u7['up_tree_ext_hits']} id_welds={u7['up_id_welds']} "
+              f"skip0={dp & 255} scale_ok={(dp >> 8) & 255} v384=({vx_i},{vy_i})")
     if views:
         print("raw box bytes:")
         for tag, boxes in (("0x1F", r["h2"]["boxes"]),

@@ -12,10 +12,10 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0472_tree_ppl/src
-OUT=build_rel0472_tree_ppl
-STAGE=stage_rel0472_tree_ppl
-DIST=../../dist-probe-0472-tree-ppl
+SRC=stage_rel0473_clean_tree/src
+OUT=build_rel0473_clean_tree
+STAGE=stage_rel0473_clean_tree
+DIST=../../dist-probe-0473-clean-tree
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -185,14 +185,14 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0472_tree_ppl_asm_audit.json" \
+  --json "$OUT/stage_rel0473_clean_tree_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
 
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0472_tree_ppl_link_audit.json" \
+  --json "$OUT/stage_rel0473_clean_tree_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
 
@@ -310,15 +310,15 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 04.72.00 Skeleton-Master 60Hz firmware (dist-probe-0472-tree-ppl) =="
+echo "== pack 04.73.00 Skeleton-Master 60Hz firmware (dist-probe-0473-clean-tree) =="
 mkdir -p "$DIST"
-python3 "$STAGE/pack_0472_tree.py" --out-dir "$DIST" \
+python3 "$STAGE/pack_0473_clean_tree.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
 tail -30 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0472_tree_ppl_verify.json" \
+  --json "$STAGE/stage_rel0473_clean_tree_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0

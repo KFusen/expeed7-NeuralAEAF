@@ -61,6 +61,7 @@
 #define Z8P_NP2K_SKM_MAGIC    0x314D4B53u  /* "SKM1" */
 #define Z8P_NP2K_HZ60_MAGIC   0x30365A48u  /* "HZ60" */
 #define Z8P_NP2K_UPIN_MAGIC   0x4E495055u  /* "UPIN" */
+#define Z8P_NP2K_UP73_MAGIC   0x33375055u  /* "UP73" */
 #define Z8P_NP2K_MAGIC        "NP2K"
 #define Z8P_NP2K_VERSION      2u
 #define Z8P_NP2K_HDR_BYTES    0x40u
@@ -226,6 +227,19 @@ typedef struct z8p_np2k_upin_stats {
 _Static_assert(sizeof(z8p_np2k_upin_stats_t) == 28u,
                "NP2K UPIN stats layout");
 
+/* 04.73 a7R6-style switching, same-source clamped motion lead & ID welding
+ * (`UP73` at 0x440..0x457: magic 4 B + 20 B = 24 B). */
+typedef struct z8p_np2k_up73_stats {
+    uint32_t up_odd60_yield;    /* odd60 frames cleanly yielded in NATIVE_LOCK */
+    uint32_t up_vel_leads;      /* upstream same-source clamped motion leads   */
+    uint32_t up_tree_ext_hits;  /* Tier 3b (1-shldr+ear/elbow) + Tier 4 (2f)   */
+    uint32_t up_id_welds;       /* candidates welded to IPU-700 Locked ID      */
+    uint32_t up_diag_pack;      /* u8 skip0 | (scale_ok<<8) | (vx<<16)|(vy<<24)*/
+} z8p_np2k_up73_stats_t;
+
+_Static_assert(sizeof(z8p_np2k_up73_stats_t) == 20u,
+               "NP2K UP73 stats layout");
+
 /* Pure-integer kinematic eye velocity tracker (sensor coords 8256x5504). */
 typedef struct z8p_np2k_vel {
     uint64_t last_cv;
@@ -234,7 +248,9 @@ typedef struct z8p_np2k_vel {
     int16_t  vx;
     int16_t  vy;
     uint32_t valid;
-    uint32_t pad;
+    uint8_t  streak_x;
+    uint8_t  streak_y;
+    uint16_t pad;
 } z8p_np2k_vel_t;
 
 /* ---- live fresh-frame dual-skeleton buffer (DMA + 0x7900) --------- */
@@ -275,6 +291,30 @@ typedef struct z8p_np2k_live {
     z8p_np2k_skm_stats_t skm;
     z8p_np2k_hz60_stats_t hz60;
     z8p_np2k_upin_stats_t upin;
+    /* 04.73 upstream 3-state switching, target-ID weld, 2-frame head confirm,
+     * same-source clamped motion lead, and non-vetoing multi-person ReID tie. */
+    uint8_t  up_miss_active;    /* 1 = State 1/2 (IPU missed / tree-occluded) */
+    uint8_t  up_native_streak;  /* consecutive even IPU Face/Head frames      */
+    uint8_t  up_lone_streak;    /* consecutive consistent lone head frames    */
+    uint8_t  up_lock_valid;     /* locked target anchor valid (384x256 space) */
+    uint16_t up_lone_x;
+    uint16_t up_lone_y;
+    uint16_t up_lock_x;
+    uint16_t up_lock_y;
+    uint16_t up_lock_w;
+    uint16_t up_lock_h;
+    uint64_t up_lone_cv;
+    uint64_t up_lock_cv;
+    uint64_t up_vel_cv;
+    uint16_t up_vel_x;
+    uint16_t up_vel_y;
+    int16_t  up_vel_vx;         /* Q4 px/frame in 384x256 space (16 = 1 px)   */
+    int16_t  up_vel_vy;
+    uint8_t  up_vel_sx;
+    uint8_t  up_vel_sy;
+    uint8_t  up_vel_valid;
+    uint8_t  up_pad1;
+    z8p_np2k_up73_stats_t up73;
 } z8p_np2k_live_t;
 
 _Static_assert(sizeof(z8p_np2k_live_t) <= Z8P_NP2K_LIVE_BYTES,
@@ -363,7 +403,10 @@ typedef struct z8p_np2k_file {
     /* 04.72 `UPIN` upstream IPU-700 bucket injection telemetry, 0x420..0x43F.*/
     uint32_t upin_magic;                  /* 0x420 "UPIN"               */
     z8p_np2k_upin_stats_t upin;           /* 0x424..0x43F               */
-    uint8_t  reserved3[0x7FCu - 0x440u];  /* 0x440..0x7FB               */
+    /* 04.73 `UP73` switching/motion/welding telemetry, 0x440..0x457. */
+    uint32_t up73_magic;                  /* 0x440 "UP73"               */
+    z8p_np2k_up73_stats_t up73;           /* 0x444..0x457               */
+    uint8_t  reserved3[0x7FCu - 0x458u];  /* 0x458..0x7FB               */
     uint32_t crc32;                       /* 0x7FC */
 } z8p_np2k_file_t;
 
@@ -438,7 +481,11 @@ _Static_assert(__builtin_offsetof(z8p_np2k_file_t, upin_magic) == 0x420u,
                "NP2K v2 UPIN magic offset");
 _Static_assert(__builtin_offsetof(z8p_np2k_file_t, upin) == 0x424u,
                "NP2K v2 UPIN stats offset");
-_Static_assert(__builtin_offsetof(z8p_np2k_file_t, reserved3) == 0x440u,
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, up73_magic) == 0x440u,
+               "NP2K v2 UP73 magic offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, up73) == 0x444u,
+               "NP2K v2 UP73 stats offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, reserved3) == 0x458u,
                "NP2K v2 reserved3 offset");
 _Static_assert(0x340u + 4u + sizeof(z8p_np2k_fuse_stats_t) + 0x14u == 0x3A0u,
                "NP2K v2 FUS1 block span");
