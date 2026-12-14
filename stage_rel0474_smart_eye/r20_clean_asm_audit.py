@@ -86,7 +86,7 @@ HOOK_SYMBOLS = (
     "z8_probe_mode_tap_trampoline", "z8_probe_cand_tap_trampoline",
     "z8_probe_r19_vote_trampoline", "z8_probe_r19_err_trampoline",
     "z8_probe_h1_trampoline", "z8_probe_h2_trampoline",
-    "z8_probe_h3_trampoline",
+    "z8_probe_h3_trampoline", "z8_probe_s2_trampoline",
 )
 RETIRED = (
     "z8_probe_gui_theme_trampoline", "fw_gui_theme_resume",
@@ -267,6 +267,18 @@ def hook6(lines):
         "no_mode2_gate": re.search(r"cmp w20, #0x2", body) is None,
         "replays_mov": bool(re.search(r"mov w8, #0x1b28", body)),
         "resume": bool(re.search(r"b 410f2f3c", body)),
+    }
+
+
+def hook_s2(lines):
+    body = "\n".join(lines)
+    return {
+        "frame_0x100": bool(re.search(r"sub\s+sp,\s*sp,\s*#0x100", body)),
+        "calls_should_skip": "z8p_s2_should_skip" in body,
+        "saved_x0_zero": bool(re.search(
+            r"str\s+[wx]zr,\s*\[sp(?:,\s*#0x0*0)?\]", body)),
+        "returns_directly": bool(re.search(r"\bret\b", body)),
+        "tail_s2_orig_40fe6df0": bool(re.search(r"b\s+40fe6df0", body)),
     }
 
 
@@ -459,6 +471,8 @@ def main() -> int:
     h3s = hook_dual(sym_lines("z8_probe_h3_trampoline")[1],
                     "z8p_h3_bird_capture",
                     ("sp, sp, #0xb0",), "40fe7e6c")
+    s2_bad, s2_lines = sym_lines("z8_probe_s2_trampoline")
+    h13s = hook_s2(s2_lines)
 
     elf_ins = 0
     elf_bad_outside = []
@@ -556,6 +570,8 @@ def main() -> int:
         "hook_h1_structural": all(h1s.values()),
         "hook_h2_structural": all(h2s.values()),
         "hook_h3_structural": all(h3s.values()),
+        "zero_simd_fp_hook_s2": not s2_bad,
+        "hook_s2_structural": all(h13s.values()),
         "neon_object_retired_0471": neon_ok and not neon_obj.exists(),
         "neon_zero_fp": not neon["fp"],
         "neon_zero_sdot_udot": not neon["sdot_udot"],
@@ -616,6 +632,7 @@ def main() -> int:
         "hook_h1": h1s,
         "hook_h2": h2s,
         "hook_h3": h3s,
+        "hook_s2": h13s,
         "hook_call_graph": hook_reach,
         "hook_reaches_z8ai": hook_reaches_ai,
         "ai_infer_guarded_callers": callers,

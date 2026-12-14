@@ -2,8 +2,8 @@
 set -eu
 cd "$(dirname "$0")"
 ROOT=../..
-OUT=../build_rel0464_np2k
-mkdir -p "$OUT/host_out" "$OUT/r20_out"
+OUT=../build_rel0474_smart_eye
+mkdir -p "$OUT/host_out"
 HOST_CF=(
   -O1 -g -std=c11 -D_POSIX_C_SOURCE=199309L -Wall -Wextra
   -DZ8_PROBE_HOST_TEST -DZ8P_L2_MOCK_DDR
@@ -14,7 +14,7 @@ HOST_CF=(
 HOST_SRCS=(
   src/z8_probe.c src/z8_probe_crop.c src/z8_probe_af.c
   src/z8_probe_l2af.c src/z8_probe_b2p.c src/z8_probe_r19.c
-  src/z8_probe_ppl.c
+  src/z8_probe_ppl.c src/z8_probe_np2k.c
   src/z8_probe_r19_animal.c src/z8_probe_r20.c
   src/z8_probe_static_af.c
   src/z8_probe_blobs.c src/z8_probe_host_tile.c
@@ -26,11 +26,11 @@ case "${1:-host}" in
       "$ROOT/c_engine/z8ai_infer.c" \
       -DZ8AI_NEON_NAMESPACE src/z8ai_infer_neon.c
     cd ..
-    ASAN_OPTIONS=detect_leaks=0 build_rel0464_np2k/test_z8_probe_host \
-      build_rel0464_np2k/host_out stage_rel0464_np2k/src/parse_z8br_dump.py \
-      python3 stage_rel0464_np2k/src \
-      stage_rel0464_np2k/src/parse_z8br_crop.py \
-      stage_rel0464_np2k/parse_b2p.py ../artifacts
+    ASAN_OPTIONS=detect_leaks=0 build_rel0474_smart_eye/test_z8_probe_host \
+      build_rel0474_smart_eye/host_out stage_rel0474_smart_eye/src/parse_z8br_dump.py \
+      python3 stage_rel0474_smart_eye/src \
+      stage_rel0474_smart_eye/src/parse_z8br_crop.py \
+      stage_rel0474_smart_eye/parse_b2p.py
     ;;
   r20)
     gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_r20" \
@@ -38,6 +38,6 @@ case "${1:-host}" in
       "$ROOT/c_engine/z8ai_infer.c" \
       -DZ8AI_NEON_NAMESPACE src/z8ai_infer_neon.c
     cd ..
-    ASAN_OPTIONS=detect_leaks=1 build_rel0464_np2k/test_z8_probe_r20
+    ASAN_OPTIONS=detect_leaks=1 build_rel0474_smart_eye/test_z8_probe_r20
     ;;
 esac

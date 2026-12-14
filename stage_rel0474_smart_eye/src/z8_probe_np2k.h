@@ -62,6 +62,12 @@
 #define Z8P_NP2K_HZ60_MAGIC   0x30365A48u  /* "HZ60" */
 #define Z8P_NP2K_UPIN_MAGIC   0x4E495055u  /* "UPIN" */
 #define Z8P_NP2K_UP73_MAGIC   0x33375055u  /* "UP73" */
+#define Z8P_NP2K_SP74_MAGIC   0x34375053u  /* "SP74" */
+#define Z8P_NP2K_PD74_MAGIC   0x34374450u  /* "PD74" */
+#define Z8P_NP2K_SP74_OFF     0x0460u
+#define Z8P_NP2K_PD74_OFF     0x0560u
+#define Z8P_NP2K_SP74_BYTES   0x0100u
+#define Z8P_NP2K_PD74_BYTES   0x0280u
 #define Z8P_NP2K_MAGIC        "NP2K"
 #define Z8P_NP2K_VERSION      2u
 #define Z8P_NP2K_HDR_BYTES    0x40u
@@ -240,6 +246,50 @@ typedef struct z8p_np2k_up73_stats {
 _Static_assert(sizeof(z8p_np2k_up73_stats_t) == 20u,
                "NP2K UP73 stats layout");
 
+/* 04.74 `SP74` one-shot Stage-2 input snapshot (`Z8BRNP2K.BIN` 0x460..0x55F).
+ * Exactly 256 B: header 0x00..0x2F + raw 0xD0-byte Stage-2 buf2 copy. */
+typedef struct z8p_np2k_sp74 {
+    uint32_t magic;          /* 0x00 "SP74"                                  */
+    uint32_t flags;          /* 0x04 bit0 latch, bit1 one-shot, bit2 p_self,
+                              *      bit3 DSH-B2 buckets pointer matched     */
+    uint64_t buf2_va;        /* 0x08 validated Stage-2 descriptor +0x18 VA   */
+    uint64_t p_self_ptr;     /* 0x10 *(u64*)(0xA03870C80 + 0x8B178)          */
+    uint16_t box[6];         /* 0x18 winning 0x1F eye (or lb[0])             */
+    uint32_t s2_skip_cnt;    /* 0x24 HZ60 h1_ppl_60hz_skips                  */
+    uint32_t bkt_mismatch;   /* 0x28 DSH-B2 bucket pointer mismatches        */
+    uint32_t pad0;           /* 0x2C zero                                    */
+    uint8_t  buf2[208];      /* 0x30..0xFF raw Stage-2 buf2 copy (0xD0 B)    */
+} z8p_np2k_sp74_t;
+
+_Static_assert(sizeof(z8p_np2k_sp74_t) == 256u, "NP2K SP74 layout");
+_Static_assert(__builtin_offsetof(z8p_np2k_sp74_t, buf2) == 0x30u,
+               "NP2K SP74 buf2 offset");
+
+/* 04.74 `PD74` read-only phase-detect profile snapshot (0x560..0x7DF).
+ * Exactly 640 B.  All source reads are guarded by np2k_ram_ok/np2k_ld* in
+ * z8p_np2k_build (CPU1), so no live state is consumed. */
+typedef struct z8p_np2k_pd74 {
+    uint32_t magic;          /* 0x000 "PD74"                                  */
+    uint32_t flags;          /* 0x004 bit0 lr_ok, bit1 pool_ok, bit2 nonzero,
+                              *       bit3 grid_ok                             */
+    uint64_t pool_base;      /* 0x008 *(u64*)(0xA037D2FD0 + 0x38)            */
+    uint32_t l_meta0;        /* 0x010 0xA037D2D90 + 0x104                     */
+    uint32_t l_meta1;        /* 0x014 0xA037D2D90 + 0x108                     */
+    uint32_t r_meta0;        /* 0x018 0xA037D2EA0 + 0x104                     */
+    uint32_t r_meta1;        /* 0x01C 0xA037D2EA0 + 0x108                     */
+    int32_t  l_prof[65];     /* 0x020..0x123                                  */
+    int32_t  r_prof[65];     /* 0x124..0x227                                  */
+    uint8_t  centers[88];    /* 0x228..0x27F: 4 x 20 B + 8 B pad              */
+} z8p_np2k_pd74_t;
+
+_Static_assert(sizeof(z8p_np2k_pd74_t) == 640u, "NP2K PD74 layout");
+_Static_assert(__builtin_offsetof(z8p_np2k_pd74_t, l_prof) == 0x020u,
+               "NP2K PD74 L profile offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_pd74_t, r_prof) == 0x124u,
+               "NP2K PD74 R profile offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_pd74_t, centers) == 0x228u,
+               "NP2K PD74 center-window offset");
+
 /* Pure-integer kinematic eye velocity tracker (sensor coords 8256x5504). */
 typedef struct z8p_np2k_vel {
     uint64_t last_cv;
@@ -315,6 +365,22 @@ typedef struct z8p_np2k_live {
     uint8_t  up_vel_valid;
     uint8_t  up_pad1;
     z8p_np2k_up73_stats_t up73;
+    /* 04.74 smart-eye: 2-frame lone tree-peek eye confirmation, steady 0x1F
+     * eye lock (Hook #13) and the one-shot Stage-2 SP74 latch. */
+    uint16_t up_lone_eye_x;
+    uint16_t up_lone_eye_y;
+    uint64_t up_lone_eye_cv;
+    uint8_t  up_lone_eye_streak;
+    uint8_t  up_eye_streak;
+    uint8_t  up_s2_skipped_flag;
+    uint8_t  up74_pad0;
+    uint64_t up_eye_cv;
+    uint32_t sp74_flags;
+    uint32_t sp74_bkt_mismatch;
+    uint64_t sp74_buf2_va;
+    uint16_t sp74_box[6];
+    uint8_t  sp74_pad1[4];
+    uint8_t  sp74_buf2[208];
 } z8p_np2k_live_t;
 
 _Static_assert(sizeof(z8p_np2k_live_t) <= Z8P_NP2K_LIVE_BYTES,
@@ -406,7 +472,10 @@ typedef struct z8p_np2k_file {
     /* 04.73 `UP73` switching/motion/welding telemetry, 0x440..0x457. */
     uint32_t up73_magic;                  /* 0x440 "UP73"               */
     z8p_np2k_up73_stats_t up73;           /* 0x444..0x457               */
-    uint8_t  reserved3[0x7FCu - 0x458u];  /* 0x458..0x7FB               */
+    uint8_t  reserved3[0x460u - 0x458u];  /* 0x458..0x45F               */
+    z8p_np2k_sp74_t sp74;                 /* 0x460..0x55F one-shot S2   */
+    z8p_np2k_pd74_t pd74;                 /* 0x560..0x7DF CPU1 PD snap  */
+    uint8_t  reserved4[0x7FCu - 0x7E0u];  /* 0x7E0..0x7FB               */
     uint32_t crc32;                       /* 0x7FC */
 } z8p_np2k_file_t;
 
@@ -487,6 +556,12 @@ _Static_assert(__builtin_offsetof(z8p_np2k_file_t, up73) == 0x444u,
                "NP2K v2 UP73 stats offset");
 _Static_assert(__builtin_offsetof(z8p_np2k_file_t, reserved3) == 0x458u,
                "NP2K v2 reserved3 offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, sp74) == 0x460u,
+               "NP2K v2 SP74 offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, pd74) == 0x560u,
+               "NP2K v2 PD74 offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_file_t, crc32) == 0x7FCu,
+               "NP2K v2 CRC32 offset after SP74/PD74");
 _Static_assert(0x340u + 4u + sizeof(z8p_np2k_fuse_stats_t) + 0x14u == 0x3A0u,
                "NP2K v2 FUS1 block span");
 
@@ -498,6 +573,7 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state);
 void z8p_np2k_poll(struct z8p_control *c);
 void z8p_np2k_reset(struct z8p_control *c);
 z8p_np2k_live_t *z8p_np2k_live(void);
+uint32_t z8p_s2_should_skip(uint64_t frame_ctx);
 uint32_t z8p_np2k_map_x(uint32_t x);
 uint32_t z8p_np2k_map_y(uint32_t y);
 int z8p_np2k_people_fuse(struct z8p_control *c, uint8_t *result);
@@ -515,6 +591,8 @@ static inline uint32_t z8p_np2k_build(uint8_t *d, uint8_t *s)
 static inline void z8p_np2k_poll(struct z8p_control *c) { (void)c; }
 static inline void z8p_np2k_reset(struct z8p_control *c) { (void)c; }
 static inline z8p_np2k_live_t *z8p_np2k_live(void) { return 0; }
+static inline uint32_t z8p_s2_should_skip(uint64_t frame_ctx)
+{ (void)frame_ctx; return 0u; }
 static inline uint32_t z8p_np2k_map_x(uint32_t x) { (void)x; return 0u; }
 static inline uint32_t z8p_np2k_map_y(uint32_t y) { (void)y; return 0u; }
 static inline int z8p_np2k_people_fuse(struct z8p_control *c, uint8_t *r)

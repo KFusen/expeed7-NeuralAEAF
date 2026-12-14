@@ -29,10 +29,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0473-clean-tree" / "Z_8_0473.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0473-clean-tree" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0473-clean-tree" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0473-clean-tree" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0474-smart-eye" / "Z_8_0474.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0474-smart-eye" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0474-smart-eye" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0474-smart-eye" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -40,11 +40,11 @@ OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
 
-BUILD_DIR = HERE.parent / "build_rel0473_clean_tree"
+BUILD_DIR = HERE.parent / "build_rel0474_smart_eye"
 PROBE_BIN = BUILD_DIR / "z8_probe_linked.bin"
 PROBE_LINK = BUILD_DIR / "z8_probe_link.json"
-PROBE_ASM = BUILD_DIR / "stage_rel0473_clean_tree_asm_audit.json"
-PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0473_clean_tree_link_audit.json"
+PROBE_ASM = BUILD_DIR / "stage_rel0474_smart_eye_asm_audit.json"
+PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0474_smart_eye_link_audit.json"
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_link.json"
 
@@ -63,9 +63,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "04.73.00"
-PUBLIC = "04.73"
-EG_NAME = "eg2070_047300.bi"
+IDENTITY = "04.74.00"
+PUBLIC = "04.74"
+EG_NAME = "eg2070_047400.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -112,9 +112,9 @@ VEH_THR_STOCK = ANI_THR_STOCK
 VEH_CVIDX_STOCK = bytes.fromhex(
     "0000010012001300000101011201130100020102120213020003010312031303"
     "0004010412041304000501051205130500060106120613060007010712071307")
-ANI_EFF_NEW = struct.pack("<10H", *([320] * 10))
-ANI_REF_NEW = struct.pack("<10H", *([240] * 10))
-ANI_THR_NEW = struct.pack("<3f", 0.24, 0.32, 0.70)
+ANI_EFF_NEW = struct.pack("<10H", *([240] * 10))
+ANI_REF_NEW = struct.pack("<10H", *([180] * 10))
+ANI_THR_NEW = struct.pack("<3f", 0.18, 0.24, 0.70)
 ANI_CVIDX_NEW = bytes((
     0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x02,
     0x00, 0x03, 0x00, 0x04, 0x01, 0x05, 0x01, 0x06,
@@ -158,6 +158,7 @@ HOOKS = (
     (0x40FE76A8, "b",  "z8_probe_h2_trampoline"),
     (0x40FE7E68, "b",  "z8_probe_h3_trampoline"),
     (0x40FEBA20, "b",  "z8_probe_h1_trampoline"),
+    (0x40FEA1E0, "bl", "z8_probe_s2_trampoline"),
 )
 STOCK_SITES = {
     0x40E06CA8: 0xB9005AF9,
@@ -262,7 +263,7 @@ def audit_qdata_slot(slot_bytes: bytes, expected_convs: int, stock_path: pathlib
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0473_clean_tree_verify.json")
+                    default=HERE / "stage_rel0474_smart_eye_verify.json")
     ap.add_argument("--firmware", type=pathlib.Path, default=FINAL)
     args = ap.parse_args()
 
@@ -432,9 +433,9 @@ def main() -> int:
             "va": hex(va), "kind": kind, "symbol": name,
             "target_va": hex(target), "final_word": f"{final_word:08x}", "ok": ok,
         })
-    check("twelve_hooks_exact", len(HOOKS) == 12 and hook_ok, hook_records)
-    check("twelve_distinct_targets",
-          len({int(symbols[n]["va"], 16) for _v, _k, n in HOOKS}) == 12)
+    check("thirteen_hooks_exact", len(HOOKS) == 13 and hook_ok, hook_records)
+    check("thirteen_distinct_targets",
+          len({int(symbols[n]["va"], 16) for _v, _k, n in HOOKS}) == 13)
 
     # Retired & stock sites untouched
     stock_ok = all(
@@ -472,12 +473,15 @@ def main() -> int:
         ("host_r0471", "host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("host_r0472", "host_test.log", "R0472 tree+upstream PASS"),
         ("host_r0473", "host_test.log", "R0473 a7R6-clean-tree PASS"),
+        ("host_r0474", "host_test.log", "R0474 smart-eye PASS"),
         ("rel_host_r0471", "rel_host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("rel_host_r0472", "rel_host_test.log", "R0472 tree+upstream PASS"),
         ("rel_host_r0473", "rel_host_test.log", "R0473 a7R6-clean-tree PASS"),
+        ("rel_host_r0474", "rel_host_test.log", "R0474 smart-eye PASS"),
         ("dual_host_r0471", "dual_host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("dual_host_r0472", "dual_host_test.log", "R0472 tree+upstream PASS"),
         ("dual_host_r0473", "dual_host_test.log", "R0473 a7R6-clean-tree PASS"),
+        ("dual_host_r0474", "dual_host_test.log", "R0474 smart-eye PASS"),
         ("af_test_log", "af_test.log", "failures=0 PASS"),
         ("rel_af_test_log", "rel_af_test.log", "failures=0 PASS"),
         ("p0_test_log", "p0_test.log", "failures=0 PASS"),
@@ -498,14 +502,22 @@ def main() -> int:
         check("host_np2k_dig1_present",
               hd.get("diag", {}).get("present") is True and
               hd.get("crc32", {}).get("ok") is True)
+        check("host_np2k_sp74_present",
+              hd.get("sp74", {}).get("present") is True and
+              hd.get("sp74", {}).get("magic") == 0x34375053)
+        check("host_np2k_pd74_present",
+              hd.get("pd74", {}).get("present") is True and
+              hd.get("pd74", {}).get("magic") == 0x34374450)
     else:
         check("host_np2k_dig1_present", False)
+        check("host_np2k_sp74_present", False)
+        check("host_np2k_pd74_present", False)
 
     # Manifest & packer_audit consistency
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0473.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0474.bin"]["sha256"] == sha(raw))
     check("manifest_qdata_sha_match",
           man["qdata"]["people_0x1f"]["sha256"] == p_info["sha256"]
           and man["qdata"]["bird_0x20"]["sha256"] == b_info["sha256"])
@@ -514,7 +526,7 @@ def main() -> int:
               for n, r in elf3_records.items()))
     check("packer_audit_match",
           pa["package_sha256"] == sha(raw)
-          and pa["hook_count"] == 12
+          and pa["hook_count"] == 13
           and pa["second_cave_zero"] is True
           and pa["elf3_tables_verified"] is True
           and pa["public_display_version"] == PUBLIC)
@@ -522,7 +534,7 @@ def main() -> int:
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0473-clean-tree-verify/v1",
+        "schema": "z8-probe-0474-smart-eye-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw), "identity": IDENTITY,
                     "eg_name": EG_NAME, "public_version": PUBLIC},
@@ -538,7 +550,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0473_CLEAN_TREE verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0474_SMART_EYE verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("FAILED:", failed)

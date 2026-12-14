@@ -56,7 +56,8 @@ TRAMPOLINES = ("z8_probe_result_trampoline",
                "z8_probe_r19_err_trampoline",
                "z8_probe_h1_trampoline",
                "z8_probe_h2_trampoline",
-               "z8_probe_h3_trampoline")
+               "z8_probe_h3_trampoline",
+               "z8_probe_s2_trampoline")
 RETIRED = ("z8_probe_gui_theme_trampoline", "fw_gui_theme_resume",
            "z8p_r7_palette_tick", "z8p_r7_palette_sync",
            "z8_probe_theme_color_trampoline",
@@ -106,10 +107,10 @@ def blob(doc, data, name, n):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0473_clean_tree" /
+                    default=HERE.parent / "build_rel0474_smart_eye" /
                     "z8_probe_linked.bin")
     ap.add_argument("--link", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0473_clean_tree" /
+                    default=HERE.parent / "build_rel0474_smart_eye" /
                     "z8_probe_link.json")
     ap.add_argument("--base-bin", type=pathlib.Path,
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
@@ -118,7 +119,7 @@ def main() -> int:
                     default=HERE.parents[1] / "z8_probe" / "build_r3" /
                     "z8_probe_link.json")
     ap.add_argument("--offsets", type=pathlib.Path,
-                    default=HERE.parent / "build_rel0473_clean_tree" / "offsets.txt")
+                    default=HERE.parent / "build_rel0474_smart_eye" / "offsets.txt")
     ap.add_argument("--json", type=pathlib.Path, default=None)
     args = ap.parse_args()
 
@@ -151,7 +152,7 @@ def main() -> int:
                 "z8p_af_damp_gain", "z8p_rev_brake_hook",
                 "z8p_np2k_build", "z8p_np2k_poll",
                 "z8p_h1_safe_launch", "z8p_h2_people_capture",
-                "z8p_h3_bird_capture")
+                "z8p_h3_bird_capture", "z8p_s2_should_skip")
     checks = {
         "size_is_link_size": len(probe) == link["size"],
         "sha_is_link_sha": sha(probe) == link["sha256"],
@@ -170,8 +171,8 @@ def main() -> int:
         "no_writable_section": not any(
             s.get("writable") for s in link["sections"]),
         "no_tile_symbol": "z8_probe_tile" not in syms,
-        "all_twelve_trampolines": all(n in syms for n in TRAMPOLINES),
-        "twelve_distinct_trampolines": len(
+        "all_thirteen_trampolines": all(n in syms for n in TRAMPOLINES),
+        "thirteen_distinct_trampolines": len(
             {syms[n]["va"] for n in TRAMPOLINES if n in syms}) == len(
                 TRAMPOLINES),
         "retired_symbols_absent": not any(n in syms for n in RETIRED),

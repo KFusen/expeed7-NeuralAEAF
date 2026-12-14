@@ -58,6 +58,7 @@
         .global fw_h1_resume
         .global fw_h2_resume
         .global fw_h3_resume
+        .global fw_s2_orig
 
 /* R7 GPR-only frame: 0x100 bytes, 16-byte aligned.
  *   0x000..0x0EF  x0..x29
@@ -543,6 +544,32 @@ z8_probe_h1_trampoline:
         b       fw_h1_resume            /* 0x40FEBA24 */
         .size   z8_probe_h1_trampoline, .-z8_probe_h1_trampoline
 
+/* 04.74 H13: smart conditional Stage-2 fine-eye bypass @ 0x40FEA1E0.
+ *
+ *   0x40FEA1E0  97FFF304  bl 0x40FE6DF0    <- displaced
+ *   0x40FEA1E4  360005A0  tbz w0, #0, ...  <- clean resume (w0 == 0 skips)
+ *
+ * x19 is the live frame context.  z8p_s2_should_skip() validates the exact
+ * H1 frame id, the 0x1F Stage-1 bucket, the medium/close face width and the
+ * steady corroborated eye lock.  On skip we replay a zero x0 and return
+ * directly to 0x40FEA1E4; otherwise we tail-call the untouched native Stage 2
+ * 0x40FE6DF0 with the exact original x0/x1/x30. */
+        .balign 16
+        .global z8_probe_s2_trampoline
+        .type   z8_probe_s2_trampoline,%function
+z8_probe_s2_trampoline:
+        SAVE_ALL
+        mov     x0, x19                 /* x19 = live frame_ctx */
+        bl      z8p_s2_should_skip      /* returns w0 != 0 to skip Stage 2 */
+        cbz     w0, 1f
+        str     xzr, [sp, #0x000]       /* saved x0 := 0 (native Stage 2 skip) */
+        RESTORE_ALL
+        ret                             /* returns directly to 0x40FEA1E4 */
+1:
+        RESTORE_ALL
+        b       fw_s2_orig              /* tail-call 0x40FE6DF0 with exact regs */
+        .size   z8_probe_s2_trampoline, .-z8_probe_s2_trampoline
+
 
 /* ABS values are defined after their uses so GAS emits R_AARCH64_JUMP26
  * relocations instead of trying to fit a local absolute branch. */
@@ -565,6 +592,7 @@ z8_probe_h1_trampoline:
         .set    fw_h1_resume, 0x40FEBA24
         .set    fw_h2_resume, 0x40FE76AC
         .set    fw_h3_resume, 0x40FE7E6C
+        .set    fw_s2_orig, 0x40FE6DF0
 
 
         .text

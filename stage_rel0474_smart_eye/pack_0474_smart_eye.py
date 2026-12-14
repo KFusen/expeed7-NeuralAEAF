@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack Nikon Z8 04.68.00 `C 4.68` calibrated dual-skeleton NP2K firmware.
+"""Pack Nikon Z8 04.74.00 `C 4.74` smart-eye dual-skeleton NP2K firmware.
 
 Base: the real-Z8-proven `dist-probe-0464-np2k/Z_8_0464.bin` (99,051,117 B).
 The packer is fully pluggable: it validates and embeds two qdata skeletons,
@@ -9,16 +9,16 @@ The packer is fully pluggable: it validates and embeds two qdata skeletons,
 
 both checked with qdata_codec.parse_qdata (exact size, 16/15 convs, 0 pad
 errors, metadata and block_desc byte-identical to the stock qdata_animal.bin /
-qdata_vehicle.bin).  It also installs the freshly linked 04.68 probe (12 hooks:
-9 inherited + H1/H2/H3) in the first 128 KiB cave and keeps the second cave at
-exactly 0 B written.
+qdata_vehicle.bin).  It also installs the freshly linked 04.74 probe (13 hooks:
+9 inherited + H1/H2/H3 + H13 Stage-2) in the first 128 KiB cave and keeps the
+second cave at exactly 0 B written.
 
 Windows and WSL invocation are both supported:
 
-    python selftrain/rel_0468_np2k_fuse/stage_rel0468_np2k_fuse/pack_0468_fuse.py
-    python3 .../pack_0468_fuse.py --people-qdata /mnt/e/.../people_skeleton_0x1f.bin
+    python selftrain/rel_0474_smart_eye/stage_rel0474_smart_eye/pack_0474_smart_eye.py
+    python3 .../pack_0474_smart_eye.py --people-qdata /mnt/e/.../people_skeleton_0x1f.bin
 
-Default output: ../../dist-probe-0468-np2k-fuse/Z_8_0468.bin
+Default output: ../../dist-probe-0474-smart-eye/Z_8_0474.bin
 """
 from __future__ import annotations
 
@@ -50,8 +50,8 @@ import qdata_codec as qc  # noqa: E402
 # ---------------------------------------------------------------------------
 BASE_PACKAGE = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 BASE_EG_NAME = "eg2070_046400.bi"
-DEFAULT_OUT = ROOT / "dist-probe-0473-clean-tree"
-OUT_NAME = "Z_8_0473.bin"
+DEFAULT_OUT = ROOT / "dist-probe-0474-smart-eye"
+OUT_NAME = "Z_8_0474.bin"
 
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
@@ -79,12 +79,12 @@ PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
 TRAILER_ID_OFF = EG_LEN - 11
 
-IDENTITY = "04.73.00"
+IDENTITY = "04.74.00"
 BASE_IDENTITY = "04.64.00"
-PUBLIC = "04.73"
+PUBLIC = "04.74"
 BASE_PUBLIC = "04.64"
-EG_NAME = "eg2070_047300.bi"
-TEMP_EG_NAME = "eg2070_0473r0.bi"
+EG_NAME = "eg2070_047400.bi"
+TEMP_EG_NAME = "eg2070_0474r0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
 
 PEOPLE_OFF = 0x1CAF7E0
@@ -138,9 +138,9 @@ VEH_CVIDX_STOCK = bytes.fromhex(
     "0000010012001300000101011201130100020102120213020003010312031303"
     "0004010412041304000501051205130500060106120613060007010712071307")
 
-ANI_EFF_NEW = struct.pack("<10H", *([320] * 10))
-ANI_REF_NEW = struct.pack("<10H", *([240] * 10))
-ANI_THR_NEW = struct.pack("<3f", 0.24, 0.32, 0.70)
+ANI_EFF_NEW = struct.pack("<10H", *([240] * 10))
+ANI_REF_NEW = struct.pack("<10H", *([180] * 10))
+ANI_THR_NEW = struct.pack("<3f", 0.18, 0.24, 0.70)
 ANI_CVIDX_NEW = bytes((
     0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x02,
     0x00, 0x03, 0x00, 0x04, 0x01, 0x05, 0x01, 0x06,
@@ -191,6 +191,8 @@ HOOKS = (
     (0x00E876A8, 0x40FE76A8, "ff8302d1", "b", "z8_probe_h2_trampoline"),
     (0x00E87E68, 0x40FE7E68, "ffc302d1", "b", "z8_probe_h3_trampoline"),
     (0x00E8BA20, 0x40FEBA20, "682a40b9", "b", "z8_probe_h1_trampoline"),
+    (0x00E8A1E0, 0x40FEA1E0, "04f3ff97", "bl",
+     "z8_probe_s2_trampoline"),
 )
 
 CHECKS: list[dict] = []
@@ -479,7 +481,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--bird-qdata", default=DEFAULT_BIRD)
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT))
     ap.add_argument("--build-dir",
-                    default=str(HERE.parent / "build_rel0473_clean_tree"))
+                    default=str(HERE.parent / "build_rel0474_smart_eye"))
     ns = ap.parse_args(argv[1:])
 
     people_path = resolve_input(ns.people_qdata)
@@ -531,8 +533,8 @@ def main(argv: list[str]) -> int:
     # ---- probe + audits --------------------------------------------------
     probe = (build / "z8_probe_linked.bin").read_bytes()
     link = json.loads((build / "z8_probe_link.json").read_text())
-    asm = json.loads((build / "stage_rel0473_clean_tree_asm_audit.json").read_text())
-    lnk = json.loads((build / "stage_rel0473_clean_tree_link_audit.json").read_text())
+    asm = json.loads((build / "stage_rel0474_smart_eye_asm_audit.json").read_text())
+    lnk = json.loads((build / "stage_rel0474_smart_eye_link_audit.json").read_text())
     require(len(probe) <= PROBE_LIMIT,
             f"probe {len(probe)} B exceeds {PROBE_LIMIT} B")
     require(link["size"] == len(probe), "link size != probe bytes")
@@ -696,9 +698,9 @@ def main(argv: list[str]) -> int:
     rel_people = people_path
     rel_bird = bird_path
     manifest = {
-        "schema": "z8-0473-clean-tree-pack/v1",
+        "schema": "z8-0474-smart-eye-pack/v1",
         "generated_utc": stamp,
-        "stage": "REL0473_CLEAN_TREE",
+        "stage": "REL0474_SMART_EYE",
         "identity": IDENTITY,
         "base_identity": BASE_IDENTITY,
         "public_display_version": PUBLIC,
@@ -741,6 +743,9 @@ def main(argv: list[str]) -> int:
             "h1": {"site_va": "0x40feba20", "stock_word": "b9402a68"},
             "h2": {"site_va": "0x40fe76a8", "stock_word": "d10283ff"},
             "h3": {"site_va": "0x40fe7e68", "stock_word": "d102c3ff"},
+            "h13": {"site_va": "0x40fea1e0", "stock_word": "97fff304",
+                    "kind": "bl", "symbol": "z8_probe_s2_trampoline",
+                    "resume_va": "0x40fea1e4"},
         },
         "qdata": {
             "people_0x1f": {
@@ -787,7 +792,7 @@ def main(argv: list[str]) -> int:
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (out_dir / "packer_audit.json").write_text(
         json.dumps({
-            "schema": "z8-0473-clean-tree-audit/v1",
+            "schema": "z8-0474-smart-eye-audit/v1",
             "package": OUT_NAME,
             "package_sha256": sha(new_raw),
             "probe_sha256": sha(probe),
@@ -795,7 +800,7 @@ def main(argv: list[str]) -> int:
             "probe_spare": PROBE_LIMIT - len(probe),
             "hooks": hook_records,
             "hook_count": len(HOOKS),
-            "hook_count_exact": len(HOOKS) == 12,
+            "hook_count_exact": len(HOOKS) == 13,
             "contract": contract.get("status"),
             "second_cave_zero": not any(final_eg[ALIAS_EG:ALIAS_EG + ALIAS_BYTES]),
             "qdata_people_sha256": sha(people),
@@ -826,7 +831,7 @@ def main(argv: list[str]) -> int:
 | EG module | `{EG_NAME}` |
 | public display | `C {pub_short}` |
 | boot_edits | 0 |
-| hooks | 12 (9 inherited + H1/H2/H3) |
+| hooks | 13 (9 inherited + H1/H2/H3 + H13 Stage-2) |
 | probe | {len(probe):,} B / {PROBE_LIMIT:,} B (spare {PROBE_LIMIT - len(probe):,} B) |
 | second cave | 0 B written |
 
@@ -863,9 +868,9 @@ internal checksum. Only the verified `.data.external` tables were patched:
 
 | table | EG offset | new value |
 |---|---|---|
-| ANI ClassEffectiveTh_Table | `0x{ANI_EFF_OFF:x}` | `[250] x 10` |
-| ANI ClassReferenceTh_Table | `0x{ANI_REF_OFF:x}` | `[200] x 10` |
-| ANI Threshold_Table | `0x{ANI_THR_OFF:x}` | `[0.20, 0.25, 0.70]` |
+| ANI ClassEffectiveTh_Table | `0x{ANI_EFF_OFF:x}` | `[240] x 10` |
+| ANI ClassReferenceTh_Table | `0x{ANI_REF_OFF:x}` | `[180] x 10` |
+| ANI Threshold_Table | `0x{ANI_THR_OFF:x}` | `[0.18, 0.24, 0.70]` |
 | ANI Cv_Table | `0x{ANI_CV_OFF:x}` | 12 rows `Cv[m] = m / 1000.0f` |
 | ANI CvIndex_Table | `0x{ANI_CVIDX_OFF:x}` | 12-entry People skeleton map |
 | VEH ClassEffectiveTh_Table | `0x{VEH_EFF_OFF:x}` | `[280] x 8` |
@@ -882,13 +887,21 @@ internal checksum. Only the verified `.data.external` tables were patched:
 - **H2 (`0x40FE76A8`, `sub sp, sp, #0xa0`)**: checks `*(u32*)(0xA03BD1DE8+0x3F0)`. Leaves IPU `740`/`744` (`==0`) 100% untouched. When `==1` (ELF3 `0x1F` People skeleton), unpacks 12-byte ELF3 boxes from `*(u64*)(+0x410)`, latches the richest frame, and zeroes `*(u16*)desc = 0` so stock Animal UI draws 0 dog/cat boxes.
 - **H3 (`0x40FE7E68`, `sub sp, sp, #0xb0`)**: checks `*(u32*)(0xA03BD1DE8+0x5B8)`. Leaves IPU `750`/`754`/`770` (`==0`) 100% untouched. When `==1` (ELF3 `0x20` Bird skeleton), unpacks 12-byte ELF3 boxes from `*(u64*)(+0x5D8)`, latches the richest frame, and zeroes `*(u16*)desc = 0` so stock Vehicle UI draws 0 car/plane boxes.
 
+- **H13 (`0x40FEA1E0`, `bl 0x40FE6DF0`, new in C 4.74)**: smart conditional
+  Stage-2 fine-eye bypass. Keeps stock Stage 2 for Bird/Animal, distant tiny
+  faces (`fw*12 < img_w`), unvalidated frame pointers and any frame without a
+  fresh steady corroborated `0x1F` eye lock. When it does skip, it returns
+  `w0 = 0` to `0x40FEA1E4`, exactly like Nikon's native "no Stage-2 eye" path;
+  otherwise it tail-calls the untouched `0x40FE6DF0` with the original
+  `x0/x1/x30`.
+
 ## Repack
 
 ```
-python selftrain/rel_0468_np2k_fuse/stage_rel0468_np2k_fuse/pack_0468_fuse.py \\
+python selftrain/rel_0474_smart_eye/stage_rel0474_smart_eye/pack_0474_smart_eye.py \\
   --people-qdata E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f.bin \\
   --bird-qdata E:\\z8_skeleton_train\\exports\\bird_skeleton_0x20.bin \\
-  --out-dir ../../dist-probe-0468-np2k-fuse
+  --out-dir ../../dist-probe-0474-smart-eye
 ```
 """
     (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")

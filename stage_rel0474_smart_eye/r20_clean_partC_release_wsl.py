@@ -101,13 +101,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0473-clean-tree" / "MANIFEST.json"
-LINK_JSON = HERE.parent / "build_rel0473_clean_tree" / "z8_probe_link.json"
+MANIFEST = ROOT / "dist-probe-0474-smart-eye" / "MANIFEST.json"
+LINK_JSON = HERE.parent / "build_rel0474_smart_eye" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "04.73.00"
+IDENTITY = "04.74.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -292,7 +292,8 @@ HOOKS = ((0x40DFF680, "z8_probe_result_trampoline"),
          (0x40E0EB30, "z8_probe_rev_brake_trampoline"),
          (0x40FE76A8, "z8_probe_h2_trampoline"),
          (0x40FE7E68, "z8_probe_h3_trampoline"),
-         (0x40FEBA20, "z8_probe_h1_trampoline"))
+         (0x40FEBA20, "z8_probe_h1_trampoline"),
+         (0x40FEA1E0, "z8_probe_s2_trampoline"))
 STOCK_SITES = ((0x40695D28, 0xD29A1608),
                (0x40695D40, 0xD29A1608),
                (0x40217CB4, 0xB8287934),
@@ -878,10 +879,10 @@ NP2K_DMA_VA = 0xA101D8000
 # 04.68 ELF3 post-process calibration tables (guest VAs = EG + eg_offset).
 ELF3_TABLE_SPECS = (
     ("ANI ClassEffectiveTh_Table", 0x01A72EE8,
-     struct.pack("<10H", *([320] * 10))),
-    ("ANI ClassReferenceTh_Table", 0x01A72EFC,
      struct.pack("<10H", *([240] * 10))),
-    ("ANI Threshold_Table", 0x01A72F10, struct.pack("<3f", 0.24, 0.32, 0.70)),
+    ("ANI ClassReferenceTh_Table", 0x01A72EFC,
+     struct.pack("<10H", *([180] * 10))),
+    ("ANI Threshold_Table", 0x01A72F10, struct.pack("<3f", 0.18, 0.24, 0.70)),
     ("ANI CvIndex_Table", 0x01A7EA9C, bytes((
         0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x02,
         0x00, 0x03, 0x00, 0x04, 0x01, 0x05, 0x01, 0x06,
@@ -1683,7 +1684,7 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0473-clean-tree" / "Z_8_0473.bin")
+                    default=ROOT / "dist-probe-0474-smart-eye" / "Z_8_0474.bin")
     ap.add_argument("--card", type=pathlib.Path, required=True)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
@@ -1702,11 +1703,11 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0473.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0474.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0473.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0474.bin"]["sha256"]))
 
     stock_seed = None
     if args.fresh_card:
@@ -2025,7 +2026,11 @@ def main() -> int:
             np2k_parsed.get("upin", {}).get("present") is True and
             np2k_parsed["upin"]["up_inject_total"] >= 1 and
             np2k_parsed["upin"]["up_inject_odd60"] >= 1 and
-            np2k_parsed.get("up73", {}).get("present") is True),
+            np2k_parsed.get("up73", {}).get("present") is True and
+            np2k_parsed.get("sp74", {}).get("present") is True and
+            np2k_parsed["sp74"]["magic"] == 0x34375053 and
+            np2k_parsed.get("pd74", {}).get("present") is True and
+            np2k_parsed["pd74"]["magic"] == 0x34374450),
         "np2k_v2_parsed_fields_ok": (
             np2k_parsed is not None and
             np2k_parsed["h1"]["hits"] >= 2 and
@@ -2068,7 +2073,7 @@ def main() -> int:
         "probe_sha256": sha(probe) == manifest["probe"]["sha256"],
         "probe_tail_zero": not any(probe_tail),
         "second_128k_zero": not any(alias),
-        "twelve_hooks_exact": hook_ok,
+        "thirteen_hooks_exact": hook_ok,
         "rev_brake_site_bl": (
             int.from_bytes(hook_words["0x40e0eb30"], "little") >> 26) == 0x25,
         "retired_stock_sites": stock_ok,
@@ -2081,9 +2086,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0473-clean-tree-partC/v1",
+        "schema": "z8-probe-0474-smart-eye-partC/v1",
         "status": status,
-        "stage": "REL0473_CLEAN_TREE_NP2K",
+        "stage": "REL0474_SMART_EYE_NP2K",
         "part": "C",
         "np2k_dual_el1": np2k_dual_obs,
         "np2k_v2_parsed": np2k_parsed,

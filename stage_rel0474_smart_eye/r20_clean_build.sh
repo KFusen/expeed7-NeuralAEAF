@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 04.68.00 Calibrated Dual-Skeleton Concurrent NeuPro-S test firmware build.
+# 04.74.00 Smart-Eye Dual-Skeleton Concurrent NeuPro-S test firmware build.
 #
 # Clean clone of the real-Z8-verified 04.64.00 pipeline with:
 #   * the legacy Z8BRPPL.BIN card serializer disabled in firmware (host tests
 #     keep it enabled), freeing ~5.5 KiB of the first 128 KiB cave;
-#   * H1/H2/H3 concurrent NP2K hooks (12 hooks total: 9 inherited + 3 new);
+#   * H1/H2/H3 + H13 concurrent NP2K hooks (13 hooks total);
 #   * Z8BRNP2K.BIN v2 (2,048 B) dual-skeleton capture.
 #
 # Only the first 128 KiB cave 0x40BA0000..0x40BC0000 is ever written; the
@@ -12,10 +12,10 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-SRC=stage_rel0473_clean_tree/src
-OUT=build_rel0473_clean_tree
-STAGE=stage_rel0473_clean_tree
-DIST=../../dist-probe-0473-clean-tree
+SRC=stage_rel0474_smart_eye/src
+OUT=build_rel0474_smart_eye
+STAGE=stage_rel0474_smart_eye
+DIST=../../dist-probe-0474-smart-eye
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -28,7 +28,7 @@ CF=(
   "$CARD_DEF" "$REL_DEF"
   -I../z8_fw_module -I../c_engine -I"$SRC"
 )
-# Firmware-only: 04.72 Pure Hardware NPU+IPU — ALL CPU neural networks (Slim,
+# Firmware-only: 04.72 Pure Hardware NPU+IPU  EALL CPU neural networks (Slim,
 # VetoNet-64, land5), the NEON inference engine, and the retired Z8BRPPL.BIN
 # serializer are compiled out.  Host suites keep all of them enabled.
 FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0 -DZ8P_CPU_AI_ENABLED=0)
@@ -158,7 +158,7 @@ aarch64-linux-gnu-ld -r --gc-sections -u z8_probe_entry \
   -u z8_probe_mode_tap_trampoline -u z8_probe_cand_tap_trampoline \
   -u z8_probe_r19_vote_trampoline -u z8_probe_r19_err_trampoline \
   -u z8_probe_h1_trampoline -u z8_probe_h2_trampoline \
-  -u z8_probe_h3_trampoline \
+  -u z8_probe_h3_trampoline -u z8_probe_s2_trampoline \
   -o "$OUT/z8_probe_combined.o" \
   "$OUT/z8_probe.o" "$OUT/z8_probe_crop.o" "$OUT/z8_probe_af.o" \
   "$OUT/z8_probe_l2af.o" "$OUT/z8_probe_b2p.o" "$OUT/z8_probe_r19.o" \
@@ -185,14 +185,14 @@ aarch64-linux-gnu-objdump -d "$OUT/z8_probe_hooks.o" \
   > "$OUT/z8_probe_hooks.disasm.txt" || exit 1
 python3 "$STAGE/r20_clean_asm_audit.py" --objdir "$OUT" \
   --bin "$OUT/z8_probe_linked.bin" --elf "$OUT/z8_probe.elf" \
-  --json "$OUT/stage_rel0473_clean_tree_asm_audit.json" \
+  --json "$OUT/stage_rel0474_smart_eye_asm_audit.json" \
   > "$OUT/asm_audit.log" 2>&1 || { cat "$OUT/asm_audit.log"; exit 1; }
 tail -5 "$OUT/asm_audit.log"
 
 echo "== linked cave audit (size/target/spare/blobs/names/undef) =="
 python3 "$STAGE/r20_clean_link_audit.py" \
   --bin "$OUT/z8_probe_linked.bin" --link "$OUT/z8_probe_link.json" \
-  --json "$OUT/stage_rel0473_clean_tree_link_audit.json" \
+  --json "$OUT/stage_rel0474_smart_eye_link_audit.json" \
   > "$OUT/link_audit.log" 2>&1 || { cat "$OUT/link_audit.log"; exit 1; }
 cat "$OUT/link_audit.log"
 
@@ -310,15 +310,15 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 04.73.00 Skeleton-Master 60Hz firmware (dist-probe-0473-clean-tree) =="
+echo "== pack 04.74.00 Smart-Eye firmware (dist-probe-0474-smart-eye) =="
 mkdir -p "$DIST"
-python3 "$STAGE/pack_0473_clean_tree.py" --out-dir "$DIST" \
+python3 "$STAGE/pack_0474_smart_eye.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }
 tail -30 "$OUT/pack.log"
 
 echo "== independent firmware verification =="
 python3 "$STAGE/verify_r20_clean_fw.py" \
-  --json "$STAGE/stage_rel0473_clean_tree_verify.json" \
+  --json "$STAGE/stage_rel0474_smart_eye_verify.json" \
   > "$OUT/verify.log" 2>&1 || { cat "$OUT/verify.log"; exit 1; }
 tail -30 "$OUT/verify.log"
 exit 0

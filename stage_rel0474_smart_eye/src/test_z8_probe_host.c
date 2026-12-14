@@ -85,6 +85,13 @@ _Alignas(16) static uint8_t g_np2k_ctx2[0x2B00];
 _Alignas(16) static uint8_t g_np2k_low[0x8000];
 _Alignas(16) static uint8_t g_np2k_high[0x8000];
 _Alignas(16) static uint8_t g_np2k_pri[0x8000];
+/* 04.74 SP74/PD74 read-only diagnostic sources. */
+#define NP2K_PD_VA_T     0xA037D0000ull
+#define NP2K_GRID_VA_T   0xA038E45B0ull
+#define NP2K_PSELF_VA_T  0xA038FBDF8ull
+_Alignas(16) static uint8_t g_np2k_pd[0x3400];
+_Alignas(16) static uint8_t g_np2k_grid[0x2400];
+_Alignas(16) static uint8_t g_np2k_pself[8];
 static uint64_t g_np2k_map_calls;
 static uint64_t g_np2k_bad_va;
 
@@ -139,6 +146,18 @@ const uint8_t *z8p_test_np2k_map(uint64_t va)
     if (va >= NP2K_PRI_VA_T &&
         va < NP2K_PRI_VA_T + sizeof(g_np2k_pri)) {
         return g_np2k_pri + (va - NP2K_PRI_VA_T);
+    }
+    if (va >= NP2K_PD_VA_T &&
+        va < NP2K_PD_VA_T + sizeof(g_np2k_pd)) {
+        return g_np2k_pd + (va - NP2K_PD_VA_T);
+    }
+    if (va >= NP2K_GRID_VA_T &&
+        va < NP2K_GRID_VA_T + sizeof(g_np2k_grid)) {
+        return g_np2k_grid + (va - NP2K_GRID_VA_T);
+    }
+    if (va >= NP2K_PSELF_VA_T &&
+        va < NP2K_PSELF_VA_T + sizeof(g_np2k_pself)) {
+        return g_np2k_pself + (va - NP2K_PSELF_VA_T);
     }
     g_np2k_bad_va = va;
     return NULL;
@@ -7181,6 +7200,9 @@ static void np2k_setup_v2(void)
     memset(g_np2k_arena, 0, sizeof(g_np2k_arena));
     memset(g_np2k_frame, 0, sizeof(g_np2k_frame));
     memset(g_np2k_ctx2, 0, sizeof(g_np2k_ctx2));
+    memset(g_np2k_pd, 0, sizeof(g_np2k_pd));
+    memset(g_np2k_grid, 0, sizeof(g_np2k_grid));
+    memset(g_np2k_pself, 0, sizeof(g_np2k_pself));
     g_np2k_map_calls = 0u;
     g_np2k_bad_va = 0u;
 
@@ -7873,9 +7895,20 @@ static void test_rel0468_np2k_fusion(void)
           "People P4 native yield");
     np2k_part(rec, 4u, 0u, 0u, 0u, 0u, 0u, 0u);
     np2k_part(rec, 3u, 4200u, 2800u, 30u, 30u, 800u, 0u);
-    CHECK(z8p_np2k_people_fuse(c, r) == 0 &&
-          live->fuse.ppl_yield_native == 2u,
-          "People P3 native yield");
+    /* 04.74: P3-only is NOT a native eye; it must synthesize P4 and must
+     * never shrink the already-valid P3 head box. */
+    CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
+          live->fuse.ppl_yield_native == 1u &&
+          live->fuse.ppl_synth_p4 >= 1u &&
+          np2k_get16(rec + 0x74u) == 4128u &&
+          np2k_get16(rec + 0x76u) == 2752u &&
+          np2k_get16(rec + 0x60u) == 4200u &&
+          np2k_get16(rec + 0x62u) == 2800u &&
+          np2k_get16(rec + 0x64u) == 30u,
+          "People P3-only synth P4=%u,%u P3=%u,%u,%u",
+          np2k_get16(rec + 0x74u), np2k_get16(rec + 0x76u),
+          np2k_get16(rec + 0x60u), np2k_get16(rec + 0x62u),
+          np2k_get16(rec + 0x64u));
 
     /* ---- monitor-edge/low-score rejection ------------------------- */
     r = np2k_new_result(0x100000u, 0u, ++seq);
@@ -7885,7 +7918,7 @@ static void test_rel0468_np2k_fusion(void)
     eye.x = 10u; eye.y = 10u; eye.score = 500u;
     np2k_h2_boxes(&eye, 1u);
     CHECK(z8p_np2k_people_fuse(c, r) == 0, "People out-of-ROI rejected");
-    eye.x = 192u; eye.y = 128u; eye.score = 300u;
+    eye.x = 192u; eye.y = 128u; eye.score = 240u;
     np2k_h2_boxes(&eye, 1u);
     CHECK(z8p_np2k_people_fuse(c, r) == 0, "People low-score rejected");
 
@@ -8002,8 +8035,8 @@ static void test_rel0468_np2k_fusion(void)
     z8p_test_cv += 1800000000ull;
     {
         np2k_tbox_t bb[2];
-        bb[0] = eye; bb[0].score = 320u;
-        bb[1] = head; bb[1].score = 340u;
+        bb[0] = eye; bb[0].score = 250u;
+        bb[1] = head; bb[1].score = 220u;
         np2k_h2_boxes(bb, 2u);
     }
     r = np2k_new_result(0x100000u, 0u, 303u);
@@ -8391,25 +8424,26 @@ static void test_rel0471_skelmaster_60hz(void)
         live->n_1f = 2u;
         live->cv_1f = z8p_test_cv;
 
-        /* Even launch (0): keeps IPU 700 (0x02) + 0x1F (0x10). */
+        /* 04.74: EVERY People frame keeps IPU-700 bit 1 (0x02) AND adds the
+         * NeuPro-S 0x1F bit 4 (0x10).  Hook #13 owns the conditional Stage-2
+         * skip; H1 no longer touches the HZ60 eligibility/skip counters. */
         put32le(g_np2k_ctx2 + 0x28u, 0x703u);
         z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
         CHECK((np2k_get32(g_np2k_ctx2 + 0x28u) & 0x12u) == 0x12u &&
-              live->hz60.h1_ppl_60hz_elig == 1u &&
+              live->hz60.h1_ppl_60hz_elig == 0u &&
               live->hz60.h1_ppl_60hz_skips == 0u,
-              "0471 H1 even keeps IPU+0x1F mask=0x%x",
+              "0474 H1 frame1 keeps IPU+0x1F mask=0x%x",
               np2k_get32(g_np2k_ctx2 + 0x28u));
 
-        /* Odd launch (1): skips IPU 700 (clears 0x02), keeps 0x1F (0x10)! */
         put32le(g_np2k_ctx2 + 0x28u, 0x703u);
         z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
-        CHECK((np2k_get32(g_np2k_ctx2 + 0x28u) & 0x12u) == 0x10u &&
-              live->hz60.h1_ppl_60hz_elig == 2u &&
-              live->hz60.h1_ppl_60hz_skips == 1u &&
+        CHECK((np2k_get32(g_np2k_ctx2 + 0x28u) & 0x12u) == 0x12u &&
+              live->hz60.h1_ppl_60hz_elig == 0u &&
+              live->hz60.h1_ppl_60hz_skips == 0u &&
               live->hz60.shoot_mode_last == 0x20Bu &&
               (live->hz60.shoot_mode_mask & (1u << 0x0Bu)) != 0u &&
               live->hz60.sched_cfg_last == 0x01030201u,
-              "0471 H1 odd skips IPU700 mask=0x%x sched=0x%x",
+              "0474 H1 frame2 keeps IPU700 mask=0x%x sched=0x%x",
               np2k_get32(g_np2k_ctx2 + 0x28u), live->hz60.sched_cfg_last);
     }
 
@@ -8481,7 +8515,7 @@ static void test_rel0471_skelmaster_60hz(void)
     }
 
     printf("R0471 skelmaster+60Hz PASS People T2/T3/takeover/m1-bridge/cold-peek, "
-           "Bird P4-synth/wide-ROI/T3/m1-bridge, H1 60Hz odd-skip, H7 depth-mem\n");
+           "Bird P4-synth/wide-ROI/T3/m1-bridge, H1 keeps-IPU700, H7 depth-mem\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -8610,7 +8644,12 @@ static void test_rel0472_tree_upstream(void)
           ((live->upin.up_skip_pack >> 16) & 0xFFu) == 1u,
           "0472 U5 IPU Face present yields");
 
-    /* 5. Anti-false-positive: isolated single keypoint NEVER injects! */
+    /* 5. Anti-false-positive: isolated single keypoint with NO fresh lock and
+     *    NO temporal history NEVER injects on its first frame (Tier 1b needs
+     *    either a fresh lock <=56 px or >= 2 consecutive frames <= 32 px). */
+    live->up_lock_valid = 0u;
+    live->up_lone_eye_cv = 0ull;
+    live->up_lone_eye_streak = 0u;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     memset(bb, 0, sizeof(bb));
     bb[0].x = 180u; bb[0].y = 120u; bb[0].w = 10u; bb[0].h = 10u; bb[0].score = 600u; bb[0].cls = 0u;
@@ -8784,7 +8823,7 @@ static void test_rel0473_a7r6_clean_tree(void)
           "0473 T2b Tier-3b single-shldr+elbow odd60 60fps ext=%u",
           live->up73.up_tree_ext_hits);
 
-    /* T3: Tier 4 — 2-frame temporally confirmed lone head_box vs 1-frame flicker! */
+    /* T3: Tier 4  E2-frame temporally confirmed lone head_box vs 1-frame flicker! */
     z8p_np2k_reset(c);
     c->np2k_dual.mode_2c94 = 2u;
     c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
@@ -8848,6 +8887,445 @@ static void test_rel0473_a7r6_clean_tree(void)
 
     printf("R0473 a7R6-clean-tree PASS NATIVE_LOCK-odd60-yield/ID-weld/skip0-clear/"
            "Tier3b-PAF/Tier4-2f-head/PDAF-clamped-vel-lead/head-only-whip\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* 04.74.00 Smart-Eye: Hook #13 Stage-2 bypass, H1 IPU-700 parallel,   */
+/* UPIN promotion/DSH B2+B4/Tier 1b+2b, FUS1 P3 rescue, SP74/PD74.     */
+/* ------------------------------------------------------------------ */
+static void test_rel0474_smart_eye(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_live_t *live;
+    uint8_t *fc = g_np2k_ctx2;
+    uint8_t *bkt = fc + 0x60u;
+    uint8_t *a = g_np2k_arena;
+    uint8_t *r, *rec;
+    uint64_t h2_va = Z8P_NP2K_CTX_STATE_VA + 0x29A8ull;
+    np2k_tbox_t bb[6];
+    uint8_t fbuf[Z8P_NP2K_FILE_BYTES];
+    uint32_t seq = 900u;
+    uint32_t i, k;
+
+    memset(z8p_test_control, 0, 16384u);
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    b2_setup();
+    np2k_setup_v2();
+    c->cntfrq = 62500000ull;
+    c->r16.lv_on = 1u;
+    z8p_test_cv = 9000000000ull;
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+
+    /* ---- A. Hook #13 z8p_s2_should_skip exact gate ------------------ */
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    put32le(bkt + 0x140u, 1u);          /* cnt0 = 1 */
+    put32le(bkt + 0x08u, 400u);         /* fw = 400 (400*12 >= 1920) */
+    np2k_put16(fc + 0x28C0u, 1920u);    /* img_w = 1920 */
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->up_eye_streak = 2u;
+    live->up_eye_cv = z8p_test_cv;
+    live->up_s2_skipped_flag = 0u;
+    live->hz60.h1_ppl_60hz_skips = 0u;
+    live->hz60.h1_ppl_60hz_bail = 0u;
+    live->hz60.h1_ppl_60hz_elig = 0u;
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 1u &&
+          live->up_s2_skipped_flag == 1u &&
+          live->hz60.h1_ppl_60hz_skips == 1u &&
+          live->hz60.h1_ppl_60hz_elig == 1u,
+          "0474 H13 medium face skip=%u flag=%u",
+          live->up_s2_skipped_flag, live->hz60.h1_ppl_60hz_skips);
+
+    /* Distant tiny face: fw*12 < img_w must keep stock Stage 2. */
+    put32le(bkt + 0x08u, 100u);
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->up_s2_skipped_flag == 0u &&
+          live->hz60.h1_ppl_60hz_bail == 1u,
+          "0474 H13 distant tiny face keeps stock");
+    put32le(bkt + 0x08u, 400u);
+
+    /* Unsteady eye lock (< 2) keeps stock Stage 2. */
+    live->up_eye_streak = 1u;
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->up_s2_skipped_flag == 0u,
+          "0474 H13 streak<2 keeps stock");
+    live->up_eye_streak = 2u;
+
+    /* Bird / Animal never skip. */
+    c->np2k_dual.mode_2c94 = 5u;
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u, "0474 H13 Bird never skips");
+    c->np2k_dual.mode_2c94 = 1u;
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u, "0474 H13 Animal never skips");
+    c->np2k_dual.mode_2c94 = 2u;
+    /* Wrong frame_ctx keeps stock Stage 2. */
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA + 0x100ull) == 0u,
+          "0474 H13 wrong frame_ctx keeps stock");
+
+    /* ---- B. H1 keeps IPU-700 bit 1 ON every People frame ------------ */
+    memset(&c->np2k_dual, 0, sizeof(c->np2k_dual));
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    c->r16.lv_on = 1u;
+    np2k_put64(g_np2k_ctx + 0x000u, 0x0E19421800ull);
+    put32le(a + 0x1000u + 0x2C94u, 2u);   /* H1 cfg People mode */
+    for (i = 0u; i < 2u; i++) {
+        put32le(fc + 0x28u, 0x703u);      /* fresh stock IPU-700 mask */
+        z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    }
+    CHECK((np2k_get32(fc + 0x28u) & 0x12u) == 0x12u &&
+          c->np2k_dual.h1_launch_1f == 2u &&
+          c->np2k_dual.h1_fail_mask == 0u,
+          "0474 H1 keeps IPU700+0x1F mask=0x%x launch=%llu",
+          np2k_get32(fc + 0x28u),
+          (unsigned long long)c->np2k_dual.h1_launch_1f);
+
+    /* ---- C. UPIN Stage-2-skipped eye promotion (DSH B2 + Hook #13) -- */
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    put32le(bkt + 0x00u, 1000u);        /* IPU-700 Face cx */
+    put32le(bkt + 0x04u, 500u);         /* IPU-700 Face cy */
+    put32le(bkt + 0x08u, 120u);         /* IPU-700 Face bw */
+    put32le(bkt + 0x140u, 1u);          /* cnt0 = 1 */
+    np2k_put64(fc + 0x2720u, Z8P_NP2K_CTX_STATE_VA + 0x60ull);
+    np2k_put64(a + 0xA00u + 0x18u, NP2K_ARENA_VA_T + 0x2000ull);
+    for (k = 0u; k < 0xD0u; k++) a[0x2000u + k] = (uint8_t)(0xA0u + k);
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u;
+    bb[0].score = 520u; bb[0].cls = 9u;
+    bb[1].x = 200u; bb[1].y = 100u; bb[1].w = 8u;  bb[1].h = 8u;
+    bb[1].score = 380u; bb[1].cls = 0u;
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(live->upin.up_inject_promote >= 1u &&
+          live->upin.up_inject_total >= 1u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x00u) == 1000u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x04u) == 500u &&
+          fc[0x26D4u] == 1u && np2k_get16(fc + 0x2788u) == 1u &&
+          (live->sp74_flags & 8u) != 0u,
+          "0474 UPIN s2-skip promote=%u total=%u e4=%u",
+          live->upin.up_inject_promote, live->upin.up_inject_total,
+          np2k_get32(bkt + 4u * 0x148u + 0x140u));
+    CHECK((live->sp74_flags & 3u) == 3u &&
+          live->sp74_buf2_va == NP2K_ARENA_VA_T + 0x2000ull &&
+          memcmp(live->sp74_buf2, a + 0x2000u, 0xD0u) == 0 &&
+          live->sp74_box[5] == 0u,
+          "0474 SP74 latch flags=0x%x buf2=0x%llx",
+          live->sp74_flags, (unsigned long long)live->sp74_buf2_va);
+
+    /* Stage 2 produced a native eye: 100% yield, never touch Buckets 4/5. */
+    {
+        uint32_t ip0 = (live->upin.up_skip_pack >> 16) & 0xFFu;
+        uint32_t total0 = live->upin.up_inject_total;
+        z8p_test_cv += 1050000ull;
+        np2k_init_h2_frame(0x713u, 1u, 0u);
+        put32le(bkt + 0x00u, 1000u);
+        put32le(bkt + 0x04u, 500u);
+        put32le(bkt + 0x08u, 120u);
+        put32le(bkt + 0x140u, 1u);
+        put32le(bkt + 4u * 0x148u + 0x140u, 1u);
+        np2k_put64(fc + 0x2720u, Z8P_NP2K_CTX_STATE_VA + 0x60ull);
+        np2k_h2_boxes_arg(bb, 2u, h2_va);
+        CHECK(np2k_get32(bkt + 4u * 0x148u + 0x140u) == 1u &&
+              live->upin.up_inject_total == total0 &&
+              ((live->upin.up_skip_pack >> 16) & 0xFFu) > ip0,
+              "0474 UPIN native-eye yields e4=%u total=%u",
+              np2k_get32(bkt + 4u * 0x148u + 0x140u),
+              live->upin.up_inject_total);
+    }
+
+    /* DSH B2 mismatch: never write Buckets 4/5. */
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    put32le(bkt + 0x00u, 1000u);
+    put32le(bkt + 0x04u, 500u);
+    put32le(bkt + 0x08u, 120u);
+    put32le(bkt + 0x140u, 1u);
+    np2k_put64(fc + 0x2720u, Z8P_NP2K_CTX_STATE_VA + 0x2000ull);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(live->sp74_bkt_mismatch >= 1u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x140u) == 0u,
+          "0474 DSH B2 mismatch blocks e4 mismatch=%u",
+          live->sp74_bkt_mismatch);
+
+    /* Tier 1: eye + elbow (cls 7) corroborates, and 2 frames build the
+     * steady corroborated-eye lock consumed by Hook #13. */
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 120u; bb[0].y = 100u; bb[0].w = 9u;  bb[0].h = 9u;
+    bb[0].score = 360u; bb[0].cls = 0u;
+    bb[1].x = 124u; bb[1].y = 140u; bb[1].w = 24u; bb[1].h = 24u;
+    bb[1].score = 330u; bb[1].cls = 7u;
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(live->up_eye_streak == 1u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x140u) == 1u &&
+          (live->upin.up_tier_pack & 0xFFu) >= 1u,
+          "0474 UPIN eye+elbow Tier1 streak=%u e4=%u",
+          live->up_eye_streak,
+          np2k_get32(bkt + 4u * 0x148u + 0x140u));
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(live->up_eye_streak == 2u && live->up_eye_cv == z8p_test_cv,
+          "0474 UPIN eye+elbow Tier1 streak2=%u", live->up_eye_streak);
+    /* Integrated Hook #13: the just-updated corroborated eye lock + medium
+     * face now skips Stage 2, with the exact frame_ctx and img_w guard. */
+    put32le(bkt + 0x140u, 1u);
+    put32le(bkt + 0x08u, 400u);
+    np2k_put16(fc + 0x28C0u, 1920u);
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 1u &&
+          live->up_s2_skipped_flag == 1u,
+          "0474 H13 integrated skip on steady eye lock");
+
+    /* Regression check: up_eye_streak MUST also increment during NATIVE_LOCK
+     * (normal every-frame Nikon IPU-700 cnt0 == 1) so Hook #13 activates on
+     * steady normal portraits without needing a Nikon miss frame first! */
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    put32le(bkt + 0x00u, 600u);         /* welded Nikon face at (120,100)*5 */
+    put32le(bkt + 0x04u, 500u);
+    put32le(bkt + 0x08u, 400u);
+    put32le(bkt + 0x140u, 1u);          /* Nikon IPU-700 already found Face */
+    np2k_put16(fc + 0x28C0u, 1920u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(live->up_eye_streak == 1u && live->up_eye_cv == z8p_test_cv &&
+          np2k_get32(bkt + 4u * 0x148u + 0x140u) == 1u,
+          "0474 NATIVE_LOCK streak1=%u e4=%u",
+          live->up_eye_streak, np2k_get32(bkt + 4u * 0x148u + 0x140u));
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    put32le(bkt + 0x00u, 600u);
+    put32le(bkt + 0x04u, 500u);
+    put32le(bkt + 0x08u, 400u);
+    put32le(bkt + 0x140u, 1u);
+    np2k_put16(fc + 0x28C0u, 1920u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(live->up_eye_streak == 2u && live->up_eye_cv == z8p_test_cv &&
+          z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 1u,
+          "0474 NATIVE_LOCK streak2=%u triggers H13", live->up_eye_streak);
+
+    /* Tier 1b: a single tree-peek eye needs 2 consecutive frames (<=32 px). */
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 250u; bb[0].y = 120u; bb[0].w = 9u; bb[0].h = 9u;
+    bb[0].score = 310u; bb[0].cls = 0u;
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK(np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u &&
+          live->up_lone_eye_streak == 1u,
+          "0474 UPIN Tier1b frame1 rejected streak=%u",
+          live->up_lone_eye_streak);
+    z8p_test_cv += 1050000ull;
+    bb[0].x = 252u;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK(np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 0u * 0x148u + 0x140u) == 1u &&
+          live->up73.up_tree_ext_hits >= 1u && live->up_eye_streak == 0u,
+          "0474 UPIN Tier1b frame2 accepted ext=%u e2=%u",
+          live->up73.up_tree_ext_hits,
+          np2k_get32(bkt + 2u * 0x148u + 0x140u));
+
+    /* Tier 2b: nose + shoulder synthesizes a head/eye candidate. */
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 150u; bb[0].y = 120u; bb[0].w = 12u; bb[0].h = 10u;
+    bb[0].score = 280u; bb[0].cls = 2u;
+    bb[1].x = 150u; bb[1].y = 150u; bb[1].w = 24u; bb[1].h = 24u;
+    bb[1].score = 260u; bb[1].cls = 5u;
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
+          ((live->upin.up_tier_pack >> 8) & 0xFFu) >= 1u &&
+          live->up73.up_tree_ext_hits >= 1u,
+          "0474 UPIN Tier2b nose+shoulder e2=%u tier2=%u",
+          np2k_get32(bkt + 2u * 0x148u + 0x140u),
+          (live->upin.up_tier_pack >> 8) & 0xFFu);
+
+    /* DSH B4: Nikon missed Body behind the tree -> append Bucket 1. */
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u;
+    bb[0].score = 340u; bb[0].cls = 5u;
+    bb[1].x = 208u; bb[1].y = 100u; bb[1].w = 24u; bb[1].h = 24u;
+    bb[1].score = 335u; bb[1].cls = 6u;
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    put32le(bkt + 0x00u, 1020u);        /* welded candidate at (204,100)*5 */
+    put32le(bkt + 0x04u, 500u);
+    put32le(bkt + 0x08u, 120u);
+    put32le(bkt + 0x140u, 1u);
+    np2k_put64(fc + 0x2720u, Z8P_NP2K_CTX_STATE_VA + 0x60ull);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(np2k_get32(bkt + 1u * 0x148u + 0x140u) == 1u &&
+          np2k_get16(bkt + 1u * 0x148u + 0x144u) == 500u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x140u) == 0u,
+          "0474 DSH B4 body append cnt1=%u",
+          np2k_get32(bkt + 1u * 0x148u + 0x140u));
+
+    /* ---- D. FUS1 P4-first yield + P3-only P4 rescue ----------------- */
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    z8p_test_cv += 1050000ull;
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 233u; bb[0].y = 94u;  bb[0].w = 9u;  bb[0].h = 9u;
+    bb[0].score = 443u; bb[0].cls = 0u;
+    bb[1].x = 235u; bb[1].y = 100u; bb[1].w = 41u; bb[1].h = 37u;
+    bb[1].score = 518u; bb[1].cls = 9u;
+    np2k_h2_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 2u, ++seq);
+    rec = r + 0x10u;
+    np2k_people_rec(r, 900u);
+    np2k_part(rec, 0u, 5000u, 2100u, 400u, 400u, 900u, 0u);
+    np2k_part(rec, 4u, 5010u, 2021u, 60u, 60u, 800u, 0u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 &&
+          live->fuse.ppl_yield_native == 1u &&
+          live->skm.ppl_master_takeover == 0u,
+          "0474 FUS1 P4 active yields takeover=%u",
+          live->skm.ppl_master_takeover);
+
+    r = np2k_new_result(0x100000u, 2u, ++seq);
+    rec = r + 0x10u;
+    np2k_people_rec(r, 900u);
+    np2k_part(rec, 0u, 0u, 0u, 0u, 0u, 0u, 1u);
+    np2k_part(rec, 1u, 0u, 0u, 0u, 0u, 0u, 1u);
+    np2k_part(rec, 3u, 4200u, 2800u, 60u, 60u, 800u, 0u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
+          live->fuse.ppl_synth_p4 >= 1u &&
+          np2k_get16(rec + 0x74u) == z8p_np2k_map_x(233u) &&
+          np2k_get16(rec + 0x76u) == z8p_np2k_map_y(94u) &&
+          np2k_get16(rec + 0x60u) == 4200u &&
+          np2k_get16(rec + 0x64u) == 60u,
+          "0474 FUS1 P3-only synth P4=%u,%u P3=%u,%u",
+          np2k_get16(rec + 0x74u), np2k_get16(rec + 0x76u),
+          np2k_get16(rec + 0x60u), np2k_get16(rec + 0x64u));
+
+    /* ---- E. SP74 + PD74 build/serialize/CRC32 ----------------------- */
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    z8p_test_cv += 1050000ull;
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 9u; bb[0].h = 9u;
+    bb[0].score = 380u; bb[0].cls = 1u;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_put64(a + 0xA00u + 0x18u, NP2K_ARENA_VA_T + 0x2000ull);
+    for (k = 0u; k < 0xD0u; k++) a[0x2000u + k] = (uint8_t)(k ^ 0x5Au);
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK((live->sp74_flags & 3u) == 3u &&
+          memcmp(live->sp74_buf2, a + 0x2000u, 0xD0u) == 0,
+          "0474 SP74 capture flags=0x%x", live->sp74_flags);
+
+    /* PD74 sources: L/R profiles + metas + pool pointer + 4 center windows. */
+    for (i = 0u; i < 65u; i++) {
+        put32le(g_np2k_pd + 0x2D90u + 4u * i, 1u + i);
+        put32le(g_np2k_pd + 0x2EA0u + 4u * i, 1000u + i);
+    }
+    put32le(g_np2k_pd + 0x2D90u + 0x104u, 0x11223344u);
+    put32le(g_np2k_pd + 0x2D90u + 0x108u, 0x55667788u);
+    put32le(g_np2k_pd + 0x2EA0u + 0x104u, 0x99AABBCCu);
+    put32le(g_np2k_pd + 0x2EA0u + 0x108u, 0xDDEEFF00u);
+    np2k_put64(g_np2k_pd + 0x2FD0u + 0x38u, 0xA037D3000ull);
+    {
+        /* Field-major 493-window grid at 0xA03870C80 + {73930,740E4,74898,
+         * 74C72,7504C,75428} (relative to NP2K_GRID_VA_T = 0xA038E45B0). */
+        static const uint16_t cidx[4] = { 245u, 246u, 247u, 275u };
+        memset(g_np2k_grid, 0, sizeof(g_np2k_grid));
+        for (k = 0u; k < 4u; k++) {
+            uint32_t idx = (uint32_t)cidx[k];
+            put32le(g_np2k_grid + 0x0000u + 4u * idx, 0x10000u + k * 0x100u + 1u);
+            put32le(g_np2k_grid + 0x07B4u + 4u * idx, 0x20000u + k * 0x100u + 2u);
+            put16le(g_np2k_grid + 0x0F68u + 2u * idx, (uint16_t)(0x300u + k));
+            put16le(g_np2k_grid + 0x1342u + 2u * idx, (uint16_t)(0x400u + k));
+            put16le(g_np2k_grid + 0x171Cu + 2u * idx, (uint16_t)(0x500u + k));
+            put32le(g_np2k_grid + 0x1AF8u + 4u * idx, 0x60000u + k * 0x100u + 6u);
+        }
+    }
+    np2k_put64(g_np2k_pself, 0xA03870C80ull);
+    memset(z8p_test_dma + Z8P_NP2K_STATE_OFF, 0, Z8P_NP2K_STATE_BYTES);
+    CHECK(z8p_np2k_build(fbuf,
+                         z8p_test_dma + Z8P_NP2K_STATE_OFF) ==
+          Z8P_NP2K_FILE_BYTES,
+          "0474 build size");
+    CHECK(np2k_get32(fbuf + 0x460u) == 0x34375053u &&
+          np2k_get32(fbuf + 0x560u) == 0x34374450u,
+          "0474 SP74/PD74 magic 0x%x/0x%x",
+          np2k_get32(fbuf + 0x460u), np2k_get32(fbuf + 0x560u));
+    CHECK(np2k_get32(fbuf + 0x7FCu) == z8p_crc32(fbuf, 0x7FCu),
+          "0474 SP74/PD74 CRC32");
+    CHECK((np2k_get32(fbuf + 0x460u + 0x04u) & 4u) != 0u &&
+          np2k_get32(fbuf + 0x460u + 0x08u) ==
+          (uint32_t)(NP2K_ARENA_VA_T + 0x2000u) &&
+          np2k_get32(fbuf + 0x460u + 0x0Cu) ==
+          (uint32_t)((NP2K_ARENA_VA_T + 0x2000u) >> 32) &&
+          memcmp(fbuf + 0x460u + 0x30u, a + 0x2000u, 0xD0u) == 0 &&
+          np2k_get32(fbuf + 0x460u + 0x10u) == 0x03870C80u &&
+          np2k_get32(fbuf + 0x460u + 0x14u) == 0x0000000Au,
+          "0474 SP74 serialize p_self=0x%08x%08x",
+          np2k_get32(fbuf + 0x460u + 0x14u),
+          np2k_get32(fbuf + 0x460u + 0x10u));
+    CHECK(np2k_get32(fbuf + 0x560u + 0x04u) == 0x0Fu &&
+          np2k_get32(fbuf + 0x560u + 0x10u) == 0x11223344u &&
+          np2k_get32(fbuf + 0x560u + 0x14u) == 0x55667788u &&
+          np2k_get32(fbuf + 0x560u + 0x18u) == 0x99AABBCCu &&
+          np2k_get32(fbuf + 0x560u + 0x1Cu) == 0xDDEEFF00u &&
+          np2k_get32(fbuf + 0x560u + 0x20u) == 1u &&
+          np2k_get32(fbuf + 0x560u + 0x20u + 4u * 64u) == 65u &&
+          np2k_get32(fbuf + 0x560u + 0x124u) == 1000u,
+          "0474 PD74 profiles/flags flags=0x%x",
+          np2k_get32(fbuf + 0x560u + 0x04u));
+    {
+        uint32_t ok = 1u;
+        for (k = 0u; k < 4u; k++) {
+            const uint8_t *w = fbuf + 0x560u + 0x228u + 20u * k;
+            if (np2k_get32(w + 0u) != 0x10000u + k * 0x100u + 1u ||
+                np2k_get32(w + 4u) != 0x20000u + k * 0x100u + 2u ||
+                np2k_get16(w + 8u) != (uint16_t)(0x300u + k) ||
+                np2k_get16(w + 10u) != (uint16_t)(0x400u + k) ||
+                np2k_get16(w + 12u) != (uint16_t)(0x500u + k) ||
+                np2k_get16(w + 14u) != 0u ||
+                np2k_get32(w + 16u) != 0x60000u + k * 0x100u + 6u) {
+                ok = 0u;
+            }
+        }
+        CHECK(ok != 0u, "0474 PD74 center windows (field-major SoA)");
+    }
+
+    printf("R0474 smart-eye PASS H13 conditional Stage-2 skip/dist-guard/Bird-animal, "
+           "H1 keeps IPU700, UPIN s2-skip eye promotion/DSH-B2/B4/Tier1b/Tier2b, "
+           "FUS1 P3-P4 rescue, SP74+PD74+CRC\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -8921,6 +9399,7 @@ int main(int argc, char **argv)
     test_rel0471_skelmaster_60hz();
     test_rel0472_tree_upstream();
     test_rel0473_a7r6_clean_tree();
+    test_rel0474_smart_eye();
     printf("r20_clean_dual_host checks=%d failures=%d %s\n",
            g_checks, g_failures, (g_failures == 0) ? "PASS" : "FAIL");
     return (g_failures == 0) ? 0 : 1;
@@ -8944,6 +9423,7 @@ int main(int argc, char **argv)
     test_rel0471_skelmaster_60hz();
     test_rel0472_tree_upstream();
     test_rel0473_a7r6_clean_tree();
+    test_rel0474_smart_eye();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();
@@ -9012,6 +9492,7 @@ int main(int argc, char **argv)
     test_rel0471_skelmaster_60hz();
     test_rel0472_tree_upstream();
     test_rel0473_a7r6_clean_tree();
+    test_rel0474_smart_eye();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();

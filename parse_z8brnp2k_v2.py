@@ -55,6 +55,12 @@ UPIN_OFF = 0x420
 UPIN_MAGIC = 0x4E495055  # "UPIN"
 UP73_OFF = 0x440
 UP73_MAGIC = 0x33375055  # "UP73"
+SP74_OFF = 0x460
+SP74_MAGIC = 0x34375053  # "SP74"
+SP74_BYTES = 0x100
+PD74_OFF = 0x560
+PD74_MAGIC = 0x34374450  # "PD74"
+PD74_BYTES = 0x280
 
 FLAGS = {
     0x0001: "LIVE",
@@ -353,6 +359,71 @@ def parse(data: bytes) -> dict:
         for name in UP73_FIELDS:
             up73[name] = 0
 
+    # ---- 04.74 SP74 one-shot Stage-2 input snapshot (0x460..0x55F) ----
+    sp74_magic = u32(data, SP74_OFF)
+    if sp74_magic == SP74_MAGIC:
+        sp74 = {
+            "present": True,
+            "magic": sp74_magic,
+            "flags": u32(data, SP74_OFF + 0x04),
+            "buf2_va": u64(data, SP74_OFF + 0x08),
+            "p_self_ptr": u64(data, SP74_OFF + 0x10),
+            "box": [u16(data, SP74_OFF + 0x18 + 2 * i) for i in range(6)],
+            "s2_skip_cnt": u32(data, SP74_OFF + 0x24),
+            "bkt_mismatch": u32(data, SP74_OFF + 0x28),
+            "buf2": data[SP74_OFF + 0x30:SP74_OFF + 0x100].hex(),
+        }
+    elif any(data[SP74_OFF:SP74_OFF + SP74_BYTES]):
+        raise Np2kError(f"bad SP74 magic 0x{sp74_magic:08x}")
+    else:
+        sp74 = {
+            "present": False, "magic": 0, "flags": 0, "buf2_va": 0,
+            "p_self_ptr": 0, "box": [0] * 6, "s2_skip_cnt": 0,
+            "bkt_mismatch": 0, "buf2": "00" * 208,
+        }
+
+    # ---- 04.74 PD74 read-only phase-detect profile snapshot (0x560..0x7DF) -
+    pd74_magic = u32(data, PD74_OFF)
+    if pd74_magic == PD74_MAGIC:
+        centers = []
+        for k in range(4):
+            co = PD74_OFF + 0x228 + 20 * k
+            centers.append({
+                "index": k,
+                "A": struct.unpack_from("<i", data, co + 0)[0],
+                "B": struct.unpack_from("<i", data, co + 4)[0],
+                "C": u16(data, co + 8),
+                "D": u16(data, co + 10),
+                "E": u16(data, co + 12),
+                "pad": u16(data, co + 14),
+                "F": struct.unpack_from("<i", data, co + 16)[0],
+            })
+        pd74 = {
+            "present": True,
+            "magic": pd74_magic,
+            "flags": u32(data, PD74_OFF + 0x04),
+            "flag_names": [n for bit, n in (
+                (1, "lr_ok"), (2, "pool_ok"), (4, "nonzero_lr"),
+                (8, "grid_ok")) if u32(data, PD74_OFF + 0x04) & bit],
+            "pool_base": u64(data, PD74_OFF + 0x08),
+            "l_meta0": u32(data, PD74_OFF + 0x10),
+            "l_meta1": u32(data, PD74_OFF + 0x14),
+            "r_meta0": u32(data, PD74_OFF + 0x18),
+            "r_meta1": u32(data, PD74_OFF + 0x1C),
+            "l_prof": list(struct.unpack_from("<65i", data, PD74_OFF + 0x20)),
+            "r_prof": list(struct.unpack_from("<65i", data, PD74_OFF + 0x124)),
+            "centers": centers,
+        }
+    elif any(data[PD74_OFF:PD74_OFF + PD74_BYTES]):
+        raise Np2kError(f"bad PD74 magic 0x{pd74_magic:08x}")
+    else:
+        pd74 = {
+            "present": False, "magic": 0, "flags": 0, "flag_names": [],
+            "pool_base": 0, "l_meta0": 0, "l_meta1": 0, "r_meta0": 0,
+            "r_meta1": 0, "l_prof": [0] * 65, "r_prof": [0] * 65,
+            "centers": [],
+        }
+
     people = [decode_box(data[ANI_BOX_OFF + 16 * i:
                                ANI_BOX_OFF + 16 * (i + 1)], i,
                          PEOPLE_KP, "people") for i in range(ani_count)]
@@ -418,6 +489,8 @@ def parse(data: bytes) -> dict:
         "hz60": hz60,
         "upin": upin,
         "up73": up73,
+        "sp74": sp74,
+        "pd74": pd74,
         "crc32": {"stored": crc_stored, "calculated": crc_calc, "ok": True},
     }
 
@@ -541,6 +614,25 @@ def print_report(r: dict, views: bool) -> None:
               f"odd60_yield={u7['up_odd60_yield']} vel_leads={u7['up_vel_leads']} "
               f"tree_ext={u7['up_tree_ext_hits']} id_welds={u7['up_id_welds']} "
               f"skip0={dp & 255} scale_ok={(dp >> 8) & 255} v384=({vx_i},{vy_i})")
+    sp = r.get("sp74", {})
+    if sp.get("present"):
+        print(f"SP74 Stage-2 snapshot @0x460: magic=0x{sp['magic']:08x} "
+              f"flags=0x{sp['flags']:x} buf2=0x{sp['buf2_va']:x} "
+              f"p_self=0x{sp['p_self_ptr']:x} box={sp['box']} "
+              f"s2_skips={sp['s2_skip_cnt']} bkt_mismatch={sp['bkt_mismatch']}")
+        print(f"   Stage-2 buf2[0xD0] = {sp['buf2'][:64]}"
+              f"{'...' if len(sp['buf2']) > 64 else ''}")
+    pd = r.get("pd74", {})
+    if pd.get("present"):
+        print(f"PD74 PD profile @0x560: magic=0x{pd['magic']:08x} "
+              f"flags=0x{pd['flags']:x} [{','.join(pd['flag_names'])}] "
+              f"pool=0x{pd['pool_base']:x} lr_meta="
+              f"[{pd['l_meta0']},{pd['l_meta1']},{pd['r_meta0']},{pd['r_meta1']}]")
+        print(f"   Lprof={pd['l_prof']}")
+        print(f"   Rprof={pd['r_prof']}")
+        for c in pd["centers"]:
+            print(f"   center[{c['index']}] A={c['A']} B={c['B']} "
+                  f"C={c['C']} D={c['D']} E={c['E']} F={c['F']}")
     if views:
         print("raw box bytes:")
         for tag, boxes in (("0x1F", r["h2"]["boxes"]),
@@ -630,6 +722,38 @@ def build_selftest(diag: bool = True) -> bytes:
         struct.pack_into("<I", d, HZ60_OFF, HZ60_MAGIC)
         for i, name in enumerate(HZ60_FIELDS):
             struct.pack_into("<I", d, HZ60_OFF + 4 + 4 * i, 300 + i)
+        struct.pack_into("<I", d, UPIN_OFF, UPIN_MAGIC)
+        for i, name in enumerate(UPIN_FIELDS):
+            struct.pack_into("<I", d, UPIN_OFF + 4 + 4 * i, 400 + i)
+        struct.pack_into("<I", d, UP73_OFF, UP73_MAGIC)
+        for i, name in enumerate(UP73_FIELDS):
+            struct.pack_into("<I", d, UP73_OFF + 4 + 4 * i, 500 + i)
+        # 04.74 SP74 one-shot Stage-2 snapshot.
+        struct.pack_into("<I", d, SP74_OFF, SP74_MAGIC)
+        struct.pack_into("<I", d, SP74_OFF + 0x04, 0x0B)
+        struct.pack_into("<Q", d, SP74_OFF + 0x08, 0xA01002000)
+        struct.pack_into("<Q", d, SP74_OFF + 0x10, 0xA03870C80)
+        for i in range(6):
+            struct.pack_into("<H", d, SP74_OFF + 0x18 + 2 * i, 10 + i)
+        struct.pack_into("<I", d, SP74_OFF + 0x24, 7)
+        struct.pack_into("<I", d, SP74_OFF + 0x28, 2)
+        for i in range(208):
+            d[SP74_OFF + 0x30 + i] = i & 0xFF
+        # 04.74 PD74 read-only profile snapshot.
+        struct.pack_into("<I", d, PD74_OFF, PD74_MAGIC)
+        struct.pack_into("<I", d, PD74_OFF + 0x04, 0x0F)
+        struct.pack_into("<Q", d, PD74_OFF + 0x08, 0xA037D3000)
+        struct.pack_into("<I", d, PD74_OFF + 0x10, 11)
+        struct.pack_into("<I", d, PD74_OFF + 0x14, 12)
+        struct.pack_into("<I", d, PD74_OFF + 0x18, 13)
+        struct.pack_into("<I", d, PD74_OFF + 0x1C, 14)
+        for i in range(65):
+            struct.pack_into("<i", d, PD74_OFF + 0x20 + 4 * i, 100 + i)
+            struct.pack_into("<i", d, PD74_OFF + 0x124 + 4 * i, 200 + i)
+        for k in range(4):
+            co = PD74_OFF + 0x228 + 20 * k
+            struct.pack_into("<iiHHHHi", d, co, 600 + k, 700 + k,
+                             800 + k, 900 + k, 1000 + k, 0, 1100 + k)
     struct.pack_into("<I", d, CRC_OFF, zlib.crc32(d[:CRC_OFF]) & 0xFFFFFFFF)
     return bytes(d)
 
@@ -666,6 +790,22 @@ def selftest() -> int:
     assert r["skm"]["h7_depth_pos"] == -1234
     assert r["hz60"]["present"] and r["hz60"]["magic"] == HZ60_MAGIC
     assert r["hz60"]["h1_ppl_60hz_skips"] == 300
+    sp = r["sp74"]
+    assert sp["present"] and sp["magic"] == SP74_MAGIC
+    assert sp["flags"] == 0x0B and sp["buf2_va"] == 0xA01002000
+    assert sp["p_self_ptr"] == 0xA03870C80 and sp["box"] == list(range(10, 16))
+    assert sp["s2_skip_cnt"] == 7 and sp["bkt_mismatch"] == 2
+    assert sp["buf2"][0:16] == "0001020304050607"
+    pd = r["pd74"]
+    assert pd["present"] and pd["magic"] == PD74_MAGIC
+    assert pd["flags"] == 0x0F and pd["flag_names"] == [
+        "lr_ok", "pool_ok", "nonzero_lr", "grid_ok"]
+    assert pd["pool_base"] == 0xA037D3000
+    assert (pd["l_meta0"], pd["l_meta1"], pd["r_meta0"], pd["r_meta1"]) == (
+        11, 12, 13, 14)
+    assert pd["l_prof"][0] == 100 and pd["l_prof"][64] == 164
+    assert pd["r_prof"][0] == 200 and pd["r_prof"][64] == 264
+    assert pd["centers"][0]["A"] == 600 and pd["centers"][3]["F"] == 1103
     # 100% backward compatibility: a 04.66-era file has zeros at 0x300.
     legacy = build_selftest(False)
     rl = parse(legacy)
@@ -675,6 +815,7 @@ def selftest() -> int:
     assert rl["fuse"]["present"] is False
     assert rl["fuse"]["ppl_calls"] == 0 and rl["fuse"]["bird_calls"] == 0
     assert rl["skm"]["present"] is False and rl["hz60"]["present"] is False
+    assert rl["sp74"]["present"] is False and rl["pd74"]["present"] is False
     # All three apertures are accepted for np2k_ptr0.
     for ptr in (0x50000000, 0x840001000, 0xE19421800):
         b = bytearray(good)
@@ -701,6 +842,10 @@ def selftest() -> int:
         (FUSE_OFF, 0xDEADBEEF, 4),  # garbage in the FUS1 slot
         (SKM_OFF, 0xDEADBEEF, 4),   # garbage in the SKM1 slot
         (HZ60_OFF, 0xDEADBEEF, 4),  # garbage in the HZ60 slot
+        (UPIN_OFF, 0xDEADBEEF, 4),  # garbage in the UPIN slot
+        (UP73_OFF, 0xDEADBEEF, 4),  # garbage in the UP73 slot
+        (SP74_OFF, 0xDEADBEEF, 4),  # garbage in the SP74 slot
+        (PD74_OFF, 0xDEADBEEF, 4),  # garbage in the PD74 slot
     ):
         b = bytearray(good)
         if size == 8:
