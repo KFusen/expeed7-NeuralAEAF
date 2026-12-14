@@ -1,11 +1,12 @@
-# Nikon Z 8 Neural AF & Active Neural PDAF (`C 5.12`)
+# Nikon Z 8 Neural AF & Active Neural PDAF (`C 5.13`)
 
 > **基于 Nikon Z 8 EXPEED 7 硬件的双骨架 NPU 主体识别 + 全主动 16 窗 Batch-8 NEON 神经相位对焦（Neural PDAF）与多镜头自动标定系统**
 >
 > **Hardware-Native Dual-Skeleton NPU Subject Detection + Full Active 16-Window (`4×4`) Batch-8 ARM64 NEON Neural PDAF & Live Multi-Lens Calibration for Nikon Z 8 (EXPEED 7)**
 
 [![Target](https://img.shields.io/badge/Target-Nikon%20Z%208%20(EXPEED%207)-FFCC00?style=flat-square&logoColor=black)](#)
-[![Lineage](https://img.shields.io/badge/Lineage-C%204.52%20%E2%86%92%20C%205.12-0078D4?style=flat-square)](docs/CHANGELOG.md)
+[![Lineage](https://img.shields.io/badge/Lineage-C%204.52%20%E2%86%92%20C%205.13-0078D4?style=flat-square)](docs/CHANGELOG.md)
+[![Tags](https://img.shields.io/badge/Archived%20Versions-34%20Tags%20(v4.55..v5.13--silent)-6f42c1?style=flat-square)](#)
 [![NEON Parity](https://img.shields.io/badge/ARM64%20NEON%20Parity-max__abs__diff%20%3D%200-2EA043?style=flat-square)](#)
 [![QEMU Part C](https://img.shields.io/badge/Real--RTOS%20QEMU%20Part%20C-73%2F73%20PASS-2EA043?style=flat-square)](#)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
@@ -82,6 +83,7 @@ flowchart LR
 * **`C 5.10` 多镜头自动标定 + 唯卓仕 135/1.8 LAB Z 优化**：新增 `mode=2` 非零支撑掩码与分离保护（彻底根除 `-35.8 px` 边缘假峰）、实时多镜头自动路由（`F_Q8` / `Z-Root` / `LensModel`）、大光圈浅景深稀疏红框救援、64/32-bit 字拷贝提速及 `NSH1 v3` 镜头识别探针。
 * **`C 5.11` 副厂通信延迟 Lead-Lag A/B 实机实验**：新增 `NSH1 v4` 遥测与 2 帧 Lead-Lag / Tier B/C 红框实验；真机数据反向证实上游 `BRAKE/LEAD` 会与尼康伺服速度预测器及唯卓仕内部 VCM 闭环产生双重补偿打架。
 * **`C 5.12` 纯净 `1.0×` 光学真值 + `D == 1` 全速红框救援**：通过反汇编尼康主 AF 投票循环（`0x40E1F300` / `0x40E1F4DC`：`cmp #2, D; b.ls SKIP`），发现原厂主投票器仅接收 `D < 2`（静默跳过 `D == 2`）；随即将全部红框救援与 `D == 3` 补窗升级为 **`D == 1` + `1.0×` 全速拉回**，并恢复纯净无失真 `1.0×` 光学输出，实机唯卓仕 135/1.8 达成 **`0.2056 px` MAE / `<0.5 px = 92.9%` / `D==3 = 89.9%`** 及 **`3×` 红框回拉提速**。
+* **`C 5.13` 零写卡静默日常版（`05.13.00`）**：新增 `Z8P_NPD_CARD_LOG_ENABLED=0` 开关，完整保留 `C 5.12` 全部实时对焦与 Active Neural PDAF 算法，同时将 `Z8NPDSHD.BIN`、`z8p_card_emit` 与所有写卡路径彻底裁为 `0 B`（`probe = 85,336 B`，128 KB 洞余 `45,736 B`），QEMU Part C 实测存储卡 `0` 探针文件写入。
 
 *(逐版本完整明细与指标见 [docs/CHANGELOG.md](docs/CHANGELOG.md))*
 
@@ -189,7 +191,31 @@ python tools/parse_z8npdshd.py path/to/Z8NPDSHD.BIN --json report.json
 * 干净窗 MAE、`<0.5 px / <1.0 px / <2.0 px` 命中率、`D==3` 救援率、双峰枝叶压缩率与全红框救援；
 * **`v3` 镜头识别探针**：实机读出的 `LensModel`、`LensMake`、实时光圈 `F_Q8`、命中的 `profile_id`、生效偏置、`detect_flags` 与 Z 口 `root_sig`。
 
-### 2. 编译、单测与全量审计（WSL / Linux `aarch64-linux-gnu-gcc` + `qemu-aarch64`）
+### 2. 一键构建任意版本固件（自备官方 `Z_8_0311.bin`）
+本仓库已内置**不含任何尼康专有字节的纯自训权重**（`training/skeleton_npu/weights/*.npz` + `firmware/src/z8_npd_weights_int8.h`）与独立打包器 [scripts/build_firmware.py](scripts/build_firmware.py)，在 Linux / WSL（安装 `gcc`、`aarch64-linux-gnu-gcc`、`python3`、`numpy`）下只需传入你合法获取的官方 `Z_8_0311.bin`，即可一键编译出任意版本逻辑：
+
+```bash
+# 例 1：构建最新无探针零写卡日常主力版 (C 5.13, Active Neural PDAF + 双骨架 NPU, 0 写卡)
+python3 scripts/build_firmware.py --base-fw /path/to/Z_8_0311.bin --profile c513-silent --out-dir ./dist
+
+# 例 2：构建带 Z8NPDSHD.BIN 实机遥测版 (C 5.12)
+python3 scripts/build_firmware.py --base-fw /path/to/Z_8_0311.bin --profile c512 --out-dir ./dist
+
+# 例 3：构建纯双骨架 NPU 日常版 (C 4.83, 无 Hook #14 PDAF) / 原始波形采集版 (C 4.84) / 只读 Shadow 版 (C 4.85)
+python3 scripts/build_firmware.py --base-fw /path/to/Z_8_0311.bin --profile c483 --out-dir ./dist
+python3 scripts/build_firmware.py --base-fw /path/to/Z_8_0311.bin --profile c484 --out-dir ./dist
+python3 scripts/build_firmware.py --base-fw /path/to/Z_8_0311.bin --profile c485 --out-dir ./dist
+```
+
+### 3. 浏览或检出全部 34 个历史中间版本（`v4.55` → `v5.13-silent`）
+所有从 `C 4.55` 到 `C 5.13` 的 34 个完整中间版本源码（严格 0 尼康二进制 / 0 构建垃圾）已按时间顺序归档在 **`releases-archive`** 分支并全部打上 Git Tag：
+```bash
+git tag -l                             # 查看全部 34 个里程碑 Tag (v4.55 .. v5.13-silent)
+git diff v5.10..v5.12                  # 直接对比任意两个中间版本的完整源码差异
+git checkout v4.83                     # 检出任意历史版本的完整独立源码与脚本
+```
+
+### 4. 编译、单测与 ARM64 NEON 位精确校验（WSL / Linux `aarch64-linux-gnu-gcc` + `qemu-aarch64`）
 ```bash
 # 运行 ARM64 NEON Batch-8 位精确校验（对比 Python 整数参考与标量 C）
 aarch64-linux-gnu-gcc -O3 -static -I firmware/src \
@@ -201,10 +227,10 @@ qemu-aarch64 -cpu max /tmp/test_npd_parity_a64 neural_pdaf/parity/parity_vectors
 # 期望输出: RESULT: PASS  max_abs_diff = 0  total_mismatches = 0
 ```
 
-### 3. `C 5.12` (`05.12.00`) 门禁验收摘要
-* **Host ASan + UBSan + LSan 全部 10 组单测**：`0` 失败（含 `R0512 NPD clean rescue PASS` 纯净 `1.0×` 光学输出与 `D == 1` 全速红框救援）
+### 5. `C 5.13` (`05.13.00`) 静默日常版门禁验收摘要
+* **Host ASan + UBSan + LSan 全部 10 组单测**：`0` 失败（含 `R0512 NPD clean rescue PASS`）
 * **ARM64 实机指令级 NEON Batch-8 校验**：`max_abs_diff = 0, total_mismatches = 0`
-* **ASM / Link 审计**：`probe = 89,432 B`（128 KB 主洞余 `41,640 B`，`second_cave = 0 B`），`nonworker_simd_fp = 0`, `neon_fp = 0`, `neon_dot = 0`, `npd_div = 0`
+* **ASM / Link 审计**：`probe = 85,336 B`（128 KB 主洞余 `45,736 B`，`second_cave = 0 B`），**`0` 个 `.BIN` 路径字符串，`z8p_card_emit` 彻底裁除**，`nonworker_simd_fp = 0`, `neon_fp = 0`, `neon_dot = 0`, `npd_div = 0`
 * **独立固件校验（`verify_r20_clean_fw.py`）**：`109 / 109 PASS`
 * **终检（含字节级可复现重打包）**：`94 / 94 PASS`
-* **真实 RTOS QEMU Part C（开机 + LCD + 菜单 + AF + Hook #14 NEON + CPU1 FAT32 写出）**：`73 / 73 PASS`
+* **真实 RTOS QEMU Part C（开机 + LCD + 菜单 + AF + Hook #14 NEON + 存储卡 0 探针文件）**：`73 / 73 PASS`

@@ -595,6 +595,7 @@ z8_probe_s2_trampoline:
  * and fpsr/fpcr, then tail-branches the displaced stock function 0x40d2d664
  * with x30 still 0x40E2C1A8, so w0 returns directly to 0x40E2C1A8 exactly as
  * the stock BL would.  Zero Nikon function calls, zero AF writes. */
+#if !defined(Z8P_NPD_CAP_ENABLED) || Z8P_NPD_CAP_ENABLED
         .balign 16
         .type   z8_probe_npd_trampoline,%function
 z8_probe_npd_trampoline:
@@ -654,6 +655,7 @@ z8_probe_npd_trampoline:
         add     sp, sp, #0x260
         b       fw_npd_stock            /* 0x40D2D664 with x30 = 0x40E2C1A8 */
         .size   z8_probe_npd_trampoline, .-z8_probe_npd_trampoline
+#endif
 
 
 /* ABS values are defined after their uses so GAS emits R_AARCH64_JUMP26

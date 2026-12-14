@@ -41,6 +41,9 @@
 #ifndef Z8P_NPD_ACTIVE_ENABLED
 #define Z8P_NPD_ACTIVE_ENABLED 1
 #endif
+#ifndef Z8P_NPD_CARD_LOG_ENABLED
+#define Z8P_NPD_CARD_LOG_ENABLED 1
+#endif
 
 /* File / ring geometry. */
 #define Z8P_NPD_SHADOW_FILE_BYTES        62472u
