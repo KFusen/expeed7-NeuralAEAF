@@ -205,3 +205,5 @@ qemu-aarch64 -cpu max /tmp/test_npd_parity_a64 neural_pdaf/parity/parity_vectors
 * **独立固件校验（`verify_r20_clean_fw.py`）**：`109 / 109 PASS`
 * **终检（含字节级可复现重打包）**：`94 / 94 PASS`
 * **真实 RTOS QEMU Part C（开机 + LCD + 菜单 + AF + Hook #14 NEON + CPU1 FAT32 写出）**：`73 / 73 PASS`
+#   e x p 7 - A E A F  
+ 
