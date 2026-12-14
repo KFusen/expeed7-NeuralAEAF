@@ -1382,9 +1382,20 @@ static void np2k_capture_common(uint32_t which, uint64_t h2_arg)
     uint8_t (*dst_boxes)[16];
 
     if (c == 0) return;
+    d = &c->np2k_dual;
+    /* 04.79.00 clean-merge-af: stop the 0x40FEEDF4 Animal-merger poisoning.
+     * On every 0x1F H2 completion (even lpub == 0 or done0 == 0), set
+     * skip[2] = 1 at frame_ctx + 0x2732 so Nikon's 0x40FE9E10 immediately
+     * writes valid[2] = 0 and 0x40FEEDF4 skips the bogus Animal merger. */
+    if (which == 1u && h2_arg >= 0x29A8ull) {
+        uint64_t fctx = h2_arg - 0x29A8ull;
+        if (fctx == d->h1_last_ctx &&
+            np2k_ram_ok(fctx, 0x2A00u) != 0) {
+            (void)np2k_st8(fctx + 0x2732ull, 1u);
+        }
+    }
     live = np2k_live_ready();
     if (np2k_ld32(np2k + is_off, &is_np2k) == 0 || is_np2k != 1u) return;
-    d = &c->np2k_dual;
     if (which == 1u) {
         hits_p = &d->h2_hits; nz_p = &d->h2_nonzero_hits;
         last_h_cv = &d->last_h2_cv_lo; min_all = &d->min_dt_1f_all;
@@ -1399,6 +1410,15 @@ static void np2k_capture_common(uint32_t which, uint64_t h2_arg)
         min_dt = &d->min_dt_20; dst_boxes = d->last_20_boxes;
     }
     now = (uint32_t)z8p_np2k_ticks();
+    if (which == 1u && live != 0 && live->h1_start_cv_lo != 0u) {
+        uint32_t dt = now - live->h1_start_cv_lo;
+        if (dt > 0u && dt < 24000000u) {
+            if (live->f1_dt_min == 0u || dt < live->f1_dt_min)
+                live->f1_dt_min = dt;
+            if (dt > live->f1_dt_max) live->f1_dt_max = dt;
+            live->f1_dt_last = dt;
+        }
+    }
     (*hits_p)++;
     if (*last_h_cv != 0u) {
         uint32_t dt = now - *last_h_cv;
@@ -1565,6 +1585,7 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
     d = &c->np2k_dual;
     d->h1_hits++;
     live = np2k_live_ready();
+    if (live != 0) live->h1_start_cv_lo = 0u;
 
     /* 04.68 REAL-Z8 FIX H1: record the entry context immediately and take
      * the side-band snapshots BEFORE any early return on ctx/frame/cfg.
@@ -1695,6 +1716,16 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
             if (launch == 1u) d->h1_launch_1f++;
             else d->h1_launch_20++;
         }
+        /* 04.79.00: stamp the 0x1F H1 launch tick for Stage-1 / 0x1F hardware
+         * latency profiling.  | 1u keeps 0u as the "not sampled" sentinel. */
+        if (live != 0) {
+            if (mode == 2u && launch == 1u) {
+                live->h1_start_cv_lo =
+                    ((uint32_t)z8p_np2k_ticks()) | 1u;
+            } else {
+                live->h1_start_cv_lo = 0u;
+            }
+        }
         return;
 
     h1_fail:
@@ -1704,18 +1735,16 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
     }
 }
 
-/* 04.74 Hook #13 @ 0x40FEA1E0: smart conditional Stage-2 fine-eye bypass.
- *
- * The stock Stage-2 call at 0x40FE6DF0 runs only when this returns 0.  It is
- * skipped ONLY for a medium/close People face with a steady, fresh,
- * corroborated 0x1F eye lock.  Bird/Animal, distant tiny faces, and every
- * unvalidated pointer keep the full native Stage 2 (zero regressions). */
+/* 04.79.00 Hook #13 @ 0x40FEA1E0: native Stage-2 is NEVER skipped in People
+ * mode.  C 4.78 proved Hook #13 replaced sub-pixel Stage 2 eyes with quantized
+ * 0x1F eyes 24 times (UPIN promote = 22).  The hook still refreshes
+ * native_case1_cv from the IPU-700 cnt0/cnt2 read and records the Stage-1
+ * hardware latency (H1 launch -> Hook #13) for H20D profiling. */
 uint32_t z8p_s2_should_skip(uint64_t frame_ctx)
 {
     z8p_control_t *c = z8p_get_control();
     z8p_np2k_live_t *live;
-    uint32_t cnt0 = 0u, cnt2 = 0u, fw = 0u;
-    uint16_t img_w = 0u;
+    uint32_t cnt0 = 0u, cnt2 = 0u;
 
     if (c == 0) return 0u;
     if (c->r16.lv_on == 0u) return 0u;
@@ -1724,6 +1753,16 @@ uint32_t z8p_s2_should_skip(uint64_t frame_ctx)
     live = np2k_live_ready();
     if (live == 0) return 0u;
     live->hz60.h1_ppl_60hz_elig++;
+    if (live->h1_start_cv_lo != 0u) {
+        uint32_t now_lo = (uint32_t)z8p_np2k_ticks();
+        uint32_t dt = now_lo - live->h1_start_cv_lo;
+        if (dt > 0u && dt < 24000000u) {
+            if (live->s1_dt_min == 0u || dt < live->s1_dt_min)
+                live->s1_dt_min = dt;
+            if (dt > live->s1_dt_max) live->s1_dt_max = dt;
+            live->s1_dt_last = dt;
+        }
+    }
     if (frame_ctx != 0ull && frame_ctx == c->np2k_dual.h1_last_ctx &&
         np2k_ram_ok(frame_ctx, 0x2A00u) != 0 &&
         np2k_ld32(frame_ctx + 0x60ull + 0x140ull, &cnt0) != 0 &&
@@ -1736,33 +1775,6 @@ uint32_t z8p_s2_should_skip(uint64_t frame_ctx)
             live->native_case1_cv = z8p_read_cv();
         } else {
             live->native_case1_cv = 0ull;
-        }
-    }
-    if (frame_ctx != 0ull && frame_ctx == c->np2k_dual.h1_last_ctx &&
-        np2k_ram_ok(frame_ctx, 0x2A00u) != 0 &&
-        cnt0 >= 1u && cnt0 <= 10u &&
-        np2k_ld32(frame_ctx + 0x60ull + 0x08ull, &fw) != 0 &&
-        np2k_ld16(frame_ctx + 0x28C0ull, &img_w) != 0 &&
-        img_w >= 160u && img_w <= 16384u) {
-        /* 04.76: native sub-pixel Stage 2 stays 100% unskipped during active
-         * half-press / burst OR fast motion.  Only a calm, unpressed, steady
-         * corroborated eye lock on a medium/close face may skip. */
-        int32_t avx = live->up_vel_vx < 0 ? -live->up_vel_vx : live->up_vel_vx;
-        int32_t avy = live->up_vel_vy < 0 ? -live->up_vel_vy : live->up_vel_vy;
-        uint32_t active_burst =
-            (((live->hz60.sched_cfg_last & 0xFFFFu) == 0x0101u) ||
-             (live->hz60.shoot_mode_last >= 0x208u &&
-              live->hz60.shoot_mode_last < 0x220u)) ? 1u : 0u;
-        uint32_t steady = (active_burst == 0u &&
-                           (avx + avy) < 32 &&
-                           (uint64_t)fw * 16ull >= (uint64_t)img_w &&
-                           live->up_eye_streak >= 2u &&
-                           np2k_fresh(c, live->up_eye_cv, 90u) != 0)
-                          ? 1u : 0u;
-        if (steady != 0u) {
-            live->hz60.h1_ppl_60hz_skips++;
-            live->up_s2_skipped_flag = 1u;
-            return 1u;
         }
     }
     live->hz60.h1_ppl_60hz_bail++;
@@ -2560,9 +2572,10 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
     /* Case 2: 04.73 clean short drop bridge (<= 30 frames) + Cold Peek-Out.
      * Long behind-tree tracking is owned upstream inside Nikon's native
      * tracker via UPIN; downstream bridge only cushions brief drops safely. */
-    ppl_bg_ok = (mode == 0u ||
-                 ((mode == 1u || mode == 2u) &&
-                  c->np2k_dual.mode_2c94 == 2u)) ? 1u : 0u;
+    /* 04.79.00 clean-merge-af: NEVER overwrite Nikon's active mode == 1 or
+     * mode == 2 tracker records with a synthetic bridge.  Only mode == 0u
+     * (idle background) may use the short drop bridge. */
+    ppl_bg_ok = (mode == 0u) ? 1u : 0u;
     if (ppl_bg_ok != 0u) {
         uint32_t bridge;
         uint32_t warm_ok, cold_ok, tier = 0u;
@@ -2621,8 +2634,13 @@ int z8p_np2k_people_fuse(z8p_control_t *c, uint8_t *result)
         px = pose.ex; py = pose.ey;
         if (tier <= 2u) {
             uint32_t acx2, acy2, aw2, ah2, asc2, asl2, ew = 84u;
+            /* 04.79.00: observe velocity only; NEVER extrapolate the bridge
+             * eye.  On a sudden head reversal a lead flung the box in the old
+             * direction.  px/py stay exact pose.ex/pose.ey and ppl_vel_lead
+             * stays 0. */
             np2k_vel_step(&live->vel_ppl, c, pose.ex, pose.ey,
-                          &px, &py, &sk->ppl_vel_lead, &sk->last_ppl_vxy, 0);
+                          &px, &py, &sk->ppl_vel_lead, &sk->last_ppl_vxy, 1);
+            px = pose.ex; py = pose.ey;
             /* 04.76: reconstruct_rec deactivated every saved part, so read the
              * eye-width hint straight from the untouched saved prototype. */
             if (live->saved_ppl_has_tmpl != 0u &&
@@ -3076,26 +3094,41 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state)
             np2k_memcpy(f->sp74.buf2, live->sp74_buf2,
                         (uint32_t)sizeof(f->sp74.buf2));
         }
-        /* 04.78 H20D live shutter/AF diagnostic block in the SP74 buf2 tail
-         * [144..207] (64 B).  sp74.buf2[0..143] stays the untouched Stage-2 /
-         * CDNN snapshot; every D[0]/D[2] read is aperture+mock guarded. */
+        /* 04.78/04.79 H20D live shutter/AF + hardware latency block in the
+         * SP74 buf2 tail [144..207] (64 B).  sp74.buf2[0..143] stays the
+         * untouched Stage-2 / CDNN snapshot; every D[0]/D[2] read is
+         * aperture+mock guarded. */
         {
             uint8_t *h20d = f->sp74.buf2 + 144u;
             uint32_t mask_or = 0u, d2_on = 0u, d2_m80 = 0u;
+            uint32_t s1_min = 0u, s1_max = 0u, s1_last = 0u;
+            uint32_t f1_min = 0u, f1_max = 0u, f1_last = 0u;
             uint32_t v, k;
             if (live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
                 mask_or = live->h1_mask_or;
                 d2_on = live->h1_d2_on_hits;
                 d2_m80 = live->h1_d2_mask80_hits;
+                s1_min = live->s1_dt_min;
+                s1_max = live->s1_dt_max;
+                s1_last = live->s1_dt_last;
+                f1_min = live->f1_dt_min;
+                f1_max = live->f1_dt_max;
+                f1_last = live->f1_dt_last;
             }
             np2k_set32(h20d + 0u, Z8P_NP2K_H20D_MAGIC);
             np2k_set32(h20d + 4u, mask_or);
             np2k_set32(h20d + 8u, d2_on);
             np2k_set32(h20d + 12u, d2_m80);
-            for (k = 0u; k < 8u; k++) {
+            np2k_set32(h20d + 16u, s1_min);
+            np2k_set32(h20d + 20u, s1_max);
+            np2k_set32(h20d + 24u, s1_last);
+            np2k_set32(h20d + 28u, f1_min);
+            np2k_set32(h20d + 32u, f1_max);
+            np2k_set32(h20d + 36u, f1_last);
+            for (k = 0u; k < 2u; k++) {
                 v = 0u;
                 (void)np2k_ld32(0xA03757080ull + 4ull * (uint64_t)k, &v);
-                np2k_set32(h20d + 16u + 4u * k, v);
+                np2k_set32(h20d + 40u + 4u * k, v);
             }
             for (k = 0u; k < 4u; k++) {
                 v = 0u;

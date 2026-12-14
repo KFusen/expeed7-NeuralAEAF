@@ -398,6 +398,16 @@ typedef struct z8p_np2k_live {
     uint32_t h1_d2_on_hits;      /* H1 frames with D[2]+0x44 != 0            */
     uint32_t h1_d2_mask80_hits;  /* those with mask & 0x80 (IPU-760) set     */
     uint32_t h1_pad78;           /* reserved, always 0                       */
+    /* 04.79 clean-merge-af hardware latency profiling (appended so every
+     * previously asserted live offset is unchanged).  All deltas are
+     * zero-division 32-bit low CNTPCT ticks (24 MHz on real Z8). */
+    uint32_t h1_start_cv_lo;     /* H1 People launch low tick | 1u, else 0   */
+    uint32_t s1_dt_min;          /* H1 -> Hook #13 Stage-1 completion min    */
+    uint32_t s1_dt_max;          /* H1 -> Hook #13 Stage-1 completion max    */
+    uint32_t s1_dt_last;         /* H1 -> Hook #13 Stage-1 completion last   */
+    uint32_t f1_dt_min;          /* H1 -> H2 0x1F completion min             */
+    uint32_t f1_dt_max;          /* H1 -> H2 0x1F completion max             */
+    uint32_t f1_dt_last;         /* H1 -> H2 0x1F completion last            */
 } z8p_np2k_live_t;
 
 _Static_assert(sizeof(z8p_np2k_live_t) <= Z8P_NP2K_LIVE_BYTES,

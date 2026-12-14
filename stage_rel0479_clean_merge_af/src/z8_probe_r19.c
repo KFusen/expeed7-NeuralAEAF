@@ -687,11 +687,13 @@ int32_t z8p_r19_err_coast(int32_t raw_err, uint64_t g)
         if (raw_err > st->max_err) st->max_err = raw_err;
     }
 
-    /* 04.64.00 Fix #4: People burst must never freeze two frames.  During a
-     * 20 fps People burst a 2-frame hold is 100 ms of stale error, so class 1
-     * takes raw_err straight through.  Bird / Animal / every other class keep
-     * the exact proven occlusion-coast decision below. */
-    if (z8p_r20_vis_class(c) == 1u) {
+    /* 04.64.00 Fix #4 + 04.79.00: People burst must never freeze two frames.
+     * During a 20 fps People burst a 2-frame hold is 100 ms of stale error,
+     * so class 1 OR any People-mode (mode_2c94 == 2) frame takes raw_err
+     * straight through.  C 4.78 proved Nikon's active 3D/correlation tracker
+     * uses cls != 1 in People mode (453 times).  Bird / Animal / every other
+     * mode or uninitialised state keep the exact proven coast decision. */
+    if (z8p_r20_vis_class(c) == 1u || c->np2k_dual.mode_2c94 == 2u) {
         if (st->run > 0u) st->releases++;
         st->run = 0u;
         st->prev_err = raw_err;

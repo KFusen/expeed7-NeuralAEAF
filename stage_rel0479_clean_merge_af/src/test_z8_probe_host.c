@@ -8352,7 +8352,8 @@ static void test_rel0471_skelmaster_60hz(void)
           "0473 People native-eye always yields x=%u tk=%u",
           np2k_get16(rec + 0x74u), live->skm.ppl_master_takeover);
 
-    /* mode==1 idle-bg bridge when mode_2c94==2; rejected when mode_2c94==5!
+    /* 04.79: mode==1/2 active tracker records are NEVER bridged; only mode==0
+     * idle-bg may bridge, with exact pose.ex/pose.ey and zero velocity lead.
      * 04.77: this is a real drop 38.4 ms after the live Case 1 yield. */
     z8p_test_cv += 2400000ull;
     r = np2k_new_result(0x100000u, 1u, ++seq);
@@ -8360,8 +8361,20 @@ static void test_rel0471_skelmaster_60hz(void)
     put32le(r + 0x10u + 0x14u, 6u);
     put32le(r + 0x10u + 0x18u, 0u);
     np2k_h2_boxes(bb, 2u);
-    CHECK(z8p_np2k_people_fuse(c, r) == 1 && live->skm.ppl_bridge_m1 == 1u,
-          "0471 People mode==1 bridge");
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 &&
+          live->skm.ppl_bridge_m1 == 0u,
+          "0479 People mode==1 bridge rejected m1=%u",
+          live->skm.ppl_bridge_m1);
+    r = np2k_new_result(0x100000u, 0u, ++seq);
+    put32le(r + 0x10u + 0x10u, 7u);
+    put32le(r + 0x10u + 0x14u, 6u);
+    put32le(r + 0x10u + 0x18u, 0u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
+          live->skm.ppl_vel_lead == 0u &&
+          np2k_get16(r + 0x10u + 0x74u) == z8p_np2k_map_x(216u) &&
+          np2k_get16(r + 0x10u + 0x76u) == z8p_np2k_map_y(128u),
+          "0479 People mode==0 bridge exact no-lead lead=%u",
+          live->skm.ppl_vel_lead);
     c->np2k_dual.mode_2c94 = 5u;
     r = np2k_new_result(0x100000u, 1u, ++seq);
     put32le(r + 0x10u + 0x10u, 7u);
@@ -8371,7 +8384,7 @@ static void test_rel0471_skelmaster_60hz(void)
     /* 4. Cold tree-trunk peek-out after >1.0 s idle! */
     c->np2k_dual.mode_2c94 = 2u;
     live->saved_ppl_cv = z8p_test_cv - 120000000ull; /* 1.92 s stale */
-    r = np2k_new_result(0x100000u, 1u, ++seq);
+    r = np2k_new_result(0x100000u, 0u, ++seq);
     put32le(r + 0x10u + 0x10u, 7u);
     put32le(r + 0x10u + 0x14u, 6u);
     bb[0].x = 50u; bb[0].y = 100u; bb[0].score = 520u; bb[0].cls = 0u; /* opposite side of trunk! */
@@ -8722,13 +8735,14 @@ static void test_rel0472_tree_upstream(void)
     z8p_test_cv += 3000000ull; /* +48 ms @ 62.5 MHz */
 
     /* 7. Downstream fix: cold-boot no-template + result[8]==0 + rec[8]==1
-     *    (Nikon dropped subject behind tree!) + mode==2 People routing!
+     *    (Nikon dropped subject behind tree!) + mode==0 idle-bg routing!
+     *    04.79: mode 1/2 records are never overwritten by the bridge.
      *    04.73: rec+0x0C is clean state=1 (not 0/3), r[9..10]==0 (single rec0),
      *    and trailing 2 status bytes of P4/P3 are cleared! */
     live->saved_ppl_has_tmpl = 0u;
     live->saved_ppl_valid = 0u;
     live->saved_ppl_cold_run = 0u;
-    r = np2k_new_result(0x100000u, 2u, ++seq);
+    r = np2k_new_result(0x100000u, 0u, ++seq);
     rec = r + 0x10u;
     r[8] = 0u;                        /* Nikon: no subject copied! */
     r[9] = 1u; r[10] = 1u;            /* stale dirty rec1/rec2!    */
@@ -8742,18 +8756,22 @@ static void test_rel0472_tree_upstream(void)
     bb[0].x = 233u; bb[0].y = 94u;  bb[0].w = 9u;  bb[0].h = 9u;  bb[0].score = 443u; bb[0].cls = 1u;
     bb[1].x = 235u; bb[1].y = 100u; bb[1].w = 41u; bb[1].h = 37u; bb[1].score = 518u; bb[1].cls = 9u;
     np2k_h2_boxes(bb, 2u);
-    z8p_result_hook(r, 0);
-    CHECK(r[8] == 1u && r[9] == 0u && r[10] == 0u &&
+    {
+        int pfr = z8p_np2k_people_fuse(c, r);
+        CHECK(pfr == 1 && r[8] == 1u && r[9] == 0u && r[10] == 0u &&
           rec[8] == 0u && np2k_get32(rec + 0x0Cu) == 1u &&
           np2k_get32(rec + 0x10u) == 2u && np2k_get32(rec + 0x14u) == 1u &&
           np2k_get32(rec + 0x18u) == 1u &&
           np2k_get16(rec + 0x74u) == z8p_np2k_map_x(233u) &&
           np2k_get16(rec + 0x80u) == 0u &&
-          np2k_get16(rec + 0x60u) == z8p_np2k_map_x(233u) &&
+          np2k_get16(rec + 0x74u + 0x0Au) == 0u &&
+          np2k_get16(rec + 0x24u + 0x14u * 3u + 0x0Au) == 1u &&
+          live->skm.ppl_vel_lead == 0u &&
           live->fuse.bird_calls == 0u && live->skm.ppl_cold_peek == 1u,
-          "0473 mode==2 People clean-rec0 state=%u r9=%u p4f2=%u cp=%u",
+          "0479 mode0 People clean-rec0 state=%u r9=%u p4f2=%u cp=%u",
           np2k_get32(rec + 0x0Cu), r[9], np2k_get16(rec + 0x80u),
           live->skm.ppl_cold_peek);
+    }
 
     /* 8. UPIN + UP73 blocks serialize cleanly with valid CRC32. */
     CHECK(z8p_np2k_build(fbuf, z8p_test_dma + Z8P_NP2K_STATE_OFF) == Z8P_NP2K_FILE_BYTES &&
@@ -8969,88 +8987,109 @@ static void test_rel0477_h20_fast_lock(void)
     c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
     live = z8p_np2k_live();
 
-    /* ---- A. Hook #13 z8p_s2_should_skip exact gate ------------------ */
+    /* ---- A. Hook #13 04.79: ALWAYS keeps native Stage-2 fine eyes --- */
     np2k_init_h2_frame(0x713u, 1u, 0u);
     put32le(bkt + 0x140u, 1u);          /* cnt0 = 1 */
-    put32le(bkt + 0x08u, 400u);         /* fw = 400 (400*12 >= 1920) */
+    put32le(bkt + 0x08u, 400u);         /* fw = 400 */
     np2k_put16(fc + 0x28C0u, 1920u);    /* img_w = 1920 */
     live->magic = Z8P_NP2K_LIVE_MAGIC;
     live->up_eye_streak = 2u;
     live->up_eye_cv = z8p_test_cv;
-    live->up_s2_skipped_flag = 0u;
+    live->up_s2_skipped_flag = 1u;
     live->hz60.h1_ppl_60hz_skips = 0u;
     live->hz60.h1_ppl_60hz_bail = 0u;
     live->hz60.h1_ppl_60hz_elig = 0u;
-    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 1u &&
-          live->up_s2_skipped_flag == 1u &&
-          live->hz60.h1_ppl_60hz_skips == 1u &&
-          live->hz60.h1_ppl_60hz_elig == 1u,
-          "0474 H13 medium face skip=%u flag=%u",
-          live->up_s2_skipped_flag, live->hz60.h1_ppl_60hz_skips);
+    live->h1_start_cv_lo = 0u;
+    live->s1_dt_min = 0u; live->s1_dt_max = 0u; live->s1_dt_last = 0u;
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->up_s2_skipped_flag == 0u &&
+          live->hz60.h1_ppl_60hz_skips == 0u &&
+          live->hz60.h1_ppl_60hz_bail == 1u &&
+          live->hz60.h1_ppl_60hz_elig == 1u &&
+          live->native_case1_cv == z8p_test_cv,
+          "0479 H13 medium face never skips flag=%u skips=%u bail=%u",
+          live->up_s2_skipped_flag, live->hz60.h1_ppl_60hz_skips,
+          live->hz60.h1_ppl_60hz_bail);
 
-    /* Distant tiny face: fw*12 < img_w must keep stock Stage 2. */
+    /* Distant tiny face also never skips now (bail still increments). */
     put32le(bkt + 0x08u, 100u);
     CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
           live->up_s2_skipped_flag == 0u &&
-          live->hz60.h1_ppl_60hz_bail == 1u,
-          "0474 H13 distant tiny face keeps stock");
+          live->hz60.h1_ppl_60hz_bail == 2u,
+          "0479 H13 distant tiny face never skips");
     put32le(bkt + 0x08u, 400u);
 
-    /* Unsteady eye lock (< 2) keeps stock Stage 2. */
+    /* Unsteady eye lock (< 2) also never skips. */
     live->up_eye_streak = 1u;
     CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
-          live->up_s2_skipped_flag == 0u,
-          "0474 H13 streak<2 keeps stock");
+          live->up_s2_skipped_flag == 0u &&
+          live->hz60.h1_ppl_60hz_bail == 3u,
+          "0479 H13 streak<2 never skips");
     live->up_eye_streak = 2u;
 
-    /* Bird / Animal never skip. */
+    /* Bird / Animal never skip and do not touch People counters. */
     c->np2k_dual.mode_2c94 = 5u;
-    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u, "0474 H13 Bird never skips");
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u,
+          "0474 H13 Bird never skips");
     c->np2k_dual.mode_2c94 = 1u;
-    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u, "0474 H13 Animal never skips");
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u,
+          "0474 H13 Animal never skips");
     c->np2k_dual.mode_2c94 = 2u;
-    /* Wrong frame_ctx keeps stock Stage 2. */
-    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA + 0x100ull) == 0u,
+    CHECK(live->hz60.h1_ppl_60hz_bail == 3u &&
+          live->hz60.h1_ppl_60hz_elig == 3u,
+          "0479 H13 Bird/Animal leave People counters alone");
+    /* Wrong frame_ctx keeps native Stage 2 and does not stamp native cv. */
+    live->native_case1_cv = 0ull;
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA + 0x100ull) == 0u &&
+          live->native_case1_cv == 0ull &&
+          live->hz60.h1_ppl_60hz_bail == 4u,
           "0474 H13 wrong frame_ctx keeps stock");
 
-    /* ---- A2. Hook #13 04.77 gate: calm & unpressed skip only ------- */
+    /* ---- A2. Hook #13 04.79: calm/active/motion all keep Stage 2 ---- */
     np2k_init_h2_frame(0x713u, 1u, 0u);
     put32le(bkt + 0x140u, 1u);
-    put32le(bkt + 0x08u, 400u);         /* fw: 400*16 >= 1920 */
+    put32le(bkt + 0x08u, 400u);
     np2k_put16(fc + 0x28C0u, 1920u);
     live->magic = Z8P_NP2K_LIVE_MAGIC;
     live->up_eye_streak = 2u;
     live->up_eye_cv = z8p_test_cv;
     live->up_vel_vx = 0; live->up_vel_vy = 0;
     live->up_vel_sx = 0u; live->up_vel_sy = 0u;
-    live->hz60.shoot_mode_last = 0x200u;   /* unpressed LiveView */
-    live->hz60.sched_cfg_last = 0u;        /* not VSync-locked */
-    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 1u &&
-          live->up_s2_skipped_flag == 1u,
-          "0477 H13 calm unpressed skips Stage 2");
-    /* Active half/full-press: native sub-pixel Stage 2 MUST run! */
+    live->hz60.shoot_mode_last = 0x200u;
+    live->hz60.sched_cfg_last = 0u;
+    live->hz60.h1_ppl_60hz_bail = 0u;
+    live->up_s2_skipped_flag = 1u;
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->up_s2_skipped_flag == 0u &&
+          live->hz60.h1_ppl_60hz_bail == 1u &&
+          live->hz60.h1_ppl_60hz_skips == 0u,
+          "0479 H13 calm unpressed still runs native Stage 2");
     live->hz60.shoot_mode_last = 0x20Du;
     CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
-          live->up_s2_skipped_flag == 0u,
+          live->up_s2_skipped_flag == 0u &&
+          live->hz60.h1_ppl_60hz_bail == 2u,
           "0477 H13 half/full-press 0x20d keeps native Stage 2");
     live->hz60.shoot_mode_last = 0x200u;
     live->hz60.sched_cfg_last = 0x0101u;
     CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
-          live->up_s2_skipped_flag == 0u,
+          live->up_s2_skipped_flag == 0u &&
+          live->hz60.h1_ppl_60hz_bail == 3u,
           "0477 H13 sched 0x0101 keeps native Stage 2");
-    /* Fast motion >= 32 Q4 px/frame keeps native Stage 2. */
     live->hz60.sched_cfg_last = 0u;
     live->up_vel_vx = 32; live->up_vel_sx = 2u;
     CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
-          live->up_s2_skipped_flag == 0u,
+          live->up_s2_skipped_flag == 0u &&
+          live->hz60.h1_ppl_60hz_bail == 4u,
           "0477 H13 fast motion >=32 keeps native Stage 2");
     live->up_vel_vx = 31;
-    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 1u,
-          "0477 H13 calm motion <32 skips Stage 2");
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->up_s2_skipped_flag == 0u &&
+          live->hz60.h1_ppl_60hz_bail == 5u,
+          "0479 H13 calm motion <32 also keeps native Stage 2");
     live->up_vel_vx = 0; live->up_vel_sy = 0u;
-    /* Face < 6.25% width keeps stock Stage 2. */
     put32le(bkt + 0x08u, 90u);
-    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u,
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->hz60.h1_ppl_60hz_bail == 6u,
           "0477 H13 tiny face keeps stock");
     put32le(bkt + 0x08u, 400u);
 
@@ -9389,18 +9428,18 @@ static void test_rel0477_h20_fast_lock(void)
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->up_eye_streak == 2u && live->up_eye_cv == z8p_test_cv,
           "0474 UPIN eye+elbow Tier1 streak2=%u", live->up_eye_streak);
-    /* Integrated Hook #13: the just-updated corroborated eye lock + medium
-     * face now skips Stage 2, with the exact frame_ctx and img_w guard. */
+    /* Integrated Hook #13 04.79: the just-updated corroborated eye lock +
+     * medium face still keeps native Stage 2 (never skips). */
     put32le(bkt + 0x140u, 1u);
     put32le(bkt + 0x08u, 400u);
     np2k_put16(fc + 0x28C0u, 1920u);
-    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 1u &&
-          live->up_s2_skipped_flag == 1u,
-          "0474 H13 integrated skip on steady eye lock");
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->up_s2_skipped_flag == 0u &&
+          live->native_case1_cv == z8p_test_cv,
+          "0479 H13 integrated never skips on steady eye lock");
 
     /* Regression check: up_eye_streak MUST also increment during NATIVE_LOCK
-     * (normal every-frame Nikon IPU-700 cnt0 == 1) so Hook #13 activates on
-     * steady normal portraits without needing a Nikon miss frame first! */
+     * (normal every-frame Nikon IPU-700 cnt0 == 1). */
     z8p_np2k_reset(c);
     c->np2k_dual.mode_2c94 = 2u;
     c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
@@ -9428,8 +9467,9 @@ static void test_rel0477_h20_fast_lock(void)
     np2k_put16(fc + 0x28C0u, 1920u);
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->up_eye_streak == 2u && live->up_eye_cv == z8p_test_cv &&
-          z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 1u,
-          "0474 NATIVE_LOCK streak2=%u triggers H13", live->up_eye_streak);
+          z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->up_s2_skipped_flag == 0u,
+          "0479 NATIVE_LOCK streak2=%u never skips H13", live->up_eye_streak);
 
     /* Tier 1b: a single tree-peek eye needs 2 consecutive frames (<=32 px). */
     z8p_np2k_reset(c);
@@ -9587,7 +9627,7 @@ static void test_rel0477_h20_fast_lock(void)
           np2k_get16(rec + 0x74u), np2k_get16(rec + 0x76u),
           np2k_get16(rec + 0x60u), np2k_get16(rec + 0x64u));
 
-    /* ---- D2. FUS1 Case 2 stale P1/P3 ghost elimination (mode 1) ------ */
+    /* ---- D2. FUS1 Case 2 stale P1/P3 ghost elimination (mode 0) ------ */
     z8p_np2k_reset(c);
     c->np2k_dual.mode_2c94 = 2u;
     c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
@@ -9605,7 +9645,7 @@ static void test_rel0477_h20_fast_lock(void)
     np2k_part(live->saved_ppl_rec, 3u, 4200u, 2800u, 60u, 60u, 800u, 0u);
     np2k_part(live->saved_ppl_rec, 4u, 4210u, 2810u, 50u, 50u, 700u, 0u);
 
-    /* mode == 1, tier == 3: only P0 may be re-armed.  The old frozen P1,
+    /* mode == 0, tier == 3: only P0 may be re-armed.  The old frozen P1,
      * P3 and P4 must all carry flag == 1 (inactive), never ghost coords. */
     memset(bb, 0, sizeof(bb));
     bb[0].x = 150u; bb[0].y = 150u; bb[0].w = 24u; bb[0].h = 24u;
@@ -9613,7 +9653,7 @@ static void test_rel0477_h20_fast_lock(void)
     bb[1].x = 210u; bb[1].y = 150u; bb[1].w = 24u; bb[1].h = 24u;
     bb[1].score = 259u; bb[1].cls = 6u;
     np2k_h2_boxes(bb, 2u);
-    r = np2k_new_result(0x100000u, 1u, ++seq);
+    r = np2k_new_result(0x100000u, 0u, ++seq);
     rec = r + 0x10u;
     put32le(rec + 0x10u, 7u);
     put32le(rec + 0x14u, 6u);
@@ -9624,21 +9664,22 @@ static void test_rel0477_h20_fast_lock(void)
           np2k_get16(rec + 0x24u + 0x14u * 3u + 0x0Au) == 1u &&
           np2k_get16(rec + 0x24u + 0x14u * 4u + 0x0Au) == 1u &&
           np2k_get16(rec + 0x24u + 0x0Au) == 0u &&
-          np2k_get16(rec + 0x24u + 0x14u * 4u + 0x0Au) == 1u,
-          "0477 FUS1 Case2 mode1 T3 stale P1/P3/P4 flags=%u/%u/%u",
+          live->skm.ppl_vel_lead == 0u,
+          "0479 FUS1 Case2 mode0 T3 stale P1/P3/P4 flags=%u/%u/%u",
           np2k_get16(rec + 0x24u + 0x14u * 1u + 0x0Au),
           np2k_get16(rec + 0x24u + 0x14u * 3u + 0x0Au),
           np2k_get16(rec + 0x24u + 0x14u * 4u + 0x0Au));
 
-    /* mode == 1, tier == 2: P3 is freshly mirrored onto the new P4 eye while
-     * the old P1 torso/body stays deactivated (flag == 1). */
+    /* mode == 0, tier == 2: P4 is freshly written at the exact pose eye,
+     * the old P1/P3 stay deactivated (mode 0 never mirrors P3), and the
+     * velocity lead stays 0. */
     memset(bb, 0, sizeof(bb));
     bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u;
     bb[0].score = 250u; bb[0].cls = 9u;
     bb[1].x = 200u; bb[1].y = 100u; bb[1].w = 10u; bb[1].h = 8u;
     bb[1].score = 230u; bb[1].cls = 2u;
     np2k_h2_boxes(bb, 2u);
-    r = np2k_new_result(0x100000u, 1u, ++seq);
+    r = np2k_new_result(0x100000u, 0u, ++seq);
     rec = r + 0x10u;
     put32le(rec + 0x10u, 7u);
     put32le(rec + 0x14u, 6u);
@@ -9646,14 +9687,16 @@ static void test_rel0477_h20_fast_lock(void)
     put32le(rec + 0x1Cu, 800u);
     CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
           np2k_get16(rec + 0x24u + 0x14u * 1u + 0x0Au) == 1u &&
-          np2k_get16(rec + 0x24u + 0x14u * 3u + 0x0Au) == 0u &&
-          np2k_get16(rec + 0x60u) == np2k_get16(rec + 0x74u) &&
-          np2k_get16(rec + 0x62u) == np2k_get16(rec + 0x76u) &&
-          np2k_get16(rec + 0x74u + 0x0Au) == 0u,
-          "0477 FUS1 Case2 mode1 T2 fresh P3=%u,%u P4=%u,%u P1flag=%u",
-          np2k_get16(rec + 0x60u), np2k_get16(rec + 0x62u),
+          np2k_get16(rec + 0x24u + 0x14u * 3u + 0x0Au) == 1u &&
+          np2k_get16(rec + 0x74u + 0x0Au) == 0u &&
+          live->skm.ppl_vel_lead == 0u &&
+          np2k_get16(rec + 0x74u) == z8p_np2k_map_x(200u) &&
+          np2k_get16(rec + 0x76u) == z8p_np2k_map_y(97u),
+          "0479 FUS1 Case2 mode0 T2 fresh P4=%u,%u P0=%u,%u P1/P3 flag=%u/%u",
           np2k_get16(rec + 0x74u), np2k_get16(rec + 0x76u),
-          np2k_get16(rec + 0x24u + 0x14u * 1u + 0x0Au));
+          np2k_get16(rec + 0x24u), np2k_get16(rec + 0x26u),
+          np2k_get16(rec + 0x24u + 0x14u * 1u + 0x0Au),
+          np2k_get16(rec + 0x24u + 0x14u * 3u + 0x0Au));
 
     /* ---- D3. 04.77 FUS1 active-frame guard / 65 ms / non-People ---- */
     {
@@ -9685,7 +9728,7 @@ static void test_rel0477_h20_fast_lock(void)
         m10 = live->skm.ppl_bridge_m1;
         z8p_test_cv += 500000ull; /* +8 ms @ 62.5 MHz */
         np2k_h2_boxes(bb, 2u);
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
@@ -9701,7 +9744,7 @@ static void test_rel0477_h20_fast_lock(void)
         /* native_case1_cv and ipu760_last_cv guards behave identically. */
         live->last_case1_live_cv = 0ull;
         live->native_case1_cv = z8p_test_cv;
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
@@ -9711,7 +9754,7 @@ static void test_rel0477_h20_fast_lock(void)
               "0477 FUS1 native_case1 guard returns 0");
         live->native_case1_cv = 0ull;
         live->ipu760_last_cv = z8p_test_cv;
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
@@ -9721,19 +9764,20 @@ static void test_rel0477_h20_fast_lock(void)
               "0477 FUS1 ipu760 guard returns 0");
 
         /* True drop: all live stamps > 35 ms old + fresh (< 65 ms) 0x1F
-         * pose -> Case 2 bridges cleanly. */
+         * pose -> Case 2 bridges cleanly on mode 0 (never mode 1/2). */
         live->last_case1_live_cv = z8p_test_cv - 2500000ull; /* 40 ms */
         live->native_case1_cv = z8p_test_cv - 2500000ull;
         live->ipu760_last_cv = z8p_test_cv - 2500000ull;
         z8p_test_cv += 1050000ull;
         np2k_h2_boxes(bb, 2u);
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
         CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
               live->fuse.ppl_bridge_drop == br0 + 1u &&
-              live->skm.ppl_bridge_m1 == m10 + 1u && r[8] == 1u,
+              live->skm.ppl_bridge_m1 == m10 &&
+              live->skm.ppl_vel_lead == 0u && r[8] == 1u,
               "0477 FUS1 true drop bridges drop=%u",
               live->fuse.ppl_bridge_drop - br0);
 
@@ -9749,7 +9793,7 @@ static void test_rel0477_h20_fast_lock(void)
         live->saved_ppl_cv = z8p_test_cv;
         st0 = live->skm.ppl_rej_stale;
         rg0 = live->fuse.ppl_reject_gate;
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
@@ -9821,7 +9865,7 @@ static void test_rel0477_h20_fast_lock(void)
         bb[1].x = 202u; bb[1].y = 104u; bb[1].w = 20u; bb[1].h = 20u;
         bb[1].score = 300u; bb[1].cls = 5u;
         np2k_h2_boxes(bb, 2u);
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
@@ -9829,12 +9873,13 @@ static void test_rel0477_h20_fast_lock(void)
               "0477 FUS1 eye+level-shoulder rejected");
         bb[1].y = 140u;
         np2k_h2_boxes(bb, 2u);
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
-        CHECK(z8p_np2k_people_fuse(c, r) == 1,
-              "0477 FUS1 eye+below-shoulder accepted");
+        CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
+              live->skm.ppl_vel_lead == 0u,
+              "0479 FUS1 eye+below-shoulder accepted exact no-lead");
     }
 
     /* ---- E. SP74 + PD74 build/serialize/CRC32 ----------------------- */
@@ -10273,7 +10318,7 @@ static void test_rel0477_h20_fixes(void)
         /* Same-frame idle-bg sub-pass must return 0 (no bridge hijack). */
         br0 = live->fuse.ppl_bridge_drop;
         m10 = live->skm.ppl_bridge_m1;
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
@@ -10291,17 +10336,18 @@ static void test_rel0477_h20_fixes(void)
         live->saved_ppl_cv = z8p_test_cv;
         live->saved_ppl_bridge_run = 0u;
         np2k_h2_boxes(bb, 2u);
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
         CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
               live->fuse.ppl_bridge_drop == br0 + 1u &&
-              live->skm.ppl_bridge_m1 == m10 + 1u,
-              "0477 FUS1 non-H20 true drop bridges");
+              live->skm.ppl_bridge_m1 == m10 &&
+              live->skm.ppl_vel_lead == 0u,
+              "0477 FUS1 non-H20 true drop bridges exact no-lead");
 
-        /* H20 full-press: the shoot_mode >= 0x20b early return is removed,
-         * so a genuine drop with zero recent active stamps still bridges. */
+        /* H20 full-press: a genuine mode-0 drop with zero recent active
+         * stamps still bridges (never mode 1/2). */
         live->hz60.shoot_mode_last = 0x20Du;
         z8p_test_cv += 1050000ull;
         live->last_case1_live_cv = 0ull;
@@ -10311,7 +10357,7 @@ static void test_rel0477_h20_fixes(void)
         live->saved_ppl_cv = z8p_test_cv;
         live->saved_ppl_bridge_run = 0u;
         np2k_h2_boxes(bb, 2u);
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
@@ -10319,9 +10365,10 @@ static void test_rel0477_h20_fixes(void)
         m10 = live->skm.ppl_bridge_m1;
         CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
               live->fuse.ppl_bridge_drop == br0 + 1u &&
-              live->skm.ppl_bridge_m1 == m10 + 1u &&
+              live->skm.ppl_bridge_m1 == m10 &&
+              live->skm.ppl_vel_lead == 0u &&
               np2k_get32(r + 0x10u + 0x14u) == 1u,
-              "0478 FUS1 H20 Case2 no longer bails solely on shoot_mode");
+              "0479 FUS1 H20 mode0 Case2 no-longer bails on shoot_mode");
     }
 
     /* ---- 4. Hook #7 People stock pass-through (04.78) -------------- */
@@ -10685,27 +10732,29 @@ static void test_rel0478_people_clean_af(void)
     live->hz60.shoot_mode_last = 0x200u;
     live->up_eye_streak = 2u;
     live->up_eye_cv = z8p_test_cv;
-    live->up_s2_skipped_flag = 0u;
+    live->up_s2_skipped_flag = 1u;
     uint32_t sk0 = live->hz60.h1_ppl_60hz_skips;
     uint32_t bail0 = live->hz60.h1_ppl_60hz_bail;
-    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 1u &&
-          live->up_s2_skipped_flag == 1u &&
-          live->hz60.h1_ppl_60hz_skips == sk0 + 1u,
-          "0478 H13 Rule1 calm unpressed steady still skips");
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->up_s2_skipped_flag == 0u &&
+          live->hz60.h1_ppl_60hz_skips == sk0 &&
+          live->hz60.h1_ppl_60hz_bail == bail0 + 1u,
+          "0479 H13 calm unpressed steady never skips");
     live->up_vel_vx = 32;
     live->up_vel_sx = 2u;
     live->up_s2_skipped_flag = 0u;
     CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
           live->up_s2_skipped_flag == 0u &&
-          live->hz60.h1_ppl_60hz_bail == bail0 + 1u,
-          "0478 H13 motion >=32 Q4 px/frame still bails to stock Stage2");
+          live->hz60.h1_ppl_60hz_bail == bail0 + 2u,
+          "0478 H13 motion >=32 Q4 px/frame keeps native Stage2");
     live->up_vel_vx = 0;
     live->up_vel_sx = 0u;
     live->hz60.shoot_mode_last = 0x20Du;
     live->up_s2_skipped_flag = 0u;
     CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
-          live->up_s2_skipped_flag == 0u,
-          "0478 H13 active shoot_mode 0x20d still keeps native Stage2");
+          live->up_s2_skipped_flag == 0u &&
+          live->hz60.h1_ppl_60hz_bail == bail0 + 3u,
+          "0478 H13 active shoot_mode 0x20d keeps native Stage2");
 
     /* ---- 4. FUS1 H20 Case 2 + cls!=1 stamp + 28/65 ms guards -------- */
     z8p_np2k_reset(c);
@@ -10745,7 +10794,7 @@ static void test_rel0478_people_clean_af(void)
 
         br0 = live->fuse.ppl_bridge_drop;
         m10 = live->skm.ppl_bridge_m1;
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
@@ -10762,14 +10811,17 @@ static void test_rel0478_people_clean_af(void)
         live->saved_ppl_cv = z8p_test_cv;
         live->saved_ppl_bridge_run = 0u;
         np2k_h2_boxes(bb, 2u);
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
         CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
               live->fuse.ppl_bridge_drop == br0 + 1u &&
-              live->skm.ppl_bridge_m1 == m10 + 1u,
-              "0478 FUS1 H20 true drop bridges (no shoot_mode bail)");
+              live->skm.ppl_bridge_m1 == m10 &&
+              live->skm.ppl_vel_lead == 0u &&
+              np2k_get16(r + 0x10u + 0x74u) == z8p_np2k_map_x(233u) &&
+              np2k_get16(r + 0x10u + 0x76u) == z8p_np2k_map_y(94u),
+              "0479 FUS1 H20 mode0 true drop bridges exact no-lead");
 
         /* 65 ms freshness kept: 0x1F pose 80 ms old is rejected. */
         z8p_test_cv += 5000000ull; /* 80 ms */
@@ -10780,7 +10832,7 @@ static void test_rel0478_people_clean_af(void)
         live->saved_ppl_cv = z8p_test_cv;
         live->saved_ppl_bridge_run = 0u;
         st0 = live->skm.ppl_rej_stale;
-        r = np2k_new_result(0x100000u, 1u, ++seq);
+        r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
         put32le(r + 0x10u + 0x14u, 6u);
         put32le(r + 0x10u + 0x18u, 0u);
@@ -10878,12 +10930,18 @@ static void test_rel0478_people_clean_af(void)
     live->h1_mask_or = 0x713u;
     live->h1_d2_on_hits = 17u;
     live->h1_d2_mask80_hits = 5u;
+    live->s1_dt_min = 0x111u;
+    live->s1_dt_max = 0x222u;
+    live->s1_dt_last = 0x333u;
+    live->f1_dt_min = 0x444u;
+    live->f1_dt_max = 0x555u;
+    live->f1_dt_last = 0x666u;
     live->sp74_flags = 3u;
     for (k = 0u; k < 208u; k++) {
         live->sp74_buf2[k] = (uint8_t)(k ^ 0x5Au);
     }
     memset(g_np2k_d, 0, sizeof(g_np2k_d));
-    for (k = 0u; k < 8u; k++) {
+    for (k = 0u; k < 2u; k++) {
         put32le(g_np2k_d + 4u * k, 0xD0000000u + k);
     }
     for (k = 0u; k < 4u; k++) {
@@ -10892,7 +10950,7 @@ static void test_rel0478_people_clean_af(void)
     memset(fbuf, 0xA5, sizeof(fbuf));
     memset(z8p_test_dma + Z8P_NP2K_STATE_OFF, 0, Z8P_NP2K_STATE_BYTES);
     CHECK(z8p_np2k_build(fbuf, z8p_test_dma + Z8P_NP2K_STATE_OFF) ==
-          Z8P_NP2K_FILE_BYTES, "0478 H20D build size");
+          Z8P_NP2K_FILE_BYTES, "0479 H20D build size");
     {
         const uint32_t b2o = 0x460u + 0x30u; /* SP74 buf2 file offset */
         CHECK(np2k_get32(fbuf + 0x460u) == Z8P_NP2K_SP74_MAGIC &&
@@ -10900,27 +10958,34 @@ static void test_rel0478_people_clean_af(void)
               np2k_get32(fbuf + b2o + 148u) == 0x713u &&
               np2k_get32(fbuf + b2o + 152u) == 17u &&
               np2k_get32(fbuf + b2o + 156u) == 5u,
-              "0478 H20D header magic=0x%08x tele=%u/%u/%u",
+              "0479 H20D header magic=0x%08x tele=%u/%u/%u",
               np2k_get32(fbuf + b2o + 144u),
               np2k_get32(fbuf + b2o + 148u),
               np2k_get32(fbuf + b2o + 152u),
               np2k_get32(fbuf + b2o + 156u));
         CHECK(memcmp(fbuf + b2o, live->sp74_buf2, 144u) == 0,
-              "0478 H20D preserves SP74 buf2[0..143]");
+              "0479 H20D preserves SP74 buf2[0..143]");
+        CHECK(np2k_get32(fbuf + b2o + 160u) == 0x111u &&
+              np2k_get32(fbuf + b2o + 164u) == 0x222u &&
+              np2k_get32(fbuf + b2o + 168u) == 0x333u &&
+              np2k_get32(fbuf + b2o + 172u) == 0x444u &&
+              np2k_get32(fbuf + b2o + 176u) == 0x555u &&
+              np2k_get32(fbuf + b2o + 180u) == 0x666u,
+              "0479 H20D serializes s1/f1 dt min/max/last");
         {
             uint32_t ok = 1u;
-            for (k = 0u; k < 8u; k++) {
-                if (np2k_get32(fbuf + b2o + 160u + 4u * k) !=
+            for (k = 0u; k < 2u; k++) {
+                if (np2k_get32(fbuf + b2o + 184u + 4u * k) !=
                     0xD0000000u + k) ok = 0u;
             }
             for (k = 0u; k < 4u; k++) {
                 if (np2k_get32(fbuf + b2o + 192u + 4u * k) !=
                     0xD2000000u + k) ok = 0u;
             }
-            CHECK(ok != 0u, "0478 H20D guarded D[0]/D[2] reads");
+            CHECK(ok != 0u, "0479 H20D guarded D[0]/D[2] reads");
         }
         CHECK(np2k_get32(fbuf + 0x7FCu) == z8p_crc32(fbuf, 0x7FCu),
-              "0478 H20D CRC32");
+              "0479 H20D CRC32");
     }
     /* Live state not ready: H20D still written with zero telemetry and the
      * guarded D reads never fault. */
@@ -10932,12 +10997,370 @@ static void test_rel0478_people_clean_af(void)
           np2k_get32(fbuf + 0x460u + 0x30u + 144u) == Z8P_NP2K_H20D_MAGIC &&
           np2k_get32(fbuf + 0x460u + 0x30u + 148u) == 0u &&
           np2k_get32(fbuf + 0x460u + 0x30u + 152u) == 0u &&
-          np2k_get32(fbuf + 0x460u + 0x30u + 156u) == 0u,
-          "0478 H20D live-not-ready zero telemetry");
+          np2k_get32(fbuf + 0x460u + 0x30u + 156u) == 0u &&
+          np2k_get32(fbuf + 0x460u + 0x30u + 160u) == 0u &&
+          np2k_get32(fbuf + 0x460u + 0x30u + 164u) == 0u &&
+          np2k_get32(fbuf + 0x460u + 0x30u + 168u) == 0u &&
+          np2k_get32(fbuf + 0x460u + 0x30u + 172u) == 0u &&
+          np2k_get32(fbuf + 0x460u + 0x30u + 176u) == 0u &&
+          np2k_get32(fbuf + 0x460u + 0x30u + 180u) == 0u,
+          "0479 H20D live-not-ready zero telemetry");
 
     printf("R0478 people-clean-af PASS H4/H7/H9 People-stock-bypass, "
            "H1-continuous-0x1F+telemetry, H13-rule2-removed, "
            "FUS1-H20-bridge+guards, H20D/MAX_WRITES=30\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* 04.79.00 clean-merge-af: Hook #8 People-mode unconditional bypass,  */
+/* H2 skip[2]=1 Animal-merger protection, FUS1 Case 2 mode0-only exact */
+/* no-lead bridge, Hook #13 never-skip + Stage-1/0x1F latency H20D.    */
+/* ------------------------------------------------------------------ */
+static void test_rel0479_clean_merge_af(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_live_t *live;
+    uint8_t *fc = g_np2k_ctx2;
+    uint8_t *bkt = fc + 0x60u;
+    uint8_t *a = g_np2k_arena;
+    uint8_t *r, *rec;
+    np2k_tbox_t bb[6];
+    uint8_t fbuf[Z8P_NP2K_FILE_BYTES];
+    uint64_t h2_va = Z8P_NP2K_CTX_STATE_VA + 0x29A8ull;
+    uint32_t seq = 1300u;
+    uint32_t k, holds0;
+
+    /* ---- 1. Hook #8 bypass on mode_2c94==2 regardless of vis class -- */
+    {
+        uint8_t g[0x80];
+        uint64_t gva;
+        int32_t rr;
+        memset(z8p_test_control, 0, 16384u);
+        memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+        b2_setup();
+        z8p_r19_reset(c);
+        memset(g, 0, sizeof(g));
+        gva = (uint64_t)(uintptr_t)g;
+        put32le(g + 0x5Cu, 0x8000u);
+        z8p_r19_vis_gear_db(c, 56u, 100u);
+
+        /* People mode + vis_class 0: raw_err passes straight through. */
+        c->np2k_dual.mode_2c94 = 2u;
+        z8p_r20_vis_box(c, 500u, 300u, 0u);
+        (void)z8p_r19_err_coast(1000, gva);
+        holds0 = c->r19.coast.holds;
+        rr = z8p_r19_err_coast(1000 + 0x3001, gva);
+        CHECK(rr == 1000 + 0x3001 && c->r19.coast.holds == holds0,
+              "0479 H8 People mode2 cls0 bypass r=%d holds=%u", rr,
+              c->r19.coast.holds);
+
+        /* People mode + vis_class 2: still raw_err straight through. */
+        z8p_r19_reset(c);
+        c->np2k_dual.mode_2c94 = 2u;
+        z8p_r20_vis_box(c, 500u, 300u, 2u);
+        z8p_r19_vis_gear_db(c, 56u, 100u);
+        (void)z8p_r19_err_coast(1000, gva);
+        holds0 = c->r19.coast.holds;
+        rr = z8p_r19_err_coast(1000 + 0x3001, gva);
+        CHECK(rr == 1000 + 0x3001 && c->r19.coast.holds == holds0,
+              "0479 H8 People mode2 cls2 bypass r=%d holds=%u", rr,
+              c->r19.coast.holds);
+
+        /* Bird mode 5 + vis_class 2: exact two-frame coast preserved. */
+        z8p_r19_reset(c);
+        c->np2k_dual.mode_2c94 = 5u;
+        z8p_r20_vis_box(c, 500u, 300u, 2u);
+        z8p_r19_vis_gear_db(c, 56u, 100u);
+        (void)z8p_r19_err_coast(1000, gva);
+        rr = z8p_r19_err_coast(1000 + 0x3001, gva);
+        CHECK(rr == 1000 && c->r19.coast.holds == 1u,
+              "0479 H8 Bird mode5 cls2 still coasts r=%d holds=%u", rr,
+              c->r19.coast.holds);
+    }
+
+    /* ---- 2. H2 writes frame_ctx+0x2732 = 1 unconditionally ---------- */
+    memset(z8p_test_control, 0, 16384u);
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    b2_setup();
+    np2k_setup_v2();
+    c->cntfrq = 62500000ull;
+    c->r16.lv_on = 1u;
+    z8p_test_cv = 1400000000ull;
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+
+    /* (a) Zero boxes / lpub == 0 still sets skip[2] = 1. */
+    memset(bb, 0, sizeof(bb));
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 0u, h2_va);
+    CHECK(fc[0x2732u] == 1u && fc[0x2730u] == 0u && fc[0x2734u] == 0u &&
+          fc[0x26D0u] == 1u && fc[0x26D4u] == 0u &&
+          np2k_get32(bkt + 0u * 0x148u + 0x140u) == 0u &&
+          np2k_get32(bkt + 1u * 0x148u + 0x140u) == 0u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x140u) == 0u &&
+          np2k_get32(bkt + 5u * 0x148u + 0x140u) == 0u,
+          "0479 H2 zero-box lpub0 sets skip2=%u skip0=%u skip4=%u",
+          fc[0x2732u], fc[0x2730u], fc[0x2734u]);
+
+    /* (b) Real U2 Person#2 boxes: UPIN Buckets 0/1/2 intact + skip2=1. */
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 26u; bb[0].y = 171u; bb[0].w = 23u; bb[0].h = 23u;
+    bb[0].score = 355u; bb[0].cls = 5u;
+    bb[1].x = 36u; bb[1].y = 172u; bb[1].w = 24u; bb[1].h = 23u;
+    bb[1].score = 347u; bb[1].cls = 6u;
+    bb[2].x = 43u; bb[2].y = 183u; bb[2].w = 33u; bb[2].h = 32u;
+    bb[2].score = 335u; bb[2].cls = 8u;
+    bb[3].x = 29u; bb[3].y = 168u; bb[3].w = 8u;  bb[3].h = 8u;
+    bb[3].score = 323u; bb[3].cls = 3u;
+    np2k_h2_boxes_arg(bb, 4u, h2_va);
+    CHECK(fc[0x2732u] == 1u && fc[0x2730u] == 0u && fc[0x2734u] == 0u &&
+          np2k_get32(bkt + 0u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 1u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u,
+          "0479 H2 U2 buckets 0/1/2 intact skip2=%u", fc[0x2732u]);
+
+    /* (c) done0 == 0 odd60 U1 eye+head boxes: Buckets 0/2/4/5 intact,
+     * skip[2] = 1 and skip[0]/skip[4]/done flags unaffected. */
+    np2k_init_h2_frame(0x711u, 0u, 0u);
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 233u; bb[0].y = 94u;  bb[0].w = 9u;  bb[0].h = 9u;
+    bb[0].score = 443u; bb[0].cls = 1u;
+    bb[1].x = 246u; bb[1].y = 93u;  bb[1].w = 8u;  bb[1].h = 9u;
+    bb[1].score = 326u; bb[1].cls = 0u;
+    bb[2].x = 235u; bb[2].y = 100u; bb[2].w = 41u; bb[2].h = 37u;
+    bb[2].score = 518u; bb[2].cls = 9u;
+    np2k_h2_boxes_arg(bb, 3u, h2_va);
+    CHECK(fc[0x2732u] == 1u && fc[0x2730u] == 0u && fc[0x2734u] == 0u &&
+          fc[0x26D0u] == 1u && fc[0x26D4u] == 1u &&
+          np2k_get32(bkt + 0u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 5u * 0x148u + 0x140u) == 1u,
+          "0479 H2 U1 buckets 0/2/4/5 intact skip2=%u d0=%u d4=%u",
+          fc[0x2732u], fc[0x26D0u], fc[0x26D4u]);
+
+    /* ---- 3. H1 stamp + Hook #13 always 0 + s1/f1 latency + H20D ---- */
+    memset(z8p_test_control, 0, 16384u);
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    b2_setup();
+    np2k_setup_v2();
+    c->cntfrq = 62500000ull;
+    c->r16.lv_on = 1u;
+    z8p_test_cv = 0x10000000ull;
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    np2k_put64(g_np2k_ctx + 0x000u, 0x0E19421800ull);
+    put32le(a + 0x1000u + 0x2C94u, 2u);
+    np2k_put64(fc + 0x10u, NP2K_ARENA_VA_T + 0xE00u);
+    put32le(a + 0xE04u, 0x20Du);
+    put32le(g_np2k_frame + 0x218u, 1u);
+    put32le(g_np2k_frame + 0x21Cu, 1u);
+    put32le(g_np2k_frame + 0x220u, 0u);
+    g_np2k_frame[0x224u] = 0u;
+    put32le(fc + 0x28u, 0x703u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(np2k_get32(fc + 0x28u) == 0x713u &&
+          live->h1_start_cv_lo == (((uint32_t)z8p_test_cv) | 1u),
+          "0479 H1 stamps h1_start_cv_lo=0x%x mask=0x%x",
+          live->h1_start_cv_lo, np2k_get32(fc + 0x28u));
+    /* Non-People-launch frame clears the sentinel back to 0. */
+    put32le(fc + 0x28u, 0x780u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(np2k_get32(fc + 0x28u) == 0x780u &&
+          live->h1_start_cv_lo == 0u,
+          "0479 H1 clears h1_start_cv_lo on mask0x80");
+    /* Re-stamp People launch for latency measurement. */
+    put32le(fc + 0x28u, 0x703u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(live->h1_start_cv_lo == 0x10000001u,
+          "0479 H1 re-stamp h1_start_cv_lo=0x%x", live->h1_start_cv_lo);
+
+    /* Hook #13: always returns 0, refreshes native_case1_cv, records
+     * s1_dt min/max/last via zero-division low-tick deltas. */
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    put32le(bkt + 0x140u, 1u);
+    put32le(bkt + 0x08u, 400u);
+    np2k_put16(fc + 0x28C0u, 1920u);
+    c->np2k_dual.ctx_mask = 0x713u;
+    live->up_eye_streak = 2u;
+    live->up_eye_cv = 0x10000000ull;
+    live->up_s2_skipped_flag = 1u;
+    live->hz60.shoot_mode_last = 0x200u;
+    live->hz60.sched_cfg_last = 0u;
+    live->hz60.h1_ppl_60hz_skips = 0u;
+    live->hz60.h1_ppl_60hz_bail = 0u;
+    live->s1_dt_min = 0u; live->s1_dt_max = 0u; live->s1_dt_last = 0u;
+    z8p_test_cv = 0x100003E8ull; /* low = 0x100003E8, dt = 0x3E7 */
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->up_s2_skipped_flag == 0u &&
+          live->native_case1_cv == z8p_test_cv &&
+          live->s1_dt_min == 0x3E7u && live->s1_dt_max == 0x3E7u &&
+          live->s1_dt_last == 0x3E7u &&
+          live->hz60.h1_ppl_60hz_skips == 0u &&
+          live->hz60.h1_ppl_60hz_bail == 1u,
+          "0479 H13 always0 + s1 dt=%u hit=%llu",
+          live->s1_dt_last,
+          (unsigned long long)live->native_case1_cv);
+    z8p_test_cv = 0x100005DCull; /* dt = 0x5DB */
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->s1_dt_min == 0x3E7u && live->s1_dt_max == 0x5DBu &&
+          live->s1_dt_last == 0x5DBu,
+          "0479 H13 s1 dt max update min/max/last=%u/%u/%u",
+          live->s1_dt_min, live->s1_dt_max, live->s1_dt_last);
+    z8p_test_cv = 0x10000640ull; /* dt = 0x63F */
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->s1_dt_min == 0x3E7u && live->s1_dt_max == 0x63Fu &&
+          live->s1_dt_last == 0x63Fu,
+          "0479 H13 s1 dt last min/max/last=%u/%u/%u",
+          live->s1_dt_min, live->s1_dt_max, live->s1_dt_last);
+
+    /* Native miss clears native_case1_cv while still never skipping. */
+    put32le(bkt + 0x140u, 0u);
+    put32le(bkt + 2u * 0x148u + 0x140u, 0u);
+    z8p_test_cv = 0x10000641ull;
+    CHECK(z8p_s2_should_skip(Z8P_NP2K_CTX_STATE_VA) == 0u &&
+          live->native_case1_cv == 0ull &&
+          live->up_s2_skipped_flag == 0u,
+          "0479 H13 native miss clears cv and never skips");
+
+    /* H2 0x1F completion f1_dt min/max/last (H1 stamp still 0x10000001). */
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 10u; bb[0].h = 8u;
+    bb[0].score = 500u; bb[0].cls = 0u;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    z8p_test_cv = 0x100007D0ull; /* dt = 0x7CF */
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK(fc[0x2732u] == 1u &&
+          live->f1_dt_min == 0x7CFu && live->f1_dt_max == 0x7CFu &&
+          live->f1_dt_last == 0x7CFu,
+          "0479 H2 f1 dt=%u skip2=%u", live->f1_dt_last, fc[0x2732u]);
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    z8p_test_cv = 0x10000BB8ull; /* dt = 0xBB7 */
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK(live->f1_dt_min == 0x7CFu && live->f1_dt_max == 0xBB7u &&
+          live->f1_dt_last == 0xBB7u,
+          "0479 H2 f1 dt min/max/last=%u/%u/%u",
+          live->f1_dt_min, live->f1_dt_max, live->f1_dt_last);
+
+    /* H20D serializes the live s1/f1 timing fields cleanly. */
+    memset(fbuf, 0, sizeof(fbuf));
+    memset(z8p_test_dma + Z8P_NP2K_STATE_OFF, 0, Z8P_NP2K_STATE_BYTES);
+    CHECK(z8p_np2k_build(fbuf, z8p_test_dma + Z8P_NP2K_STATE_OFF) ==
+          Z8P_NP2K_FILE_BYTES, "0479 H20D build");
+    {
+        const uint32_t b2o = 0x460u + 0x30u;
+        CHECK(np2k_get32(fbuf + b2o + 144u) == Z8P_NP2K_H20D_MAGIC &&
+              np2k_get32(fbuf + b2o + 160u) == live->s1_dt_min &&
+              np2k_get32(fbuf + b2o + 164u) == live->s1_dt_max &&
+              np2k_get32(fbuf + b2o + 168u) == live->s1_dt_last &&
+              np2k_get32(fbuf + b2o + 172u) == live->f1_dt_min &&
+              np2k_get32(fbuf + b2o + 176u) == live->f1_dt_max &&
+              np2k_get32(fbuf + b2o + 180u) == live->f1_dt_last,
+              "0479 H20D s1=%u/%u/%u f1=%u/%u/%u",
+              np2k_get32(fbuf + b2o + 160u),
+              np2k_get32(fbuf + b2o + 164u),
+              np2k_get32(fbuf + b2o + 168u),
+              np2k_get32(fbuf + b2o + 172u),
+              np2k_get32(fbuf + b2o + 176u),
+              np2k_get32(fbuf + b2o + 180u));
+    }
+
+    /* ---- 4. FUS1 Case 2 rejects mode 1/2; mode 0 exact no-lead ------ */
+    memset(z8p_test_control, 0, 16384u);
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    b2_setup();
+    np2k_setup_v2();
+    c->cntfrq = 62500000ull;
+    c->r16.lv_on = 1u;
+    z8p_test_cv = 1500000000ull;
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->saved_ppl_has_tmpl = 1u;
+    live->saved_ppl_valid = 1u;
+    live->saved_ppl_cv = z8p_test_cv;
+    live->saved_ppl_cx = (uint16_t)z8p_np2k_map_x(192u);
+    live->saved_ppl_cy = (uint16_t)z8p_np2k_map_y(128u);
+    live->saved_ppl_bridge_run = 0u;
+    live->saved_ppl_cold_run = 0u;
+    memset(live->saved_ppl_rec, 0, sizeof(live->saved_ppl_rec));
+    np2k_part(live->saved_ppl_rec, 1u, 5000u, 3000u, 400u, 300u, 800u, 0u);
+    np2k_part(live->saved_ppl_rec, 3u, 4200u, 2800u, 60u, 60u, 800u, 0u);
+    np2k_part(live->saved_ppl_rec, 4u, 4210u, 2810u, 50u, 50u, 700u, 0u);
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 233u; bb[0].y = 94u; bb[0].w = 9u; bb[0].h = 9u;
+    bb[0].score = 443u; bb[0].cls = 0u;
+    bb[1].x = 235u; bb[1].y = 100u; bb[1].w = 41u; bb[1].h = 37u;
+    bb[1].score = 518u; bb[1].cls = 9u;
+    np2k_h2_boxes(bb, 2u);
+
+    /* mode == 1 active tracker record: rejected, zero bridge counters. */
+    r = np2k_new_result(0x100000u, 1u, ++seq);
+    rec = r + 0x10u;
+    put32le(rec + 0x10u, 7u);
+    put32le(rec + 0x14u, 6u);
+    put32le(rec + 0x18u, 0u);
+    put32le(rec + 0x1Cu, 800u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 &&
+          live->skm.ppl_bridge_m1 == 0u &&
+          live->fuse.ppl_bridge_drop == 0u &&
+          np2k_get32(rec + 0x10u) == 7u &&
+          np2k_get32(rec + 0x14u) == 6u,
+          "0479 FUS1 Case2 mode1 rejected m1=%u", live->skm.ppl_bridge_m1);
+
+    /* mode == 2 active tracker record: rejected as well. */
+    r = np2k_new_result(0x100000u, 2u, ++seq);
+    rec = r + 0x10u;
+    put32le(rec + 0x10u, 7u);
+    put32le(rec + 0x14u, 6u);
+    put32le(rec + 0x18u, 0u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 &&
+          live->skm.ppl_bridge_m1 == 0u &&
+          live->fuse.ppl_bridge_drop == 0u,
+          "0479 FUS1 Case2 mode2 rejected");
+
+    /* mode == 0: positive velocity is observed but never extrapolated. */
+    live->vel_ppl.valid = 1u;
+    live->vel_ppl.last_cv = z8p_test_cv - 1000000ull;
+    live->vel_ppl.last_x = (uint16_t)(z8p_np2k_map_x(233u) - 200u);
+    live->vel_ppl.last_y = (uint16_t)z8p_np2k_map_y(94u);
+    live->vel_ppl.vx = 160;
+    live->vel_ppl.vy = 0;
+    live->vel_ppl.streak_x = 5u;
+    live->vel_ppl.streak_y = 0u;
+    live->skm.ppl_vel_lead = 0u;
+    np2k_h2_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 0u, ++seq);
+    rec = r + 0x10u;
+    put32le(rec + 0x10u, 7u);
+    put32le(rec + 0x14u, 6u);
+    put32le(rec + 0x18u, 0u);
+    put32le(rec + 0x1Cu, 800u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
+          live->skm.ppl_vel_lead == 0u &&
+          live->skm.ppl_bridge_m1 == 0u &&
+          live->vel_ppl.vx > 0 &&
+          np2k_get16(rec + 0x74u) == z8p_np2k_map_x(233u) &&
+          np2k_get16(rec + 0x76u) == z8p_np2k_map_y(94u) &&
+          np2k_get32(rec + 0x14u) == 1u && r[8] == 1u,
+          "0479 FUS1 Case2 mode0 exact no-lead vx=%d lead=%u P4=%u,%u",
+          live->vel_ppl.vx, live->skm.ppl_vel_lead,
+          np2k_get16(rec + 0x74u), np2k_get16(rec + 0x76u));
+
+    (void)k;
+    printf("R0479 clean-merge-af PASS H8-People-uncond, "
+           "H2-skip2-uncond+UPIN-intact, FUS1-Case2-mode0-exact-no-lead, "
+           "H13-always0+s1/f1-latency, H20D-timing\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -11014,6 +11437,7 @@ int main(int argc, char **argv)
     test_rel0477_h20_fast_lock();
     test_rel0477_h20_fixes();
     test_rel0478_people_clean_af();
+    test_rel0479_clean_merge_af();
     printf("r20_clean_dual_host checks=%d failures=%d %s\n",
            g_checks, g_failures, (g_failures == 0) ? "PASS" : "FAIL");
     return (g_failures == 0) ? 0 : 1;
@@ -11040,6 +11464,7 @@ int main(int argc, char **argv)
     test_rel0477_h20_fast_lock();
     test_rel0477_h20_fixes();
     test_rel0478_people_clean_af();
+    test_rel0479_clean_merge_af();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();
@@ -11111,6 +11536,7 @@ int main(int argc, char **argv)
     test_rel0477_h20_fast_lock();
     test_rel0477_h20_fixes();
     test_rel0478_people_clean_af();
+    test_rel0479_clean_merge_af();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();

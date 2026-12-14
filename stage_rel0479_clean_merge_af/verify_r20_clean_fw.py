@@ -29,10 +29,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0478-people-clean-af" / "Z_8_0478.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0478-people-clean-af" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0478-people-clean-af" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0478-people-clean-af" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0479-clean-merge-af" / "Z_8_0479.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0479-clean-merge-af" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0479-clean-merge-af" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0479-clean-merge-af" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -40,11 +40,11 @@ OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
 
-BUILD_DIR = HERE.parent / "build_rel0478_people_clean_af"
+BUILD_DIR = HERE.parent / "build_rel0479_clean_merge_af"
 PROBE_BIN = BUILD_DIR / "z8_probe_linked.bin"
 PROBE_LINK = BUILD_DIR / "z8_probe_link.json"
-PROBE_ASM = BUILD_DIR / "stage_rel0478_people_clean_af_asm_audit.json"
-PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0478_people_clean_af_link_audit.json"
+PROBE_ASM = BUILD_DIR / "stage_rel0479_clean_merge_af_asm_audit.json"
+PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0479_clean_merge_af_link_audit.json"
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_link.json"
 
@@ -63,9 +63,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "04.78.00"
-PUBLIC = "04.78"
-EG_NAME = "eg2070_047800.bi"
+IDENTITY = "04.79.00"
+PUBLIC = "04.79"
+EG_NAME = "eg2070_047900.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -263,7 +263,7 @@ def audit_qdata_slot(slot_bytes: bytes, expected_convs: int, stock_path: pathlib
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0478_people_clean_af_verify.json")
+                    default=HERE / "stage_rel0479_clean_merge_af_verify.json")
     ap.add_argument("--firmware", type=pathlib.Path, default=FINAL)
     args = ap.parse_args()
 
@@ -281,11 +281,11 @@ def main() -> int:
     pkg = open_lax(raw)
     eg = pkg.eg
     check("eg_bytes_81807711", len(eg) == EG_LEN, len(eg))
-    check("eg_name_eg2070_047800_bi", pkg.modules[2]["name"] == EG_NAME,
+    check("eg_name_eg2070_047900_bi", pkg.modules[2]["name"] == EG_NAME,
           pkg.modules[2]["name"])
-    check("identity_runtime_04_78_00",
+    check("identity_runtime_04_79_00",
           eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
-    check("identity_trailer_04_78_00",
+    check("identity_trailer_04_79_00",
           eg[TRAILER_ID_OFF:TRAILER_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
     check("eg_crc16", binascii.crc_hqx(eg, 0) == 0)
 
@@ -308,8 +308,8 @@ def main() -> int:
     )
     check("outer_all_module_crc_and_sha", mod_ok)
 
-    # Public display version "04.78" (C 4.78)
-    check("public_version_words_04_78",
+    # Public display version "04.79" (C 4.79)
+    check("public_version_words_04_79",
           eg[PUB_VER_OFF:PUB_VER_END] == public_words(PUBLIC),
           eg[PUB_VER_OFF:PUB_VER_END].hex())
 
@@ -473,15 +473,15 @@ def main() -> int:
         ("host_r0471", "host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("host_r0472", "host_test.log", "R0472 tree+upstream PASS"),
         ("host_r0473", "host_test.log", "R0473 a7R6-clean-tree PASS"),
-        ("host_r0478", "host_test.log", "R0478 people-clean-af PASS"),
+        ("host_r0479", "host_test.log", "R0479 clean-merge-af PASS"),
         ("rel_host_r0471", "rel_host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("rel_host_r0472", "rel_host_test.log", "R0472 tree+upstream PASS"),
         ("rel_host_r0473", "rel_host_test.log", "R0473 a7R6-clean-tree PASS"),
-        ("rel_host_r0478", "rel_host_test.log", "R0478 people-clean-af PASS"),
+        ("rel_host_r0479", "rel_host_test.log", "R0479 clean-merge-af PASS"),
         ("dual_host_r0471", "dual_host_test.log", "R0471 skelmaster+60Hz PASS"),
         ("dual_host_r0472", "dual_host_test.log", "R0472 tree+upstream PASS"),
         ("dual_host_r0473", "dual_host_test.log", "R0473 a7R6-clean-tree PASS"),
-        ("dual_host_r0478", "dual_host_test.log", "R0478 people-clean-af PASS"),
+        ("dual_host_r0479", "dual_host_test.log", "R0479 clean-merge-af PASS"),
         ("af_test_log", "af_test.log", "failures=0 PASS"),
         ("rel_af_test_log", "rel_af_test.log", "failures=0 PASS"),
         ("p0_test_log", "p0_test.log", "failures=0 PASS"),
@@ -517,7 +517,7 @@ def main() -> int:
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0478.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0479.bin"]["sha256"] == sha(raw))
     check("manifest_qdata_sha_match",
           man["qdata"]["people_0x1f"]["sha256"] == p_info["sha256"]
           and man["qdata"]["bird_0x20"]["sha256"] == b_info["sha256"])
@@ -534,7 +534,7 @@ def main() -> int:
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0478-people-clean-af-verify/v1",
+        "schema": "z8-probe-0479-clean-merge-af-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw), "identity": IDENTITY,
                     "eg_name": EG_NAME, "public_version": PUBLIC},
@@ -550,7 +550,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0478_PEOPLE_CLEAN_AF verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0479_CLEAN_MERGE_AF verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("FAILED:", failed)

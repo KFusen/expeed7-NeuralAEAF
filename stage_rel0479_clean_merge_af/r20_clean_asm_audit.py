@@ -428,6 +428,9 @@ def main() -> int:
     rev_obj = args.objdir / "z8_probe_rev.o"
     div_hits_rev = (audit_division(objdump(rev_obj))
                     if rev_obj.exists() else ["z8_probe_rev.o missing"])
+    np2k_obj = args.objdir / "z8_probe_np2k.o"
+    div_hits_np2k = (audit_division(objdump(np2k_obj))
+                     if np2k_obj.exists() else ["z8_probe_np2k.o missing"])
 
     hook_text = objdump(hooks)
     _, hook_bad, _ = audit_text(hook_text)
@@ -560,6 +563,7 @@ def main() -> int:
         "zero_division_r20_geometry_object": not div_hits_r20,
         "zero_division_static_af_object": not div_hits_static,
         "zero_division_rev_brake_object": not div_hits_rev,
+        "zero_division_np2k_object": not div_hits_np2k,
         "hook_vote_structural": all(hv.values()),
         "zero_simd_fp_hook_coast": not coast_bad,
         "hook_coast_structural": all(hc.values()),
@@ -622,6 +626,8 @@ def main() -> int:
                                "hits": div_hits_static[:10]},
         "rev_brake_division": {"count": len(div_hits_rev),
                                "hits": div_hits_rev[:10]},
+        "np2k_division": {"count": len(div_hits_np2k),
+                          "hits": div_hits_np2k[:10]},
         "r19_vote_division": {"count": len(div_hits),
                               "instructions": div_hits[:20]},
         "hook6": h6,
@@ -659,7 +665,7 @@ def main() -> int:
           f"elf_insn={elf_ins}, elf_bad_outside={len(elf_bad_outside)}, "
           f"at_s1e1r={len(elf_at_s1e1r)}, par_el1={len(elf_par_el1)}, "
           f"hook_vote={sum(hv.values())}/{len(hv)}, "
-          f"r19_div={len(div_hits)}, "
+          f"r19_div={len(div_hits)}, np2k_div={len(div_hits_np2k)}, "
           f"hook_coast={sum(hc.values())}/{len(hc)}, "
           f"hook_servo={sum(hs.values())}/{len(hs)}, "
           f"static_af_div={len(div_hits_static)}, "
