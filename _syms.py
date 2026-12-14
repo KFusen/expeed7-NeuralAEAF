@@ -1,7 +1,7 @@
 import subprocess
 out = subprocess.check_output([
     'aarch64-linux-gnu-nm', '-S', '--size-sort',
-    'build_rel0459_p1/z8_probe_combined.o'], text=True)
+    'build_rel0460_p1/z8_probe_combined.o'], text=True)
 rows = []
 for line in out.splitlines():
     parts = line.split()

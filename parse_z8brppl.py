@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""parse_z8brppl.py -- Nikon Z8 04.59.00 portrait probe parser.
+"""parse_z8brppl.py -- Nikon Z8 04.60.00 portrait probe parser.
 
 Parses the dedicated 4,096-byte ``Z8BRPPL.BIN`` produced by the
 ``Z8P_PPL_PROBE_ENABLED`` build (magic ``Z8PPL001``).
@@ -13,9 +13,9 @@ Header (0x000..0x100), little-endian:
     0x000  char[8]  magic "Z8PPL001"
     0x008  u32      version (1)
     0x00C  u32      header_bytes (0x100)
-    0x010  char[8]  fw_tag "04.59.00"
+    0x010  char[8]  fw_tag "04.60.00"
     0x018  u32      cntfrq
-    0x01C  u32      reserved (0)
+    0x01C  u32      mode1_ppl_calls (was reserved; same offset/size)
     0x020  u64      boot_cv
     0x028  u64      write_cv
     0x030  u32      writes
@@ -87,10 +87,10 @@ import struct
 
 SIZE = 4096
 MAGIC = b"Z8PPL001"
-FW_TAG = b"04.59.00"
+FW_TAG = b"04.60.00"
 HDR = {
     "version": 0x008, "header_bytes": 0x00C, "cntfrq": 0x018,
-    "reserved": 0x01C,
+    "mode1_ppl_calls": 0x01C,
     "writes": 0x030, "people_calls": 0x034, "mode0_calls": 0x038,
     "p3_anchor_hits": 0x054, "p0_anchor_hits": 0x058,
     "p1_anchor_hits": 0x05C, "p4_native_hits": 0x060,
@@ -116,6 +116,8 @@ ACTIONS = {
     0: "empty", 1: "P1_tree_peek", 2: "synth_publish", 3: "refine_publish",
     4: "synth_apply", 5: "refine_apply", 6: "vis_gate_fail",
     7: "stale_drop", 8: "drift_drop", 9: "flag512_anchor", 10: "P1_anchor",
+    11: "early_gate_fail", 12: "score_low", 13: "target_fail",
+    14: "anchor_fail",
 }
 SLOT_FIELDS = (
     ("tick_ms", "u32"), ("seq", "u32"), ("cls", "u32"),
@@ -202,7 +204,8 @@ def main() -> int:
           f"magic={doc['magic']} fw={doc['fw_tag']} "
           f"header_ok={doc['header_ok']} crc32_ok={doc['crc32_ok']}")
     print(f"  writes={doc['writes']} people={doc['people_calls']} "
-          f"mode0={doc['mode0_calls']} runs={doc['land5_runs']} "
+          f"mode0={doc['mode0_calls']} "
+          f"mode1_ppl={doc['mode1_ppl_calls']} runs={doc['land5_runs']} "
           f"ok={doc['land5_ok']}")
     print(f"  cls={doc['cls_counts']} P3/P0/P1/P4="
           f"{doc['p3_anchor_hits']}/{doc['p0_anchor_hits']}/"
