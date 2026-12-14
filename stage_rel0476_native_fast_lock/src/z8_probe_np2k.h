@@ -381,12 +381,15 @@ typedef struct z8p_np2k_live {
     uint16_t sp74_box[6];
     uint8_t  sp74_pad1[4];
     uint8_t  sp74_buf2[208];
-    /* 04.75 fast-track: H1 60 Hz VSync-safe multiplexing freshness + cadence.
+    /* 04.76 native-fast-lock: H1 60 Hz VSync-safe multiplexing freshness + cadence.
      * Appended so every previously asserted live offset is unchanged. */
     uint64_t up_last_ok_cv;     /* last valid UPIN human pose timestamp     */
     uint64_t native_case1_cv;   /* last active IPU-700 Face/Head timestamp  */
     uint32_t sp74_h1_vsync_saves; /* frames H1 kept stock 0x703 / 0x1F-only  */
     uint8_t  h1_burst_phase;    /* 0..3 15 Hz background-scout phase        */
+    uint8_t  h1_pad75[3];
+    uint64_t last_case1_live_cv; /* last active FUS1 Case 1 People record cv */
+    uint64_t ipu760_last_cv;     /* last H1 ctx_mask & 0x80 (IPU-760) cv     */
 } z8p_np2k_live_t;
 
 _Static_assert(sizeof(z8p_np2k_live_t) <= Z8P_NP2K_LIVE_BYTES,

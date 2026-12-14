@@ -1028,6 +1028,22 @@ int z8p_l2_adapt_poll_at(z8p_control_t *c, uint32_t now_ms)
     max_gear = z8p_l2_r20_max_gear(c, st->ff_src, fresh);
     st->adapt_max_gear = max_gear;
 
+    /* 04.76: explicit real-Z8 People Subject-Detection mode keeps table[09]
+     * at stock full-width Gear 0 (96x104 / 4992); adaptive Gear 1/2 stays
+     * 100% unchanged in every other mode (0, 5, Part C QEMU, etc.).  Keep
+     * adapt_max_gear = max_gear (R20 capability telemetry). */
+    if (c->np2k_dual.mode_2c94 == 2u) {
+        uint32_t prev_g = st->adapt_cur_gear;
+        st->adapt_stable_ms = 0u;
+        st->adapt_cooldown[1] = 0u;
+        st->adapt_cooldown[2] = 0u;
+        if (prev_g != 0u || st->table09_patched == 0u) {
+            (void)l2_apply_gear(c, 0u, now_ms, 1u);
+            l2_publish_r15_vis(c);
+        }
+        return (st->adapt_cur_gear != prev_g) ? 1 : 0;
+    }
+
     /* CONTAF + 0x18 signed focus error, 4-sample ring. */
     if (l2_range_ok(Z8P_L2_CONTAF + 0x18u, 4u)) {
         err = (int32_t)l2_rd32(st, Z8P_L2_CONTAF + 0x18u);
