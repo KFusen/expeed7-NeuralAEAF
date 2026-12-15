@@ -11,6 +11,7 @@ from __future__ import annotations
 import binascii
 import hashlib
 import json
+import os
 import pathlib
 import re
 import struct
@@ -39,7 +40,7 @@ CAVE_LIMIT = 0x40C00000
 MODEL_SHA = "db2a2024e26ee625bafa8df1fe633252b3c7a8fcbacf8e0ff7b7d00a183119c7"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
 INPUTS = {
-    "official": pathlib.Path(r"e:\3059\Z_8_0311.bin"),
+    "official": pathlib.Path(os.environ.get("Z8_OFFICIAL_FW", "Z_8_0311.bin")),
     "v2": ROOT / "dist-v2" / "Z_8_0452.bin",
     "v3": ROOT / "dist-v3-452" / "Z_8_0452.bin",
 }

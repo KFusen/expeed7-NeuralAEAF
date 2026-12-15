@@ -1,5 +1,6 @@
+import os
 import struct, sys, re, pickle, os
-BIN = r"<WORKSPACE_ROOT>\selftrain\z8_probe\.re_cache\main-stock.bin"
+BIN = os.environ.get("Z8_MAIN_STOCK_BIN", "main-stock.bin")
 DATA = open(BIN, "rb").read()
 ELF = 0x1635120
 hdr = DATA[ELF:ELF+52]

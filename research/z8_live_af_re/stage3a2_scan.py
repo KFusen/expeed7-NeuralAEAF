@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pathlib
 import sys
 
@@ -19,7 +20,7 @@ OUT = pathlib.Path(__file__).resolve().parent
 BASE = 0x40160000
 DATA_VA = 0xA02808000
 DATA_OFF = 0x4B13000
-OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
+OFFICIAL = pathlib.Path(os.environ.get("Z8_OFFICIAL_FW", "Z_8_0311.bin"))
 TEXT_END = DATA_OFF
 
 

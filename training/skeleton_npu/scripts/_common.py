@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-_common.py -- shared production training & evaluation utilities for E:\\z8_skeleton_train.
+_common.py -- shared production training & evaluation utilities for NeuPro-S skeleton models.
 
 Implements:
 * Canonical Bird (8-class: 7 keypoints + bird_body) and People (10-class:
@@ -32,17 +32,12 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 # --------------------------------------------------------------------------
-# paths -- read-only dataset refs on C:, training & COCO workspace on E:
+# paths -- configurable via env vars, defaulting to repo-relative layout
 # --------------------------------------------------------------------------
-NP2K_DIR = Path(os.environ.get(
-    "Z8_NP2K_DIR",
-    r"<WORKSPACE_ROOT>"
-    r"\selftrain\np2k_compiler"))
-DATASETS = Path(os.environ.get(
-    "Z8_DATASETS",
-    r"<WORKSPACE_ROOT>"
-    r"\selftrain\datasets"))
-WORKSPACE = Path(os.environ.get("Z8_TRAIN_ROOT", r"E:\z8_skeleton_train"))
+REPO_ROOT = Path(__file__).resolve().parents[3]
+NP2K_DIR = Path(os.environ.get("Z8_NP2K_DIR", str(REPO_ROOT / "npu_compiler")))
+DATASETS = Path(os.environ.get("Z8_DATASETS", str(REPO_ROOT / "datasets")))
+WORKSPACE = Path(os.environ.get("Z8_TRAIN_ROOT", str(REPO_ROOT / "training" / "skeleton_npu")))
 CUB_DIR = DATASETS / "cub"
 NEG_DIR = DATASETS / "bird_negatives"
 CELEBA_DIR = DATASETS / "celeba"

@@ -12,8 +12,8 @@ Reports (via ``C.p2q.run_qdata_int16``):
   eval_skeleton_qdata.py)
 
 Examples:
-    python eval_people_v2_qdata.py --qdata E:\\...\\people_skeleton_0x1f_v2.bin --bark-stress
-    python eval_people_v2_qdata.py --compare E:\\...\\people_skeleton_0x1f.bin E:\\...\\people_skeleton_0x1f_v2.bin
+    python eval_people_v2_qdata.py --qdata exports/people_skeleton_0x1f_v2.bin --bark-stress
+    python eval_people_v2_qdata.py --compare exports/people_skeleton_0x1f.bin exports/people_skeleton_0x1f_v2.bin
 """
 
 from __future__ import annotations

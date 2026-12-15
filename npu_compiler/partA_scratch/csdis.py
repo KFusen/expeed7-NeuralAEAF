@@ -1,7 +1,8 @@
+import os
 import sys, struct
 from capstone import *
 
-BIN = r"<WORKSPACE_ROOT>\selftrain\z8_probe\.re_cache\main-stock.bin"
+BIN = os.environ.get("Z8_MAIN_STOCK_BIN", "main-stock.bin")
 BASE = 0x40160000
 DATA = open(BIN, "rb").read()
 

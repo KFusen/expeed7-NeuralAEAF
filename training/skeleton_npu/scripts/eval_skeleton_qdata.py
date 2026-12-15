@@ -9,11 +9,11 @@ exact Nikon ELF3 YOLO formula.
 
 Examples
 --------
-    python E:\\z8_skeleton_train\\scripts\\eval_skeleton_qdata.py ^
-        --variant bird_0x20 --qdata E:\\z8_skeleton_train\\exports\\bird_skeleton_0x20.bin --max-samples 200
+    python training/skeleton_npu/scripts/eval_skeleton_qdata.py ^
+        --variant bird_0x20 --qdata exports/bird_skeleton_0x20.bin --max-samples 200
 
-    python E:\\z8_skeleton_train\\scripts\\eval_skeleton_qdata.py ^
-        --variant people_0x1f --qdata E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f.bin --max-samples 200 --bark-stress
+    python training/skeleton_npu/scripts/eval_skeleton_qdata.py ^
+        --variant people_0x1f --qdata exports/people_skeleton_0x1f.bin --max-samples 200 --bark-stress
 """
 
 from __future__ import annotations

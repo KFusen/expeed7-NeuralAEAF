@@ -1,8 +1,9 @@
 """Shared helpers: image mapping + capstone disassembly with raw bytes."""
+import os
 import struct
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 
-BIN = r"<WORKSPACE_ROOT>\selftrain\z8_probe\.re_cache\main-stock.bin"
+BIN = os.environ.get("Z8_MAIN_STOCK_BIN", "main-stock.bin")
 BASE = 0x40160000
 DATA = open(BIN, "rb").read()
 

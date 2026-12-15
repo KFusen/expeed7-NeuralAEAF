@@ -1,3 +1,4 @@
+import os
 import struct, io
 from capstone import *
 from csdis import DATA, BASE, off, u32, u64, rd
@@ -894,5 +895,5 @@ python partA_scratch/elf3.py
 ```
 """)
 
-open(r"<WORKSPACE_ROOT>\selftrain\np2k_compiler\NP2K_PROTOCOL.md", "w", encoding="utf-8").write(out.getvalue())
+open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "NP2K_PROTOCOL.md"), "w", encoding="utf-8").write(out.getvalue())
 print("bytes:", len(out.getvalue()))

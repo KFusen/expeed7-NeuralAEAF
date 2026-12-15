@@ -479,8 +479,8 @@ od -A x -t x4 -j $((0x3EA59BC)) -N 64  /tmp/eg311.bin   # min_size
 od -A x -t d4 -j $((0x3EA5F74)) -N 64  /tmp/eg311.bin   # overlap threshold
 ```
 
-**Changed path:** `E:\z8_reid_train\nikon_tracker_re\z8_native_tracker_tier3_audit.md` only.  
-**Not modified:** `E:\3059\Z_8_0311.bin`, `/tmp/eg311.bin`, the `rel_0472_tree_ppl` source tree.
+**Changed path:** `docs/audits/nikon_tracker_re/z8_native_tracker_tier3_audit.md` only.  
+**Not modified:** `Z_8_0311.bin`, `/tmp/eg311.bin`, the `rel_0472_tree_ppl` source tree.
 
 ---
 

@@ -21,6 +21,7 @@ giving each lens family present in the pool equal total weight.
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import re
 import struct
@@ -29,9 +30,9 @@ from typing import Optional
 
 import numpy as np
 
-ROOT = pathlib.Path(
-    r"<WORKSPACE_ROOT>\selftrain")
-PARSE_DIR = ROOT / "rel_0522_npd_cap_v2"
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+ROOT = pathlib.Path(os.environ.get("Z8_NPD_ROOT", str(REPO_ROOT)))
+PARSE_DIR = REPO_ROOT / "tools"
 B2_DIR = ROOT / "neural_pdaf" / "captures" / "viltrox_135f18_lab_z_batch2"
 V2_DIR = ROOT / "datasets" / "viltrox135_cap_v2"
 V2B2_DIR = ROOT / "datasets" / "viltrox135_cap_v2_batch2"

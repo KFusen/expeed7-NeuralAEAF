@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pathlib
 import sys
 
@@ -18,7 +19,7 @@ from capstone.arm64 import ARM64_OP_MEM  # noqa: E402
 
 OUT = pathlib.Path(__file__).resolve().parent
 BASE = 0x40160000
-OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
+OFFICIAL = pathlib.Path(os.environ.get("Z8_OFFICIAL_FW", "Z_8_0311.bin"))
 
 
 def main() -> int:

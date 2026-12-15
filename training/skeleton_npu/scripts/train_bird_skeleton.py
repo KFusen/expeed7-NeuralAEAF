@@ -9,10 +9,10 @@ Canonical 8-class schema (matching qdata_vehicle.bin 26ch = 2*(5+8) heads):
     3: crown      (CUB part 5)      7: bird_body  (CUB bounding_boxes.txt)
 
 Smoke test (2 CUDA steps):
-    python E:\\z8_skeleton_train\\scripts\\train_bird_skeleton.py --smoke --steps 2
+    python training/skeleton_npu/scripts/train_bird_skeleton.py --smoke --steps 2
 
 Full RTX 5070 Ti training:
-    python E:\\z8_skeleton_train\\scripts\\train_bird_skeleton.py --epochs 35 --qat-epochs 10 --batch-size 32 --amp
+    python training/skeleton_npu/scripts/train_bird_skeleton.py --epochs 35 --qat-epochs 10 --batch-size 32 --amp
 """
 
 from __future__ import annotations

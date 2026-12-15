@@ -18,10 +18,10 @@ Designed specifically for Z8 tree-trunk peeking + 20 fps fast head sway:
   + YUV 4:2:0 -> BGR [0, 1].
 
 Smoke test (2 CUDA steps):
-    python E:\\z8_skeleton_train\\scripts\\train_people_skeleton.py --smoke --steps 2
+    python training/skeleton_npu/scripts/train_people_skeleton.py --smoke --steps 2
 
 Full RTX 5070 Ti training (auto-picks COCO 2017 once extracted on E:):
-    python E:\\z8_skeleton_train\\scripts\\train_people_skeleton.py --dataset auto --epochs 25 --qat-epochs 6 --batch-size 32 --amp
+    python training/skeleton_npu/scripts/train_people_skeleton.py --dataset auto --epochs 25 --qat-epochs 6 --batch-size 32 --amp
 """
 
 from __future__ import annotations

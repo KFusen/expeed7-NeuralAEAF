@@ -13,9 +13,9 @@ Differences vs train_people_skeleton.py (v1 is NOT modified; all outputs are v2-
 * FP-aware validation / model selection (positives + COCO negatives + tree negatives).
 
 Smoke test:
-    python E:\\z8_skeleton_train\\scripts\\train_people_skeleton_v2.py --smoke --steps 2
+    python training/skeleton_npu/scripts/train_people_skeleton_v2.py --smoke --steps 2
 Full:
-    python E:\\z8_skeleton_train\\scripts\\train_people_skeleton_v2.py --epochs 20 --qat-epochs 6 --batch-size 32 --amp
+    python training/skeleton_npu/scripts/train_people_skeleton_v2.py --epochs 20 --qat-epochs 6 --batch-size 32 --amp
 """
 
 from __future__ import annotations

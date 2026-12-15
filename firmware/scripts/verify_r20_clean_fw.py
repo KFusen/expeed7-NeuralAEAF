@@ -12,6 +12,7 @@ import argparse
 import binascii
 import hashlib
 import json
+import os
 import pathlib
 import struct
 import sys
@@ -37,9 +38,7 @@ PACKER_AUDIT = ROOT / "dist-probe-0523-npdnet-v3" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
-OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
-if not OFFICIAL.exists():
-    OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
+OFFICIAL = pathlib.Path(os.environ.get("Z8_OFFICIAL_FW", str(ROOT / "Z_8_0311.bin")))
 
 BUILD_DIR = HERE.parent / "build_rel0512_npd_clean_rescue"
 PROBE_BIN = BUILD_DIR / "z8_probe_linked.bin"

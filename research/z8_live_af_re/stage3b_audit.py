@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pathlib
 import re
 import sys
@@ -40,7 +41,7 @@ def main() -> int:
 
     # Cave zero/overlap across the three images.
     cave = {}
-    for name, path in (("official", pathlib.Path(r"e:\3059\Z_8_0311.bin")),
+    for name, path in (("official", pathlib.Path(os.environ.get("Z8_OFFICIAL_FW", "Z_8_0311.bin"))),
                        ("dist-birdref-v2", ROOT / "dist-birdref-v2" / "Z_8_0452.bin"),
                        ("dist-birdref-v3", ROOT / "dist-birdref-v3" / "Z_8_0452.bin")):
         eg = Package(path.read_bytes()).eg
@@ -53,7 +54,7 @@ def main() -> int:
 
     # Hook-site bytes / BL encoding.
     hook_bytes = {}
-    for name, path in (("official", pathlib.Path(r"e:\3059\Z_8_0311.bin")),
+    for name, path in (("official", pathlib.Path(os.environ.get("Z8_OFFICIAL_FW", "Z_8_0311.bin"))),
                        ("dist-birdref-v2", ROOT / "dist-birdref-v2" / "Z_8_0452.bin"),
                        ("dist-birdref-v3", ROOT / "dist-birdref-v3" / "Z_8_0452.bin")):
         eg = Package(path.read_bytes()).eg

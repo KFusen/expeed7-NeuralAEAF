@@ -38,7 +38,7 @@ def main():
     out = args.out.resolve()
     if out.exists():
         raise SystemExit(f"output exists: {out}")
-    sys.path.insert(0, "<WORKSPACE_ROOT>/repos/z8-452v3-toolkit/toolkit")
+    sys.path.insert(0, os.environ.get("Z8_TOOLKIT_DIR", str(pathlib.Path(__file__).resolve().parents[2] / "firmware" / "scripts")))
     from z8prores.package import Package
     pkg = Package(args.package.read_bytes())
     main = bytearray(pkg.eg[:-2])

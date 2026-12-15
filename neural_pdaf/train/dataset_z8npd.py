@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import os
 import pathlib
 import struct
 import zlib
@@ -34,10 +35,8 @@ import numpy as np
 # ---------------------------------------------------------------------------
 # Paths / constants
 # ---------------------------------------------------------------------------
-CAP_ROOT = pathlib.Path(
-    r"<WORKSPACE_ROOT>"
-    r"\selftrain\neural_pdaf\captures"
-)
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+CAP_ROOT = pathlib.Path(os.environ.get("Z8_NPD_CAPTURES", str(REPO_ROOT / "neural_pdaf" / "captures")))
 CAP_DIR_GEN1 = CAP_ROOT / "z2470f28_gen1"
 CAP_DIR_BATCH2 = CAP_ROOT / "z2470f28_gen1_batch2"
 DEFAULT_CAP_DIR = CAP_DIR_GEN1

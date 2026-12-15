@@ -3,13 +3,14 @@
 Tracks movz/movk/mov/add constants per register inside straight-line runs and
 reports every memory access whose effective address falls in a target window.
 """
+import os
 import sys
 import struct
 
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 from capstone.arm64 import ARM64_OP_REG, ARM64_OP_IMM, ARM64_OP_MEM
 
-BIN = r"<WORKSPACE_ROOT>\selftrain\z8_probe\.re_cache\main-stock.bin"
+BIN = os.environ.get("Z8_MAIN_STOCK_BIN", "main-stock.bin")
 BASE = 0x40160000
 DATA = open(BIN, "rb").read()
 md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)

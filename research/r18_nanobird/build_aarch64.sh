@@ -2,9 +2,10 @@
 # Build the aarch64 scalar + ARMv8.0 NEON twins under WSL (z8build) and run
 # them with qemu-aarch64.  All outputs land in stage_r18_nanobird/build.
 set -euo pipefail
-STAGE=<WORKSPACE_ROOT>/selftrain/stage_r18_nanobird
-ENG=<WORKSPACE_ROOT>/selftrain/c_engine
-NEON=<WORKSPACE_ROOT>/selftrain/z8_probe/stage_r16/src/z8ai_infer_neon.c
+STAGE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$STAGE/../.." && pwd)"
+ENG="${Z8_C_ENGINE_DIR:-$REPO_ROOT/training/c_engine_legacy}"
+NEON="${Z8_NEON_INFER_C:-$REPO_ROOT/training/c_engine_legacy/z8ai_infer_neon.c}"
 cd "$STAGE"
 mkdir -p build/aarch64
 

@@ -16,7 +16,7 @@ exactly 0 B written.
 Windows and WSL invocation are both supported:
 
     python selftrain/rel_0466_np2k_dual/stage_rel0466_np2k_dual/pack_0466_dual.py
-    python3 .../pack_0466_dual.py --people-qdata /mnt/e/.../people_skeleton_0x1f.bin
+    python3 firmware/scripts/pack_0524_npd_cap_v2.py --people-qdata exports/people_skeleton_0x1f.bin
 
 Default output: ../../dist-probe-0466-np2k-dual/Z_8_0466.bin
 """
@@ -26,6 +26,7 @@ import argparse
 import binascii
 import hashlib
 import json
+import os
 import pathlib
 import struct
 import sys
@@ -53,12 +54,10 @@ BASE_EG_NAME = "eg2070_046400.bi"
 DEFAULT_OUT = ROOT / "dist-probe-0466-np2k-dual"
 OUT_NAME = "Z_8_0466.bin"
 
-OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
-if not OFFICIAL.exists():
-    OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
+OFFICIAL = pathlib.Path(os.environ.get("Z8_OFFICIAL_FW", str(ROOT / "Z_8_0311.bin")))
 
-DEFAULT_PEOPLE = "E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f_celeba_pre.bin"
-DEFAULT_BIRD = "E:\\z8_skeleton_train\\exports\\bird_skeleton_0x20.bin"
+DEFAULT_PEOPLE = os.environ.get("Z8_PEOPLE_QDATA", str(ROOT / "exports" / "people_skeleton_0x1f.bin"))
+DEFAULT_BIRD = os.environ.get("Z8_BIRD_QDATA", str(ROOT / "exports" / "bird_skeleton_0x20.bin"))
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
 
@@ -600,8 +599,8 @@ errors, and metadata/block_desc byte-identical to the stock `qdata_animal.bin` /
 
 ```
 python selftrain/rel_0466_np2k_dual/stage_rel0466_np2k_dual/pack_0466_dual.py \\
-  --people-qdata E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f.bin \\
-  --bird-qdata E:\\z8_skeleton_train\\exports\\bird_skeleton_0x20.bin \\
+  --people-qdata exports/people_skeleton_0x1f.bin \\
+  --bird-qdata exports/bird_skeleton_0x20.bin \\
   --out-dir ../../dist-probe-0466-np2k-dual
 ```
 """

@@ -2,7 +2,7 @@
   "results": [
     {
       "variant": "people_0x1f",
-      "qdata": "E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f.bin",
+      "qdata": "exports/people_skeleton_0x1f.bin",
       "conf_thr": 0.25,
       "wraps": 0,
       "layer_wraps": {},
@@ -125,7 +125,7 @@
     },
     {
       "variant": "people_0x1f",
-      "qdata": "E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f_v2.bin",
+      "qdata": "exports/people_skeleton_0x1f_v2.bin",
       "conf_thr": 0.25,
       "wraps": 0,
       "layer_wraps": {},

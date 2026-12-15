@@ -5,9 +5,9 @@
 **Primary input:** `/tmp/eg311.bin` (WSL `z8build`), 81,807,711 bytes  
 **SHA-256:** `f85e0138e2f5e660ece8560de62e0d12cb795e0e14983e50f20b61dce906c46c`  
 **Load base:** `0x40160000` (flat ARM64 image; ELF3 is embedded at EG offset `0x01635120`)  
-**Secondary input (hashed, never modified):** `E:\3059\Z_8_0311.bin`, 99,051,117 bytes, SHA-256 `d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96`
+**Secondary input (hashed, never modified):** `Z_8_0311.bin`, 99,051,117 bytes, SHA-256 `d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96`
 
-> **Important input distinction.** The official `E:\3059\Z_8_0311.bin` package is encoded/containerised: it contains **no `\x7fELF` byte sequence at all** (`count = 0`). All ELF3 VAs, EG offsets and bytes in this report come from the extracted EG image `/tmp/eg311.bin`, which is the only artifact that contains the `\x7fELF` at `0x01635120`. The E: file was only opened read-only for size/hash verification.
+> **Important input distinction.** The official `Z_8_0311.bin` package is encoded/containerised: it contains **no `\x7fELF` byte sequence at all** (`count = 0`). All ELF3 VAs, EG offsets and bytes in this report come from the extracted EG image `/tmp/eg311.bin`, which is the only artifact that contains the `\x7fELF` at `0x01635120`. The E: file was only opened read-only for size/hash verification.
 
 ---
 
@@ -31,14 +31,14 @@
 | File | Size | SHA-256 | Use |
 |---|---:|---|---|
 | `/tmp/eg311.bin` | 81,807,711 | `f85e0138…c46c` | all byte offsets, ELF3 parse, table bytes, ARM64 disassembly |
-| `E:\3059\Z_8_0311.bin` | 99,051,117 | `d67413c2…0d96` | read-only size/hash check; **no ELF magic**, not used for offsets |
+| `Z_8_0311.bin` | 99,051,117 | `d67413c2…0d96` | read-only size/hash check; **no ELF magic**, not used for offsets |
 
 ### 1.2 Method
 
 * `readelf` was run on an in-memory `memfd` slice of `/tmp/eg311.bin` (no temporary ELF file was created).
 * ELF headers, program headers, section headers, `.symtab`, `.strtab` were parsed with Python `struct`.
 * ARM64 code was disassembled with Capstone 5.0.7 in WSL `z8build`.
-* CEVA-XM6 code was **not** disassembled: the CEVA-ToolBox binary (`ceva-elf-objdump.exe`, `ceva-elf-readelf.exe`) is absent from `C:\CEVA`, `C:\Program Files`, `E:\Tools`, and WSL; `ssh win-lab` cannot resolve/reach the lab host.
+* CEVA-XM6 code was **not** disassembled: the CEVA-ToolBox binary (`ceva-elf-objdump.exe`, `ceva-elf-readelf.exe`) is not installed on the build host.
 
 > **Strictness rule applied:** every CEVA instruction-level claim that could not be produced by a real CEVA decoder is marked **[UNVERIFIED]**. No opcode, patch byte or register-level effect was guessed. This is why the code-patch section deliberately stops at a verified patch *plan*, not fabricated bytes.
 
@@ -528,7 +528,7 @@ A CEVA-XM6 instruction is not a fixed 32-bit ARM-like word; the code is a VLIW s
 * we cannot guarantee that a byte substitution preserves the bundle/predicate semantics;
 * we cannot certify the clamp encodings.
 
-The local host has no CEVA-ToolBox (`C:\CEVA` absent; no `ceva-elf-objdump.exe` anywhere on C:/E:); `win-lab` (the machine named in `build_coexist_nikondma.py`, which used CEVA-ToolBox V18.0.3) does not resolve or accept SSH from this host. **No opcode or patch byte is guessed in this report.**
+The local host has no CEVA-ToolBox (`<CEVA_TOOLBOX_DIR>` absent; no `ceva-elf-objdump.exe` on the host); the CEVA toolchain host (referenced in `build_coexist_nikondma.py`, which used CEVA-ToolBox V18.0.3) does not resolve or accept SSH from this host. **No opcode or patch byte is guessed in this report.**
 
 ### 7.5 Risk if an unverified patch is attempted
 
@@ -592,7 +592,7 @@ All commands read `/tmp/eg311.bin`; none write to it or to E:.
 ```powershell
 wsl -d z8build -- sha256sum /tmp/eg311.bin
 wsl -d z8build -- ls -l /tmp/eg311.bin
-Get-FileHash 'E:\3059\Z_8_0311.bin' -Algorithm SHA256
+Get-FileHash 'Z_8_0311.bin' -Algorithm SHA256
 ```
 
 ### 10.2 ELF3 headers without creating a temp file
@@ -650,7 +650,7 @@ $code | wsl -d z8build -- python3 -
 On the lab machine where CEVA-ToolBox V18.0.3 exists:
 
 ```powershell
-C:\CEVA\CEVA-ToolBox_Tools\cevatools\bin\ceva-elf-objdump.exe -d -C <elf3.elf>
+<CEVA_TOOLBOX_DIR>/cevatools/bin/ceva-elf-objdump.exe -d -C <elf3.elf>
 ```
 
 The ELF3 slice for that command is `/tmp/eg311.bin[0x01635120:0x01BB0E28]` (not written to disk in this audit).
@@ -675,15 +675,15 @@ The ELF3 slice for that command is `/tmp/eg311.bin[0x01635120:0x01BB0E28]` (not 
 **Written (only):**
 
 ```
-E:\z8_reid_train\nikon_tracker_re\z8_elf3_subpixel_audit.md
+docs/audits/nikon_tracker_re/z8_elf3_subpixel_audit.md
 ```
 
 **Not modified:**
 
 ```
 /tmp/eg311.bin
-E:\3059\Z_8_0311.bin
-<WORKSPACE_ROOT>\...
+Z_8_0311.bin
+firmware/src/...
 ```
 
 No temporary ELF files, no patched firmware, no scripts were created. The report itself is the only new file.
