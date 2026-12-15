@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 05.17.00 NPD-Shadow: C 4.83 clean-daily + live 4x4 16-window Batch-8 NEON
+# 05.18.00 NPD-Shadow: C 4.83 clean-daily + live 4x4 16-window Batch-8 NEON
 # Neural PDAF Shadow Mode (read-only Hook #14, Z8NPDSHD.BIN).
 #
 # Built cleanly on top of C 4.83 / C 4.84:
@@ -23,7 +23,7 @@ cd "$(dirname "$0")/.." || exit 1
 SRC=stage_rel0512_npd_clean_rescue/src
 OUT=build_rel0512_npd_clean_rescue
 STAGE=stage_rel0512_npd_clean_rescue
-DIST=../../dist-probe-0517-live-encoder
+DIST=../../dist-probe-0518-afsvc-cmd
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -417,7 +417,7 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 05.17.00 NPD-Shadow firmware (dist-probe-0517-live-encoder) =="
+echo "== pack 05.18.00 NPD-Shadow firmware (dist-probe-0518-afsvc-cmd) =="
 mkdir -p "$DIST"
 python3 "$STAGE/pack_0512_npd_clean_rescue.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }

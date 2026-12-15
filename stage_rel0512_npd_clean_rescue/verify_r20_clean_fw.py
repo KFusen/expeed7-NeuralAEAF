@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Independent 05.17.00 (`C 4.85`) NPD-Shadow dual-skeleton firmware audit.
+"""Independent 05.18.00 (`C 4.85`) NPD-Shadow dual-skeleton firmware audit.
 
 Re-derives every release, contract, 14-hook, cave, sanitizer, embedded qdata
 and NPD-shadow-only card/writer invariant directly from
-`dist-probe-0517-live-encoder/Z_8_0517.bin`, official `Z_8_0311.bin`, and
+`dist-probe-0518-afsvc-cmd/Z_8_0518.bin`, official `Z_8_0311.bin`, and
 proven real-Z8 base `Z_8_0464.bin`.
 """
 from __future__ import annotations
@@ -30,10 +30,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0517-live-encoder" / "Z_8_0517.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0517-live-encoder" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0517-live-encoder" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0517-live-encoder" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0518-afsvc-cmd" / "Z_8_0518.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0518-afsvc-cmd" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0518-afsvc-cmd" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0518-afsvc-cmd" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -64,9 +64,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "05.17.00"
+IDENTITY = "05.18.00"
 PUBLIC = "05.17"
-EG_NAME = "eg2070_051700.bi"
+EG_NAME = "eg2070_051800.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -283,7 +283,7 @@ def main() -> int:
     pkg = open_lax(raw)
     eg = pkg.eg
     check("eg_bytes_81807711", len(eg) == EG_LEN, len(eg))
-    check("eg_name_eg2070_051700_bi", pkg.modules[2]["name"] == EG_NAME,
+    check("eg_name_eg2070_051800_bi", pkg.modules[2]["name"] == EG_NAME,
           pkg.modules[2]["name"])
     check("identity_runtime_05_00_00",
           eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
@@ -553,7 +553,7 @@ def main() -> int:
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0517.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0518.bin"]["sha256"] == sha(raw))
     check("manifest_npd_shadow",
           man.get("npd_shadow", {}).get("enabled") is True
           and man.get("npd_shadow", {}).get("npd_shadow_enabled") == 1
