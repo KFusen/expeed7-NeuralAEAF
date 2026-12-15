@@ -201,8 +201,7 @@
 #define Z8P_NPD_FR_N_VALID_NIKON         0x27u
 #define Z8P_NPD_FR_N_HIGHCONF_NN         0x28u
 #define Z8P_NPD_FR_N_GATED_EMPTY         0x29u
-#define Z8P_NPD_FR_AFSVC_TYPE            0x2Au /* u8 AFSVC 0xA03547E68 */
-#define Z8P_NPD_FR_AFSVC_DIR             0x2Bu /* u8 AFSVC 0xA03547E69 */
+#define Z8P_NPD_FR_SERVO_VEL_LO          0x2Au /* u16 low 16 bits of 0xA037DB940 */
 #define Z8P_NPD_FR_NIKON_MED             0x2Cu
 #define Z8P_NPD_FR_NN_MED                0x30u
 #define Z8P_NPD_FR_NIKON_SPREAD          0x34u /* u16 clamped 0..65535 */
@@ -222,8 +221,7 @@
 #define Z8P_NPD_FR_FLAG_STEP_MOVE        0x0100u
 #define Z8P_NPD_FR_FLAG_OP_SHIFT         12u /* bits[15:12] = Hook #9 drive_op */
 #define Z8P_NPD_FR_FLAG_OP_MASK          0xF000u
-#define Z8P_NPD_FR_FLAG_AFSVC_SPD_SHIFT  16u /* bits[23:16] = 0xA03547E91 */
-#define Z8P_NPD_FR_FLAG_AFSVC_FLG_SHIFT  24u /* bits[31:24] = 0xA03547E90 */
+#define Z8P_NPD_FR_FLAG_VEL_HI_SHIFT     16u /* bits[31:16] = hi 16 bits of 0xA037DB940 */
 
 /* 8 B per-window tuple offsets. */
 #define Z8P_NPD_WT_MODE_D                0u /* u8 (mode<<4)|(state_D&0xF) */
@@ -259,10 +257,10 @@
 #define Z8P_NPD_LENS_TGT_VA       0xA037D9640ull
 #define Z8P_NPD_LIVE_POS_VA       0xA037D1F20ull /* s32 0x40DEE2B4 cached encoder pos */
 #define Z8P_NPD_AF_TGT_PTR_OFF    0x58ull        /* *(u64*)(0xA037DBA50+0x58)+0x44 = tgt */
-#define Z8P_NPD_AFSVC_BASE_VA            0xA03547DC0ull
-#define Z8P_NPD_AFSVC_CMD_TYPEDIR_VA     0xA03547E68ull /* u16: lo=type, hi=dir */
-#define Z8P_NPD_AFSVC_CMD_AMT_VA         0xA03547E8Cull /* s32: commanded amount/target */
-#define Z8P_NPD_AFSVC_CMD_FLGSPD_VA      0xA03547E90ull /* u16: lo=flag, hi=spd */
+#define Z8P_NPD_SERVO_CMD_BASE_VA        0xA037DB940ull /* s32[4]: vel, tgt, ts, op */
+#define Z8P_NPD_SERVO_VEL_VA             0xA037DB940ull /* s32 commanded velocity */
+#define Z8P_NPD_SERVO_TGT_VA             0xA037DB944ull /* s32 final target pos */
+#define Z8P_NPD_SERVO_OP_VA              0xA037DB94Cull /* u32 final drive_op */
 #define Z8P_NPD_EXIF_LENS_MAKE_VA  0xA0456AAD8ull
 #define Z8P_NPD_EXIF_LENS_MODEL_VA 0xA0456AADEull
 #define Z8P_NPD_AF_LENS_INFO_VA    0xA037DBA50ull

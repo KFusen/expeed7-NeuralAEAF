@@ -166,7 +166,7 @@ void z8p_host_sleep(uint32_t ms)
 #define NPD_AFX9_VA    0xA037DBD00ull
 #define NPD_AFROOT_VA  0xA03751398ull
 #define NPD_ROOTOBJ_VA 0xA03752000ull
-#define NPD_AFSVC_VA   0xA03547DC0ull
+#define NPD_SERVO_VA   0xA037DB940ull
 #define MOCK_CTX_BYTES 0x8C000u
 
 _Alignas(64) static uint8_t g_ctx[MOCK_CTX_BYTES];
@@ -177,8 +177,8 @@ _Alignas(16) static uint8_t g_afx10[128];
 _Alignas(16) static uint8_t g_afx9[16];
 _Alignas(16) static uint8_t g_afroot[8];
 _Alignas(16) static uint8_t g_rootobj[32];
-_Alignas(16) static uint8_t g_afsvc[256];
-static int g_mock_afsvc_en;
+_Alignas(16) static uint8_t g_servo[32];
+static int g_mock_servo_en;
 static int g_mock_lens_id_en;
 static uint64_t g_block_lo, g_block_hi;
 
@@ -193,8 +193,8 @@ const uint8_t *z8p_test_np2k_map(uint64_t va)
     if (va >= NPD_LENS_VA_T && va < NPD_LENS_VA_T + sizeof(g_lens)) {
         return g_lens + (size_t)(va - NPD_LENS_VA_T);
     }
-    if (g_mock_afsvc_en && va >= NPD_AFSVC_VA && va < NPD_AFSVC_VA + sizeof(g_afsvc))
-        return g_afsvc + (size_t)(va - NPD_AFSVC_VA);
+    if (g_mock_servo_en && va >= NPD_SERVO_VA && va < NPD_SERVO_VA + sizeof(g_servo))
+        return g_servo + (size_t)(va - NPD_SERVO_VA);
     if (g_mock_lens_id_en) {
         if (va >= NPD_EXIF_VA_T && va < NPD_EXIF_VA_T + sizeof(g_exif_lens))
             return g_exif_lens + (size_t)(va - NPD_EXIF_VA_T);
@@ -383,8 +383,8 @@ static void mock_reset(uint64_t cntfrq)
     memset(g_afroot, 0, sizeof(g_afroot));
     memset(g_rootobj, 0, sizeof(g_rootobj));
     g_mock_lens_id_en = 0;
-    g_mock_afsvc_en = 0;
-    memset(g_afsvc, 0, sizeof(g_afsvc));
+    g_mock_servo_en = 0;
+    memset(g_servo, 0, sizeof(g_servo));
     memset(z8p_test_control, 0, sizeof(z8p_test_control));
     memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
     g_block_lo = 0ull;
@@ -2172,26 +2172,22 @@ static void test_clean_rescue_d1(void)
         mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
         mock_lens(12345, 12500);
         if (ipp != NULL) ipp->h9_seq = 0u;
-        g_mock_afsvc_en = 1;
-        g_afsvc[168] = 0x03u;
-        g_afsvc[169] = 0x01u;
-        w32(g_afsvc, 204u, (uint32_t)(-345));
-        g_afsvc[208] = 0x05u;
-        g_afsvc[209] = 0x2Au;
+        g_mock_servo_en = 1;
+        w32(g_servo, 0u, (uint32_t)(-123456));
+        w32(g_servo, 4u, 17420u);
+        w32(g_servo, 12u, 7u);
         z8p_test_cv = 2000000000ull;
         z8p_npd_on_grid_done(NPD_CTX_VA_T);
         rec = ring_slot_ptr(z8p_npd_staging(), 0u);
         fl = r32(rec, Z8P_NPD_FR_FLAGS);
-        CHECK(rs32(rec, Z8P_NPD_FR_LENS_TGT) == -345 &&
-              rec[Z8P_NPD_FR_AFSVC_TYPE] == 0x03u &&
-              rec[Z8P_NPD_FR_AFSVC_DIR] == 0x01u &&
-              ((fl >> Z8P_NPD_FR_FLAG_AFSVC_SPD_SHIFT) & 0xFFu) == 0x2Au &&
-              ((fl >> Z8P_NPD_FR_FLAG_AFSVC_FLG_SHIFT) & 0xFFu) == 0x05u,
-              "05.18 AFSVC tgt=%d type=%u dir=%u flags=0x%x",
+        CHECK(rs32(rec, Z8P_NPD_FR_LENS_TGT) == 17420 &&
+              ((fl >> Z8P_NPD_FR_FLAG_OP_SHIFT) & 0xFu) == 7u &&
+              (int32_t)((uint32_t)r16(rec, Z8P_NPD_FR_SERVO_VEL_LO) |
+                        (fl & 0xFFFF0000u)) == -123456,
+              "05.18 SERVO tgt=%d op=%u fl=0x%x",
               rs32(rec, Z8P_NPD_FR_LENS_TGT),
-              (unsigned)rec[Z8P_NPD_FR_AFSVC_TYPE],
-              (unsigned)rec[Z8P_NPD_FR_AFSVC_DIR], fl);
-        g_mock_afsvc_en = 0;
+              (unsigned)((fl >> Z8P_NPD_FR_FLAG_OP_SHIFT) & 0xFu), fl);
+        g_mock_servo_en = 0;
     }
 
     printf("NPD 05.12 clean 1.0x optical truth & D==1 full-speed rescue PASS\n");

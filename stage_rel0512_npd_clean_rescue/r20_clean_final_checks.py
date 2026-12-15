@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""05.18.00 NPD-Shadow final independent checks.
+"""05.19.00 NPD-Shadow final independent checks.
 
 Reads the packed image, linked probe, audits, host logs and optional QEMU
 Part C report and asserts every acceptance gate.  The deterministic re-pack is
@@ -21,8 +21,8 @@ ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 from r20_clean_pkg import open_package  # noqa: E402
 
-DIST = ROOT / "dist-probe-0518-afsvc-cmd"
-PKG = DIST / "Z_8_0518.bin"
+DIST = ROOT / "dist-probe-0519-servo-cmd"
+PKG = DIST / "Z_8_0519.bin"
 MANIFEST = DIST / "MANIFEST.json"
 AUDIT = DIST / "packer_audit.json"
 SUMS = DIST / "SHA256SUMS.txt"
@@ -31,8 +31,8 @@ BUILD = HERE.parent / "build_rel0512_npd_clean_rescue"
 
 EG_LEN = 81_807_711
 PACKAGE_BYTES = 99_051_117
-EG_NAME = "eg2070_051800.bi"
-IDENTITY = "05.18.00"
+EG_NAME = "eg2070_051900.bi"
+IDENTITY = "05.19.00"
 PUBLIC = "05.17"
 RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
@@ -81,7 +81,7 @@ def main() -> int:
     ck("package_bytes", len(raw) == PACKAGE_BYTES)
     pkg_sha = sha(raw)
     ck("package_sha256_manifest",
-       man.get("outputs", {}).get("Z_8_0518.bin", {}).get("sha256") == pkg_sha)
+       man.get("outputs", {}).get("Z_8_0519.bin", {}).get("sha256") == pkg_sha)
     ck("package_sums", pkg_sha in SUMS.read_text(encoding="utf-8"))
     ck("eg_bytes", len(eg) == EG_LEN)
     ck("eg_name", pkg.modules[2]["name"] == EG_NAME)
@@ -95,10 +95,10 @@ def main() -> int:
     ck("manifest_identity", man.get("identity") == IDENTITY)
     ck("manifest_eg_name",
        man.get("eg_module", {}).get("name") == EG_NAME)
-    ck("manifest_output", "Z_8_0518.bin" in (man.get("outputs") or {}))
+    ck("manifest_output", "Z_8_0519.bin" in (man.get("outputs") or {}))
     ck("packer_audit_pass", aud.get("package_sha256") == pkg_sha)
     ck("notes_identity", IDENTITY in NOTES.read_text(encoding="utf-8"))
-    ck("notes_public_5_18", "05.18" in NOTES.read_text(encoding="utf-8"))
+    ck("notes_public_5_19", "05.19" in NOTES.read_text(encoding="utf-8"))
 
     # ---- probe / cave / control --------------------------------------
     probe = (BUILD / "z8_probe_linked.bin").read_bytes()
@@ -334,14 +334,14 @@ def main() -> int:
     repack_root = BUILD / "repack_check"
     if repack_root.exists():
         shutil.rmtree(repack_root)
-    tgt = repack_root / "dist-probe-0518-afsvc-cmd"
+    tgt = repack_root / "dist-probe-0519-servo-cmd"
     tgt.mkdir(parents=True)
     r = subprocess.run([sys.executable, str(HERE / "pack_0512_npd_clean_rescue.py"),
                         "--out-dir", str(tgt)],
                        capture_output=True, text=True)
     ck("repack_rc", r.returncode == 0)
-    ck("repack_byte_identical", (tgt / "Z_8_0518.bin").is_file() and
-       (tgt / "Z_8_0518.bin").read_bytes() == raw)
+    ck("repack_byte_identical", (tgt / "Z_8_0519.bin").is_file() and
+       (tgt / "Z_8_0519.bin").read_bytes() == raw)
     shutil.rmtree(repack_root, ignore_errors=True)
 
     failed = sorted(k for k, v in checks.items() if not v)
