@@ -1,0 +1,542 @@
+{
+  "model": "Z8-NPDNet-v4",
+  "checkpoint": "models/neural_pdaf/v4_c525_c528/z8_npd_qat_state.pt",
+  "ground_truth": "100% pure physical lens encoder (0xA037D1F20); 0% Nikon stock disparity used in GT",
+  "diff_vs_eval_report_suite6": "Excludes v135_b2 (32 frames / 215 windows, NPD1 v1 without physical encoder) and never substitutes Nikon stock disparity_q8 on D<3 windows.",
+  "n_sources": 21,
+  "n_frames": 1328,
+  "n_windows": 20417,
+  "sum_window_bins": 20417,
+  "sum_frame_bins": 1328,
+  "sources": [
+    {
+      "name": "v2_mid",
+      "n_frames": 80,
+      "held_files": 10
+    },
+    {
+      "name": "v2_close",
+      "n_frames": 72,
+      "held_files": 9
+    },
+    {
+      "name": "n24_24mm",
+      "n_frames": 48,
+      "held_files": 6
+    },
+    {
+      "name": "n2470_70_f4",
+      "n_frames": 56,
+      "held_files": 7
+    },
+    {
+      "name": "n600_f63_b1",
+      "n_frames": 48,
+      "held_files": 6
+    },
+    {
+      "name": "n600_f63_b2",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n600_f80",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n600_f11",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n50_f18",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n50_f28",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n50_f40",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n50_f56",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n50_f80",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n24120_24_f4",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n24120_24_f56",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n24120_50_f4",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n24120_50_f56",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n24120_70_f4",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n24120_70_f56",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n24120_120_f4",
+      "n_frames": 64,
+      "held_files": 8
+    },
+    {
+      "name": "n24120_120_f56",
+      "n_frames": 64,
+      "held_files": 8
+    }
+  ],
+  "window_level": {
+    "[0,4)": {
+      "n": 4239,
+      "stock_valid_pct": 56.69,
+      "stock_on_d_lt3": {
+        "n": 2403,
+        "median_ae_px": 0.4316,
+        "mae_px": 0.753,
+        "sign_acc": 0.8265
+      },
+      "nn_v4_hc_pct": 72.49,
+      "nn_v4_on_same_d_lt3": {
+        "n": 2403,
+        "median_ae_px": 0.4024,
+        "mae_px": 0.7315,
+        "sign_acc": 0.8398
+      },
+      "nn_v4_on_hc": {
+        "n": 3073,
+        "median_ae_px": 0.4138,
+        "mae_px": 0.801,
+        "sign_acc": 0.8386
+      },
+      "nn_v4_on_all": {
+        "n": 4239,
+        "median_ae_px": 0.3811,
+        "mae_px": 0.8033,
+        "sign_acc": 0.85
+      },
+      "n_stock_d3": 1836,
+      "nn_v4_d3_hc_rescue": {
+        "n": 670,
+        "median_ae_px": 0.4521,
+        "mae_px": 1.0503,
+        "sign_acc": 0.8343
+      }
+    },
+    "[4,12)": {
+      "n": 4837,
+      "stock_valid_pct": 29.61,
+      "stock_on_d_lt3": {
+        "n": 1432,
+        "median_ae_px": 1.0352,
+        "mae_px": 1.3891,
+        "sign_acc": 1.0
+      },
+      "nn_v4_hc_pct": 59.21,
+      "nn_v4_on_same_d_lt3": {
+        "n": 1432,
+        "median_ae_px": 1.0139,
+        "mae_px": 1.3522,
+        "sign_acc": 1.0
+      },
+      "nn_v4_on_hc": {
+        "n": 2864,
+        "median_ae_px": 1.0508,
+        "mae_px": 1.4193,
+        "sign_acc": 0.9997
+      },
+      "nn_v4_on_all": {
+        "n": 4837,
+        "median_ae_px": 1.0014,
+        "mae_px": 1.5273,
+        "sign_acc": 0.9973
+      },
+      "n_stock_d3": 3405,
+      "nn_v4_d3_hc_rescue": {
+        "n": 1432,
+        "median_ae_px": 1.076,
+        "mae_px": 1.4865,
+        "sign_acc": 0.9993
+      }
+    },
+    "[12,25)": {
+      "n": 4021,
+      "stock_valid_pct": 9.0,
+      "stock_on_d_lt3": {
+        "n": 362,
+        "median_ae_px": 1.7119,
+        "mae_px": 2.3082,
+        "sign_acc": 1.0
+      },
+      "nn_v4_hc_pct": 36.61,
+      "nn_v4_on_same_d_lt3": {
+        "n": 362,
+        "median_ae_px": 1.621,
+        "mae_px": 2.0995,
+        "sign_acc": 1.0
+      },
+      "nn_v4_on_hc": {
+        "n": 1472,
+        "median_ae_px": 1.792,
+        "mae_px": 2.6446,
+        "sign_acc": 0.998
+      },
+      "nn_v4_on_all": {
+        "n": 4021,
+        "median_ae_px": 2.283,
+        "mae_px": 3.2741,
+        "sign_acc": 0.995
+      },
+      "n_stock_d3": 3659,
+      "nn_v4_d3_hc_rescue": {
+        "n": 1117,
+        "median_ae_px": 1.8685,
+        "mae_px": 2.8229,
+        "sign_acc": 0.9973
+      }
+    },
+    "[25,40)": {
+      "n": 1567,
+      "stock_valid_pct": 0.06,
+      "stock_on_d_lt3": {
+        "n": 1,
+        "median_ae_px": 2.6656,
+        "mae_px": 2.6656,
+        "sign_acc": 1.0
+      },
+      "nn_v4_hc_pct": 6.64,
+      "nn_v4_on_same_d_lt3": {
+        "n": 1,
+        "median_ae_px": 3.4117,
+        "mae_px": 3.4117,
+        "sign_acc": 1.0
+      },
+      "nn_v4_on_hc": {
+        "n": 104,
+        "median_ae_px": 6.1845,
+        "mae_px": 11.0442,
+        "sign_acc": 0.9615
+      },
+      "nn_v4_on_all": {
+        "n": 1567,
+        "median_ae_px": 9.836,
+        "mae_px": 15.5259,
+        "sign_acc": 0.8858
+      },
+      "n_stock_d3": 1566,
+      "nn_v4_d3_hc_rescue": {
+        "n": 103,
+        "median_ae_px": 6.2473,
+        "mae_px": 11.1183,
+        "sign_acc": 0.9612
+      }
+    },
+    "[40,58)": {
+      "n": 925,
+      "stock_valid_pct": 0.0,
+      "stock_on_d_lt3": {
+        "n": 0,
+        "median_ae_px": null,
+        "mae_px": null,
+        "sign_acc": null
+      },
+      "nn_v4_hc_pct": 3.03,
+      "nn_v4_on_same_d_lt3": {
+        "n": 0,
+        "median_ae_px": null,
+        "mae_px": null,
+        "sign_acc": null
+      },
+      "nn_v4_on_hc": {
+        "n": 28,
+        "median_ae_px": 8.5177,
+        "mae_px": 16.7055,
+        "sign_acc": 1.0
+      },
+      "nn_v4_on_all": {
+        "n": 925,
+        "median_ae_px": 21.1089,
+        "mae_px": 28.9225,
+        "sign_acc": 0.8259
+      },
+      "n_stock_d3": 925,
+      "nn_v4_d3_hc_rescue": {
+        "n": 28,
+        "median_ae_px": 8.5177,
+        "mae_px": 16.7055,
+        "sign_acc": 1.0
+      }
+    },
+    "[58,80)": {
+      "n": 765,
+      "stock_valid_pct": 0.0,
+      "stock_on_d_lt3": {
+        "n": 0,
+        "median_ae_px": null,
+        "mae_px": null,
+        "sign_acc": null
+      },
+      "nn_v4_hc_pct": 0.13,
+      "nn_v4_on_same_d_lt3": {
+        "n": 0,
+        "median_ae_px": null,
+        "mae_px": null,
+        "sign_acc": null
+      },
+      "nn_v4_on_hc": {
+        "n": 1,
+        "median_ae_px": 41.7279,
+        "mae_px": 41.7279,
+        "sign_acc": 1.0
+      },
+      "nn_v4_on_all": {
+        "n": 765,
+        "median_ae_px": 56.5882,
+        "mae_px": 63.3774,
+        "sign_acc": 0.5869
+      },
+      "n_stock_d3": 765,
+      "nn_v4_d3_hc_rescue": {
+        "n": 1,
+        "median_ae_px": 41.7279,
+        "mae_px": 41.7279,
+        "sign_acc": 1.0
+      }
+    },
+    "[80,inf)": {
+      "n": 4063,
+      "stock_valid_pct": 0.02,
+      "stock_on_d_lt3": {
+        "n": 1,
+        "median_ae_px": 430.622,
+        "mae_px": 430.622,
+        "sign_acc": 1.0
+      },
+      "nn_v4_hc_pct": 0.12,
+      "nn_v4_on_same_d_lt3": {
+        "n": 1,
+        "median_ae_px": 429.2196,
+        "mae_px": 429.2196,
+        "sign_acc": 1.0
+      },
+      "nn_v4_on_hc": {
+        "n": 5,
+        "median_ae_px": 429.2196,
+        "mae_px": 318.2102,
+        "sign_acc": 0.6
+      },
+      "nn_v4_on_all": {
+        "n": 4063,
+        "median_ae_px": 152.4302,
+        "mae_px": 166.0952,
+        "sign_acc": 0.5353
+      },
+      "n_stock_d3": 4062,
+      "nn_v4_d3_hc_rescue": {
+        "n": 4,
+        "median_ae_px": 293.1606,
+        "mae_px": 290.4578,
+        "sign_acc": 0.5
+      }
+    }
+  },
+  "frame_level_median": {
+    "[0,4)": {
+      "n_frames": 266,
+      "stock_valid_frame_pct": 99.25,
+      "stock_frame_median": {
+        "n": 264,
+        "median_ae_px": 0.2211,
+        "mae_px": 0.5006,
+        "sign_acc": 0.9091
+      },
+      "nn_v4_hc_frame_pct": 100.0,
+      "nn_v4_frame_median": {
+        "n": 266,
+        "median_ae_px": 0.2334,
+        "mae_px": 0.5586,
+        "sign_acc": 0.906
+      },
+      "n_stock_redbox_frames": 2,
+      "nn_v4_redbox_rescue": {
+        "n": 2,
+        "median_ae_px": 6.1686,
+        "mae_px": 6.1686,
+        "sign_acc": 0.0
+      }
+    },
+    "[4,12)": {
+      "n_frames": 310,
+      "stock_valid_frame_pct": 94.84,
+      "stock_frame_median": {
+        "n": 294,
+        "median_ae_px": 0.8626,
+        "mae_px": 1.1058,
+        "sign_acc": 1.0
+      },
+      "nn_v4_hc_frame_pct": 99.35,
+      "nn_v4_frame_median": {
+        "n": 308,
+        "median_ae_px": 0.8792,
+        "mae_px": 1.2293,
+        "sign_acc": 1.0
+      },
+      "n_stock_redbox_frames": 16,
+      "nn_v4_redbox_rescue": {
+        "n": 14,
+        "median_ae_px": 3.3514,
+        "mae_px": 4.3402,
+        "sign_acc": 1.0
+      }
+    },
+    "[12,25)": {
+      "n_frames": 258,
+      "stock_valid_frame_pct": 58.14,
+      "stock_frame_median": {
+        "n": 150,
+        "median_ae_px": 1.5649,
+        "mae_px": 2.2549,
+        "sign_acc": 1.0
+      },
+      "nn_v4_hc_frame_pct": 84.11,
+      "nn_v4_frame_median": {
+        "n": 217,
+        "median_ae_px": 1.8029,
+        "mae_px": 2.3814,
+        "sign_acc": 0.9954
+      },
+      "n_stock_redbox_frames": 108,
+      "nn_v4_redbox_rescue": {
+        "n": 69,
+        "median_ae_px": 2.5069,
+        "mae_px": 3.5441,
+        "sign_acc": 0.9855
+      }
+    },
+    "[25,40)": {
+      "n_frames": 111,
+      "stock_valid_frame_pct": 0.9,
+      "stock_frame_median": {
+        "n": 1,
+        "median_ae_px": 2.6656,
+        "mae_px": 2.6656,
+        "sign_acc": 1.0
+      },
+      "nn_v4_hc_frame_pct": 28.83,
+      "nn_v4_frame_median": {
+        "n": 32,
+        "median_ae_px": 6.3482,
+        "mae_px": 12.0075,
+        "sign_acc": 0.9062
+      },
+      "n_stock_redbox_frames": 110,
+      "nn_v4_redbox_rescue": {
+        "n": 31,
+        "median_ae_px": 7.1497,
+        "mae_px": 12.2848,
+        "sign_acc": 0.9032
+      }
+    },
+    "[40,58)": {
+      "n_frames": 60,
+      "stock_valid_frame_pct": 0.0,
+      "stock_frame_median": {
+        "n": 0,
+        "median_ae_px": null,
+        "mae_px": null,
+        "sign_acc": null
+      },
+      "nn_v4_hc_frame_pct": 18.33,
+      "nn_v4_frame_median": {
+        "n": 11,
+        "median_ae_px": 17.7158,
+        "mae_px": 17.7717,
+        "sign_acc": 1.0
+      },
+      "n_stock_redbox_frames": 60,
+      "nn_v4_redbox_rescue": {
+        "n": 11,
+        "median_ae_px": 17.7158,
+        "mae_px": 17.7717,
+        "sign_acc": 1.0
+      }
+    },
+    "[58,80)": {
+      "n_frames": 55,
+      "stock_valid_frame_pct": 0.0,
+      "stock_frame_median": {
+        "n": 0,
+        "median_ae_px": null,
+        "mae_px": null,
+        "sign_acc": null
+      },
+      "nn_v4_hc_frame_pct": 1.82,
+      "nn_v4_frame_median": {
+        "n": 1,
+        "median_ae_px": 41.7279,
+        "mae_px": 41.7279,
+        "sign_acc": 1.0
+      },
+      "n_stock_redbox_frames": 55,
+      "nn_v4_redbox_rescue": {
+        "n": 1,
+        "median_ae_px": 41.7279,
+        "mae_px": 41.7279,
+        "sign_acc": 1.0
+      }
+    },
+    "[80,inf)": {
+      "n_frames": 268,
+      "stock_valid_frame_pct": 0.37,
+      "stock_frame_median": {
+        "n": 1,
+        "median_ae_px": 430.622,
+        "mae_px": 430.622,
+        "sign_acc": 1.0
+      },
+      "nn_v4_hc_frame_pct": 1.49,
+      "nn_v4_frame_median": {
+        "n": 4,
+        "median_ae_px": 285.068,
+        "mae_px": 285.682,
+        "sign_acc": 0.75
+      },
+      "n_stock_redbox_frames": 267,
+      "nn_v4_redbox_rescue": {
+        "n": 3,
+        "median_ae_px": 140.9164,
+        "mae_px": 237.8361,
+        "sign_acc": 0.6667
+      }
+    }
+  }
+}
