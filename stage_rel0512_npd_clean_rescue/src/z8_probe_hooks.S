@@ -270,6 +270,20 @@ z8_probe_rev_brake_trampoline:
         b       fw_soft_limit_clamp     /* 0x40E0F0D8 */
         .size   z8_probe_rev_brake_trampoline, .-z8_probe_rev_brake_trampoline
 
+/* 05.20.00 fifteenth hook: main AF-C servo (0x40E0F660) op==3 guard.
+ * Site 0x40E0FCA0 is stock `bl 0x40E0F0D8` (0x97FFFD0E). */
+        .balign 16
+        .global z8_probe_servo_op3_trampoline
+        .type   z8_probe_servo_op3_trampoline,%function
+z8_probe_servo_op3_trampoline:
+        stp     x29, x30, [sp, #-0x20]!
+        str     x0, [sp, #0x10]
+        bl      z8p_servo_op3_guard_hook
+        ldr     x0, [sp, #0x10]
+        ldp     x29, x30, [sp], #0x20
+        b       fw_soft_limit_clamp     /* 0x40E0F0D8 */
+        .size   z8_probe_servo_op3_trampoline, .-z8_probe_servo_op3_trampoline
+
 /* Stage B2-2 fifth hook: People/Animal mode tap.
  *
  * Stock 0x40DFF66C is "ldr w8, [x20]" (0x880240B9) followed by

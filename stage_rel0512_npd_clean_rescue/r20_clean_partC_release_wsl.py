@@ -68,13 +68,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0519-servo-cmd" / "MANIFEST.json"
+MANIFEST = ROOT / "dist-probe-0520-viltrox-op3-guard" / "MANIFEST.json"
 LINK_JSON = HERE.parent / "build_rel0512_npd_clean_rescue" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "05.19.00"
+IDENTITY = "05.20.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -261,7 +261,8 @@ HOOKS = ((0x40DFF680, "z8_probe_result_trampoline"),
          (0x40FE7E68, "z8_probe_h3_trampoline"),
          (0x40FEBA20, "z8_probe_h1_trampoline"),
          (0x40FEA1E0, "z8_probe_s2_trampoline"),
-         (0x40E2C1A4, "z8_probe_npd_trampoline"))
+         (0x40E2C1A4, "z8_probe_npd_trampoline"),
+         (0x40E0FCA0, "z8_probe_servo_op3_trampoline"))
 STOCK_SITES = ((0x40695D28, 0xD29A1608),
                (0x40695D40, 0xD29A1608),
                (0x40217CB4, 0xB8287934),
@@ -1668,7 +1669,7 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0519-servo-cmd" / "Z_8_0519.bin")
+                    default=ROOT / "dist-probe-0520-viltrox-op3-guard" / "Z_8_0520.bin")
     ap.add_argument("--card", type=pathlib.Path, default=None)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
@@ -1698,11 +1699,11 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0519.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0520.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0519.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0520.bin"]["sha256"]))
 
     stock_seed = None
     if fresh_card:

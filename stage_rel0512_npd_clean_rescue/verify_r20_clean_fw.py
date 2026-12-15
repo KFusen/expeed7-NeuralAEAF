@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Independent 05.19.00 (`C 4.85`) NPD-Shadow dual-skeleton firmware audit.
+"""Independent 05.20.00 (`C 4.85`) NPD-Shadow dual-skeleton firmware audit.
 
-Re-derives every release, contract, 14-hook, cave, sanitizer, embedded qdata
+Re-derives every release, contract, 15-hook, cave, sanitizer, embedded qdata
 and NPD-shadow-only card/writer invariant directly from
-`dist-probe-0519-servo-cmd/Z_8_0519.bin`, official `Z_8_0311.bin`, and
+`dist-probe-0520-viltrox-op3-guard/Z_8_0520.bin`, official `Z_8_0311.bin`, and
 proven real-Z8 base `Z_8_0464.bin`.
 """
 from __future__ import annotations
@@ -30,10 +30,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0519-servo-cmd" / "Z_8_0519.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0519-servo-cmd" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0519-servo-cmd" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0519-servo-cmd" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0520-viltrox-op3-guard" / "Z_8_0520.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0520-viltrox-op3-guard" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0520-viltrox-op3-guard" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0520-viltrox-op3-guard" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -64,9 +64,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "05.19.00"
+IDENTITY = "05.20.00"
 PUBLIC = "05.17"
-EG_NAME = "eg2070_051900.bi"
+EG_NAME = "eg2070_052000.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -161,6 +161,7 @@ HOOKS = (
     (0x40FEBA20, "b",  "z8_probe_h1_trampoline"),
     (0x40FEA1E0, "bl", "z8_probe_s2_trampoline"),
     (0x40E2C1A4, "bl", "z8_probe_npd_trampoline"),
+    (0x40E0FCA0, "bl", "z8_probe_servo_op3_trampoline"),
 )
 STOCK_SITES = {
     0x40E06CA8: 0xB9005AF9,
@@ -459,9 +460,9 @@ def main() -> int:
             "va": hex(va), "kind": kind, "symbol": name,
             "target_va": hex(target), "final_word": f"{final_word:08x}", "ok": ok,
         })
-    check("fourteen_hooks_exact", len(HOOKS) == 14 and hook_ok, hook_records)
+    check("fourteen_hooks_exact", len(HOOKS) == 15 and hook_ok, hook_records)
     check("fourteen_distinct_targets",
-          len({int(symbols[n]["va"], 16) for _v, _k, n in HOOKS}) == 14)
+          len({int(symbols[n]["va"], 16) for _v, _k, n in HOOKS}) == 15)
 
     # Retired & stock sites untouched
     stock_ok = all(
@@ -553,7 +554,7 @@ def main() -> int:
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0519.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0520.bin"]["sha256"] == sha(raw))
     check("manifest_npd_shadow",
           man.get("npd_shadow", {}).get("enabled") is True
           and man.get("npd_shadow", {}).get("npd_shadow_enabled") == 1
@@ -597,7 +598,7 @@ def main() -> int:
               for n, r in elf3_records.items()))
     check("packer_audit_match",
           pa["package_sha256"] == sha(raw)
-          and pa["hook_count"] == 14
+          and pa["hook_count"] == 15
           and pa["hook_count_exact"] is True
           and pa["second_cave_zero"] is True
           and pa["elf3_tables_verified"] is True

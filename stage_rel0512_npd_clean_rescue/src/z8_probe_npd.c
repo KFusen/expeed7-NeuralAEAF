@@ -36,6 +36,7 @@
 #include "z8_probe.h"
 #include "z8_probe_np2k.h"
 #include "z8_probe_npd.h"
+#include "z8_probe_rev.h"
 
 #if Z8P_NPD_CAP_ENABLED
 
@@ -1949,6 +1950,59 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
         }
     }
     (void)n_valid_raw;
+}
+
+/* ------------------------------------------------------------------ */
+/* Hook #15: main AF-C servo op==3 guard (third-party fast primes only) */
+/* ------------------------------------------------------------------ */
+void z8p_servo_op3_guard_hook(z8p_servo_out_arg_t *arg)
+{
+    z8p_npd_shadow_state_t *st;
+    z8p_control_t *c;
+    uint64_t now, f;
+    int32_t vel, def_q8, abs_def_q8;
+    int fresh;
+
+    if (arg == 0 || arg->drive_op == 0 || arg->cmd == 0) return;
+    if (*arg->drive_op != 3u) return;
+    st = z8p_npd_state();
+    if (st == 0 || st->magic != Z8P_NPD_STATE_MAGIC) return;
+    if (st->lens_profile_id != Z8P_NPD_LENS_PROF_VILTROX_135 &&
+        st->lens_profile_id != Z8P_NPD_LENS_PROF_3RDPARTY_FAST) return;
+
+    vel = arg->cmd[0];
+    now = z8p_read_cv();
+    c = z8p_get_control();
+    f = (c != 0 && c->cntfrq != 0ull) ? c->cntfrq : 24000000ull;
+    fresh = (st->ll_have_prev != 0u && now >= st->ll_prev_ts &&
+             (now - st->ll_prev_ts) <= npd_ms_ticks(f, 60u));
+    def_q8 = fresh ? st->ll_prev_med_q8 : 0;
+    abs_def_q8 = (def_q8 < 0) ? -def_q8 : def_q8;
+
+    if (fresh != 0 && abs_def_q8 >= 128 &&
+        ((vel > 0 && def_q8 < 0) || (vel < 0 && def_q8 > 0))) {
+        arg->cmd[0] = 0;
+        arg->cmd[3] = 4;
+        arg->cmd[10] = 0;
+        *arg->drive_op = 4u;
+        npd_st32(Z8P_NPD_SERVO_VEL_VA, 0u);
+        npd_st32(Z8P_NPD_SERVO_OP_VA, 4u);
+        st->ll_brake_frames++;
+    } else if (fresh != 0 && abs_def_q8 < (12 * 256)) {
+        arg->cmd[0] = 0;
+        arg->cmd[3] = 4;
+        arg->cmd[10] = 0;
+        *arg->drive_op = 4u;
+        npd_st32(Z8P_NPD_SERVO_VEL_VA, 0u);
+        npd_st32(Z8P_NPD_SERVO_OP_VA, 4u);
+        st->ll_damp_frames++;
+    } else {
+        int32_t vhalf = (int32_t)((int64_t)vel >> 1);
+        arg->cmd[0] = vhalf;
+        arg->cmd[10] = vhalf;
+        npd_st32(Z8P_NPD_SERVO_VEL_VA, (uint32_t)vhalf);
+        st->ll_lead_frames++;
+    }
 }
 
 /* ------------------------------------------------------------------ */

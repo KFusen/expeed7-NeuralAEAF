@@ -388,10 +388,12 @@ _Static_assert(Z8P_NPD_WS_OFF + sizeof(z8_npd_workspace_t) <=
                Z8P_NPD_SHADOW_OFF, "workspace fits 16 KiB slot");
 
 struct z8p_control;
+struct z8p_servo_out_arg;
 
 #if Z8P_NPD_CAP_ENABLED
 void z8p_npd_init(struct z8p_control *c);
 void z8p_npd_on_grid_done(uint64_t ctx_va);
+void z8p_servo_op3_guard_hook(struct z8p_servo_out_arg *arg);
 void z8p_npd_poll(struct z8p_control *c);
 uint8_t *z8p_npd_staging(void);
 z8p_npd_shadow_state_t *z8p_npd_state(void);
@@ -399,6 +401,7 @@ z8_npd_workspace_t *z8p_npd_workspace(void);
 #else
 static inline void z8p_npd_init(struct z8p_control *c) { (void)c; }
 static inline void z8p_npd_on_grid_done(uint64_t ctx_va) { (void)ctx_va; }
+static inline void z8p_servo_op3_guard_hook(struct z8p_servo_out_arg *arg) { (void)arg; }
 static inline void z8p_npd_poll(struct z8p_control *c) { (void)c; }
 static inline uint8_t *z8p_npd_staging(void) { return 0; }
 static inline z8p_npd_shadow_state_t *z8p_npd_state(void) { return 0; }

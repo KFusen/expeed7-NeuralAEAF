@@ -88,6 +88,7 @@ HOOK_SYMBOLS = (
     "z8_probe_h1_trampoline", "z8_probe_h2_trampoline",
     "z8_probe_h3_trampoline", "z8_probe_s2_trampoline",
     "z8_probe_npd_trampoline",
+    "z8_probe_servo_op3_trampoline",
 )
 RETIRED = (
     "z8_probe_gui_theme_trampoline", "fw_gui_theme_resume",

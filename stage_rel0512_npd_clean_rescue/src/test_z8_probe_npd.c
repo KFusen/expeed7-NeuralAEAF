@@ -26,6 +26,7 @@
 #include "z8_probe.h"
 #include "z8_probe_np2k.h"
 #include "z8_probe_npd.h"
+#include "z8_probe_rev.h"
 #include "z8_npd_infer.h"
 
 extern uint64_t z8p_test_auto_step;
@@ -2187,6 +2188,83 @@ static void test_clean_rescue_d1(void)
               "05.18 SERVO tgt=%d op=%u fl=0x%x",
               rs32(rec, Z8P_NPD_FR_LENS_TGT),
               (unsigned)((fl >> Z8P_NPD_FR_FLAG_OP_SHIFT) & 0xFu), fl);
+        g_mock_servo_en = 0;
+    }
+
+    /* 10k: Hook #15 main servo op==3 guard (third-party fast primes only). */
+    {
+        z8p_npd_shadow_state_t *st;
+        z8p_servo_out_arg_t arg;
+        int32_t cmd[16];
+        uint32_t op;
+        uint32_t k;
+        static const struct {
+            uint32_t prof; uint32_t op_in; int32_t vel; int32_t def;
+        } sc[5] = {
+            { 0u, 3u, -604, 422 },
+            { 2u, 3u, -604, 422 },
+            { 2u, 3u, 870, 545 },
+            { 2u, 3u, 800, 3840 },
+            { 2u, 4u, 0, 545 },
+        };
+        mock_reset(24000000ull);
+        st = z8p_npd_state();
+        CHECK(st != NULL && st->magic == Z8P_NPD_STATE_MAGIC, "10k state");
+        g_mock_servo_en = 1;
+        for (k = 0u; k < 5u; k++) {
+            uint32_t i;
+            z8p_test_cv = 2000000000ull;
+            st->lens_profile_id = sc[k].prof;
+            st->ll_have_prev = 1u;
+            st->ll_prev_ts = z8p_test_cv;
+            st->ll_prev_med_q8 = sc[k].def;
+            st->ll_brake_frames = 0u;
+            st->ll_damp_frames = 0u;
+            st->ll_lead_frames = 0u;
+            for (i = 0u; i < 16u; i++) cmd[i] = 0x7777;
+            cmd[0] = sc[k].vel;
+            cmd[3] = (int32_t)sc[k].op_in;
+            cmd[10] = sc[k].vel;
+            if (k == 4u) cmd[1] = 15658;
+            op = sc[k].op_in;
+            arg.cmd = cmd;
+            arg.drive_op = &op;
+            w32(g_servo, 0u, 0x55555555u);
+            w32(g_servo, 12u, 0x55555555u);
+            z8p_servo_op3_guard_hook(&arg);
+            if (k == 0u) {
+                CHECK(cmd[0] == -604 && op == 3u && st->ll_brake_frames == 0u &&
+                      st->ll_damp_frames == 0u && st->ll_lead_frames == 0u &&
+                      r32(g_servo, 0u) == 0x55555555u,
+                      "05.20 s1 nikkor bypass cmd0=%d op=%u", cmd[0], op);
+            } else if (k == 1u) {
+                CHECK(cmd[0] == 0 && cmd[3] == 4 && cmd[10] == 0 && op == 4u &&
+                      r32(g_servo, 0u) == 0u && r32(g_servo, 12u) == 4u &&
+                      st->ll_brake_frames == 1u && st->ll_damp_frames == 0u,
+                      "05.20 s2 brake cmd0=%d op=%u brake=%u", cmd[0], op,
+                      st->ll_brake_frames);
+            } else if (k == 2u) {
+                CHECK(cmd[0] == 0 && cmd[3] == 4 && cmd[10] == 0 && op == 4u &&
+                      r32(g_servo, 0u) == 0u && r32(g_servo, 12u) == 4u &&
+                      st->ll_damp_frames == 1u && st->ll_brake_frames == 0u,
+                      "05.20 s3 damp cmd0=%d op=%u damp=%u", cmd[0], op,
+                      st->ll_damp_frames);
+            } else if (k == 3u) {
+                CHECK(cmd[0] == 400 && cmd[10] == 400 && op == 3u &&
+                      r32(g_servo, 0u) == 400u &&
+                      st->ll_lead_frames == 1u && st->ll_brake_frames == 0u &&
+                      st->ll_damp_frames == 0u,
+                      "05.20 s4 lead cmd0=%d op=%u lead=%u", cmd[0], op,
+                      st->ll_lead_frames);
+            } else {
+                CHECK(cmd[0] == 0 && cmd[1] == 15658 && cmd[3] == 4 &&
+                      cmd[10] == 0 && op == 4u &&
+                      r32(g_servo, 0u) == 0x55555555u &&
+                      st->ll_brake_frames == 0u && st->ll_damp_frames == 0u &&
+                      st->ll_lead_frames == 0u,
+                      "05.20 s5 op4 passthrough cmd0=%d op=%u", cmd[0], op);
+            }
+        }
         g_mock_servo_en = 0;
     }
 
