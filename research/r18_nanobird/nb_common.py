@@ -13,6 +13,7 @@ from __future__ import annotations
 import ctypes as C
 import hashlib
 import json
+import os
 import pathlib
 import sys
 
@@ -35,12 +36,8 @@ VETO_SHA = "8a9b060dc662f3ed388e92dd9205949e58f6b9de61b9fe2be3b8e3c28fd4eeae"
 DLL_C = PROJ / "selftrain/z8_probe/stage6h_vetohead/build/z8ai_infer.dll"
 BENCH_645 = PROJ / "selftrain/sony_research/stage_s2b_npu_distill/eval/s2b_bench_645.json"
 BENCH_FRAMES = PROJ / "selftrain/sony_research/stage_s1_bench/frames"
-PARROT = pathlib.Path(
-    r"C:\Users\chyfa\.gemini\antigravity\brain"
-    r"\e83fa39a-f437-45a1-82e2-a1cdff079139"
-    r"\.user_uploaded\media_1796853446310_81669182.jpg"
-)
-E7RUN_FRAMES = pathlib.Path(r"C:\Users\chyfa\AppData\Local\Temp\e7run\frames")
+PARROT = pathlib.Path(os.environ.get("Z8_SAMPLE_PARROT_JPG", "sample_parrot.jpg"))
+E7RUN_FRAMES = pathlib.Path(r"<TEMP_E7RUN>\frames")
 NATIVE_ENVS = {
     "1_clean_gull": "gull",
     "8_flying_eagle": "eagle",

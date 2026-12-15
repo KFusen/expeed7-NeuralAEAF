@@ -13,9 +13,9 @@ Contrary to the early hypothesis that `L[65]` / `R[65]` were raw intensity profi
 2. **`0x40DF5C18` averages 1–4 complementary correlation lines into two scratch buffers**:
    - `L[65]` (`0xA037D2D90`, `65 × s32` + `meta0 @ +0x104`, `meta1 @ +0x108`)
    - `R[65]` (`0xA037D2EA0`, `65 × s32` + `meta0 @ +0x104`, `meta1 @ +0x108`)
-3. **Every evaluated window `k` (`0 <= k < *(u16*)ctx`) permanently retains its OWN `L[65]` and `R[65]` inside `ctx` (`0xA03870C80`)!**
+3. **Every evaluated window `k` (`0 <= k < *(u16*)ctx`) permanently retains its OWN `L[65]` and `R[65]` inside `ctx` (`0xA03870C80`).**
    - At `0x40DF3F54` → `0x40DF4188..0x40DF4234`, **ALL four modes (`0, 2, 4, 6`)** execute `memcpy(rec + 0x138, 0xA037D2D90, 0x104)` and `memcpy(rec + 0x23C, 0xA037D2EA0, 0x104)` before advancing to the next window.
-   - Earlier `PD74` snapshots read `0xA037D2D90/EA0` *after* the 17×29 loop finished, capturing only the bottom-right corner window. Reading `rec = ctx + 4 + k * 0x3BC` gives the **true active-ROI 3×3 (9-window) `2 × 65` hardware correlation volume** — including failed/red-box (`state D == 3`) windows!
+   - Earlier `PD74` snapshots read `0xA037D2D90/EA0` *after* the 17×29 loop finished, capturing only the bottom-right corner window. Reading `rec = ctx + 4 + k * 0x3BC` gives the **true active-ROI 3×3 (9-window) `2 × 65` hardware correlation volume** — including failed/red-box (`state D == 3`) windows.
 
 ---
 
@@ -90,7 +90,7 @@ All parameters live at fixed offsets inside `ctx = 0xA03870C80`:
    ```c
    final_A = w27 + rec->field_curv_4c + g_off70;
    ```
-   Because `K_lens`, `K_ch`, `offset_10`, `field_curv_4c`, and `g_off70` come live from Nikon's own per-lens tables in `ctx`, a **single Z 8 Neural PDAF model predicting lens-agnostic `disparity_q8`** works natively across **every Z-mount lens** without per-lens training!
+   Because `K_lens`, `K_ch`, `offset_10`, `field_curv_4c`, and `g_off70` come live from Nikon's own per-lens tables in `ctx`, a **single Z 8 Neural PDAF model predicting lens-agnostic `disparity_q8`** works natively across **every Z-mount lens** without per-lens training.
 
 ---
 

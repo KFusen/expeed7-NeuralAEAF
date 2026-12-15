@@ -42,6 +42,12 @@
 #define Z8P_NPD_ACTIVE_ENABLED 1
 #endif
 
+/* 1 (default, C 5.25): emit A:\/B:\Z8NPDSHD.BIN.  0 (C 5.26 silent daily
+ * build): compile out ring append, header/CRC and card emit entirely. */
+#ifndef Z8P_NPD_CARD_LOG_ENABLED
+#define Z8P_NPD_CARD_LOG_ENABLED 1
+#endif
+
 /* File / ring geometry. */
 #define Z8P_NPD_SHADOW_FILE_BYTES        62472u
 #define Z8P_NPD_SHADOW_HEADER_BYTES      1024u

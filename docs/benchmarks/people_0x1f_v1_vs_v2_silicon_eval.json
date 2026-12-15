@@ -1,0 +1,251 @@
+{
+  "results": [
+    {
+      "variant": "people_0x1f",
+      "qdata": "E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f.bin",
+      "conf_thr": 0.25,
+      "wraps": 0,
+      "layer_wraps": {},
+      "pass": true,
+      "coco_people": {
+        "dataset": "COCO-val2017",
+        "n": 500,
+        "eye_recall_15px": 0.6297,
+        "eye_med_px": 2.91,
+        "head_recall_iou50": 0.348,
+        "head_mean_iou": 0.3088,
+        "kp_recall_15px": 0.5186,
+        "per_kp": {
+          "left_eye": {
+            "recall_15px": 0.6861,
+            "med_px": 4.38,
+            "n": 274
+          },
+          "right_eye": {
+            "recall_15px": 0.5927,
+            "med_px": 4.44,
+            "n": 275
+          },
+          "nose": {
+            "recall_15px": 0.6258,
+            "med_px": 4.22,
+            "n": 310
+          },
+          "left_ear": {
+            "recall_15px": 0.5265,
+            "med_px": 5.36,
+            "n": 245
+          },
+          "right_ear": {
+            "recall_15px": 0.4841,
+            "med_px": 5.98,
+            "n": 252
+          },
+          "left_shoulder": {
+            "recall_15px": 0.563,
+            "med_px": 9.34,
+            "n": 405
+          },
+          "right_shoulder": {
+            "recall_15px": 0.5185,
+            "med_px": 10.09,
+            "n": 405
+          },
+          "left_elbow": {
+            "recall_15px": 0.3735,
+            "med_px": 19.13,
+            "n": 340
+          },
+          "right_elbow": {
+            "recall_15px": 0.3429,
+            "med_px": 19.03,
+            "n": 350
+          }
+        }
+      },
+      "back_view": {
+        "n_back": 184,
+        "back_head_recall_iou50": 0.0543,
+        "back_head_mean_iou": 0.1097,
+        "back_shoulder_recall_15px": 0.375
+      },
+      "profile_view": {
+        "n_profile": 83,
+        "profile_eye_recall_15px": 0.3735,
+        "profile_head_recall_iou50": 0.241
+      },
+      "neg_coco": {
+        "n": 300,
+        "thr_0.25": {
+          "any_fp_rate": 0.51,
+          "eye_fp_rate": 0.1933,
+          "head_fp_rate": 0.2767,
+          "boxes_per_img": 2.4233
+        },
+        "thr_0.30": {
+          "any_fp_rate": 0.3267,
+          "eye_fp_rate": 0.1133,
+          "head_fp_rate": 0.16,
+          "boxes_per_img": 1.03
+        },
+        "thr_0.35": {
+          "any_fp_rate": 0.19,
+          "eye_fp_rate": 0.05,
+          "head_fp_rate": 0.1,
+          "boxes_per_img": 0.4733
+        }
+      },
+      "neg_tree": {
+        "n": 300,
+        "thr_0.25": {
+          "any_fp_rate": 0.2233,
+          "eye_fp_rate": 0.0533,
+          "head_fp_rate": 0.1167,
+          "boxes_per_img": 0.7467
+        },
+        "thr_0.30": {
+          "any_fp_rate": 0.1467,
+          "eye_fp_rate": 0.0233,
+          "head_fp_rate": 0.0867,
+          "boxes_per_img": 0.3167
+        },
+        "thr_0.35": {
+          "any_fp_rate": 0.06,
+          "eye_fp_rate": 0.01,
+          "head_fp_rate": 0.04,
+          "boxes_per_img": 0.11
+        }
+      },
+      "bark_stress": {
+        "n_tree_peek": 25,
+        "visible_eye_recall_15px": 0.04,
+        "visible_eye_med_px": 0.2,
+        "occluded_bark_eye_fp_rate": 0.0
+      }
+    },
+    {
+      "variant": "people_0x1f",
+      "qdata": "E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f_v2.bin",
+      "conf_thr": 0.25,
+      "wraps": 0,
+      "layer_wraps": {},
+      "pass": true,
+      "coco_people": {
+        "dataset": "COCO-val2017",
+        "n": 500,
+        "eye_recall_15px": 0.6297,
+        "eye_med_px": 2.77,
+        "head_recall_iou50": 0.414,
+        "head_mean_iou": 0.3447,
+        "kp_recall_15px": 0.4972,
+        "per_kp": {
+          "left_eye": {
+            "recall_15px": 0.7007,
+            "med_px": 3.67,
+            "n": 274
+          },
+          "right_eye": {
+            "recall_15px": 0.6364,
+            "med_px": 3.85,
+            "n": 275
+          },
+          "nose": {
+            "recall_15px": 0.6387,
+            "med_px": 4.29,
+            "n": 310
+          },
+          "left_ear": {
+            "recall_15px": 0.5469,
+            "med_px": 4.66,
+            "n": 245
+          },
+          "right_ear": {
+            "recall_15px": 0.5238,
+            "med_px": 5.34,
+            "n": 252
+          },
+          "left_shoulder": {
+            "recall_15px": 0.5037,
+            "med_px": 8.87,
+            "n": 405
+          },
+          "right_shoulder": {
+            "recall_15px": 0.4642,
+            "med_px": 8.99,
+            "n": 405
+          },
+          "left_elbow": {
+            "recall_15px": 0.3029,
+            "med_px": 14.49,
+            "n": 340
+          },
+          "right_elbow": {
+            "recall_15px": 0.2686,
+            "med_px": 18.19,
+            "n": 350
+          }
+        }
+      },
+      "back_view": {
+        "n_back": 184,
+        "back_head_recall_iou50": 0.0978,
+        "back_head_mean_iou": 0.112,
+        "back_shoulder_recall_15px": 0.3269
+      },
+      "profile_view": {
+        "n_profile": 83,
+        "profile_eye_recall_15px": 0.3614,
+        "profile_head_recall_iou50": 0.2892
+      },
+      "neg_coco": {
+        "n": 300,
+        "thr_0.25": {
+          "any_fp_rate": 0.2167,
+          "eye_fp_rate": 0.0767,
+          "head_fp_rate": 0.1833,
+          "boxes_per_img": 0.78
+        },
+        "thr_0.30": {
+          "any_fp_rate": 0.0867,
+          "eye_fp_rate": 0.0233,
+          "head_fp_rate": 0.0567,
+          "boxes_per_img": 0.2067
+        },
+        "thr_0.35": {
+          "any_fp_rate": 0.04,
+          "eye_fp_rate": 0.0133,
+          "head_fp_rate": 0.0233,
+          "boxes_per_img": 0.08
+        }
+      },
+      "neg_tree": {
+        "n": 300,
+        "thr_0.25": {
+          "any_fp_rate": 0.0533,
+          "eye_fp_rate": 0.01,
+          "head_fp_rate": 0.0433,
+          "boxes_per_img": 0.1633
+        },
+        "thr_0.30": {
+          "any_fp_rate": 0.0267,
+          "eye_fp_rate": 0.0033,
+          "head_fp_rate": 0.0233,
+          "boxes_per_img": 0.0633
+        },
+        "thr_0.35": {
+          "any_fp_rate": 0.0067,
+          "eye_fp_rate": 0.0,
+          "head_fp_rate": 0.0067,
+          "boxes_per_img": 0.0067
+        }
+      },
+      "bark_stress": {
+        "n_tree_peek": 25,
+        "visible_eye_recall_15px": 0.12,
+        "visible_eye_med_px": 5.49,
+        "occluded_bark_eye_fp_rate": 0.04
+      }
+    }
+  ],
+  "compare_markdown": "| metric | v1 (people_skeleton_0x1f.bin) | v2 (people_skeleton_0x1f_v2.bin) | delta |\n|---|---:|---:|---:|\n| wraps | 0 | 0 | +0 |\n| people eye recall@15px | 63.0% | 63.0% | +0.0pp |\n| people eye med px | 2.910 | 2.770 | -0.140 |\n| people head recall@IoU.5 | 34.8% | 41.4% | +6.6pp |\n| people head mean IoU | 0.309 | 0.345 | +0.036 |\n| people kp recall@15px | 51.9% | 49.7% | -2.1pp |\n| back n | 184 | 184 | +0 |\n| back head recall@IoU.5 | 5.4% | 9.8% | +4.3pp |\n| back head mean IoU | 0.110 | 0.112 | +0.002 |\n| back shoulder recall@15px | 37.5% | 32.7% | -4.8pp |\n| profile n | 83 | 83 | +0 |\n| profile eye recall@15px | 37.4% | 36.1% | -1.2pp |\n| profile head recall@IoU.5 | 24.1% | 28.9% | +4.8pp |\n| bark n_tree_peek | 25 | 25 | +0 |\n| bark visible eye recall | 4.0% | 12.0% | +8.0pp |\n| bark visible eye med px | 0.200 | 5.490 | +5.290 |\n| bark occluded-eye FP | 0.0% | 4.0% | +4.0pp |"
+}

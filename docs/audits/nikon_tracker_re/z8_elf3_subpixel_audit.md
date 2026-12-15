@@ -364,7 +364,7 @@ This is a second, independent integer truncation point. **Even if ELF3 emitted Q
 
 ### 4.5 Real-run corroboration (C 4.73 probe, same 12-byte contract)
 
-`C:\Users\chyfa\Downloads\Z8BRNP2K.BIN` (2,048 B, SHA-256 `b2d1aab1…9cd30`) contains canonical 16-byte probe boxes at file offset `0x100` (probe format `{u16 x,y,w,h; u32 cls; u32 score}`). The first records are:
+`<CAPTURE_DIR>\Z8BRNP2K.BIN` (2,048 B, SHA-256 `b2d1aab1…9cd30`) contains canonical 16-byte probe boxes at file offset `0x100` (probe format `{u16 x,y,w,h; u32 cls; u32 score}`). The first records are:
 
 ```
 x=217 y=107 w=27 h=27 cls=5 score=785
@@ -683,7 +683,7 @@ E:\z8_reid_train\nikon_tracker_re\z8_elf3_subpixel_audit.md
 ```
 /tmp/eg311.bin
 E:\3059\Z_8_0311.bin
-C:\Users\chyfa\.gemini\antigravity\scratch\z8-311-expeed7-models\...
+<WORKSPACE_ROOT>\...
 ```
 
 No temporary ELF files, no patched firmware, no scripts were created. The report itself is the only new file.

@@ -9,7 +9,7 @@ import struct
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 from capstone.arm64 import ARM64_OP_REG, ARM64_OP_IMM, ARM64_OP_MEM
 
-BIN = r"C:\Users\chyfa\.gemini\antigravity\scratch\z8-311-expeed7-models\selftrain\z8_probe\.re_cache\main-stock.bin"
+BIN = r"<WORKSPACE_ROOT>\selftrain\z8_probe\.re_cache\main-stock.bin"
 BASE = 0x40160000
 DATA = open(BIN, "rb").read()
 md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)

@@ -38,7 +38,7 @@ def main():
     out = args.out.resolve()
     if out.exists():
         raise SystemExit(f"output exists: {out}")
-    sys.path.insert(0, "/mnt/c/Users/chyfa/.gemini/antigravity/scratch/z8-311-expeed7-models/repos/z8-452v3-toolkit/toolkit")
+    sys.path.insert(0, "<WORKSPACE_ROOT>/repos/z8-452v3-toolkit/toolkit")
     from z8prores.package import Package
     pkg = Package(args.package.read_bytes())
     main = bytearray(pkg.eg[:-2])

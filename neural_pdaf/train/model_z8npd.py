@@ -1,38 +1,36 @@
 #!/usr/bin/env python3
-"""Z8-NPDNet-v1: lean Z 8-native 16-window (4x4) INT8 Neural PDAF model.
+"""Z8-NPDNet-v4: Z 8-native 16-window (4x4) INT8 Neural PDAF model with
+cross-window self-attention + non-linear joint cost-volume refinement.
 
-Architecture
-------------
-Stage A (shared per-window 1D CNN, ReLU-only / clamp[0,1], INT8-friendly):
-  dw1 Conv1d(4->4,k=5,groups=4) -> pw1 Conv1d(4->16,k=1)
-  dw2 Conv1d(16->16,k=5,groups=16) -> pw2 Conv1d(16->16,k=1)
-  dw3 Conv1d(16->16,k=3,groups=16) -> pw3 Conv1d(16->8,k=1)
-  score head Conv1d(8->1,k=1)          -> score_single[65] in [0,1]
-  quality head mean-pool(feat)+max(score) -> FC(9->1) -> quality_u8
+Stage A (shared per-window 1D CNN, unchanged vs v3, ReLU-only, INT8):
+  conv1(4->6,k7,p3,d1) -> conv2(6->6,k7,p6,d2) -> conv3(6->4,k5,p8,d4)
+  score(4->1,k1) -> score_single[65];  qual(4->1, linear on 65-lag means)
 
-Stage B (4x4 spatial anti-branch cost-volume head, ~3.2 KMAC / frame):
-  G[l] = quality-weighted global consensus across 16 windows
-  S3[i,l] = zero-padded 3x3 spatial sum over the 4x4 score map
-  score_fused[i,l] = clamp(score_single + alpha(q_i)*(G-s) + beta*(S3/9 - s))
-  valid head: FC(4->1) over [q_i, 3x3-neighbour mean q, single/fused peak
-  disagreement, global mean q] -> valid_u8
+Stage B-v4 (100% integer, no float / expf / sqrt):
+  B1  G0[l]   = quality-weighted global consensus (Q16 reciprocal)
+  B2  agr[w]  = integer squared-cosine(S[w]-64, G0-64)  in 0..255
+  B3  aw[w]   = (Q[w]*agr[w] + 128) >> 8
+      G_att   = aw-weighted global consensus        (fallback G0)
+      S3_att  = aw-weighted zero-padded 3x3 consensus (fallback G_att)
+  B4  J[w] = [S[w], G_att, S3_att[w], agr[w] (broadcast)]  uint8 [4][65]
+      fuse1 QLayer(4->6,k5,p2) -> fuse2 QLayer(6->1,k3,p1) -> score_fused[w]
+  B5  valid_fc QLayer(5->1,linear) over
+      [Q[w], f1_3x3_q[w], delta_peak[w], f3_global_q, agr[w]]
 
-Sub-pixel readout (100% integer, no expf):
+Sub-pixel readout (100% integer):
   argmax i0 clamped 1..63; 5-tap local window clamped 0..64;
   weights w = score - min(5); quadratic weights w^2; centroid in Q8;
   disp_q8 = 2 * i_soft_q8 - 16384  (since peak sits at 32 + 0.5*disp).
 
 Quantization
 ------------
-True W8A8:
-  * symmetric per-output-channel INT8 weights in [-127,127],
-  * per-output-channel power-of-two weight scale (shift s_c),
-  * activations uint8 [0,255] representing [0,1] (ReLU/clamp at 0..1),
-  * requantization = add half + arithmetic right shift by s_c,
-  * bias folded into int32 accumulator (bias_int = round(b*255*2^s_c)).
-QAT forward simulates this exact integer arithmetic with straight-through
-estimators.  `infer_frame_int8()` is the pure-integer Python reference used by
-evaluation and by the C/NEON parity vectors.
+True W8A8: symmetric per-output-channel INT8 weights in [-127,127],
+power-of-two per-channel weight scale (shift s_c), activations uint8 [0,255]
+representing [0, 2^exp], requant = add half + arithmetic right shift by s_c,
+bias folded into the int32 accumulator.  QAT forward simulates this exact
+integer arithmetic with straight-through estimators; `infer_frame_int8()` is
+the pure-integer numpy reference and matches `forward_frames(qat=True)` on the
+integer grid bit-for-bit.
 """
 from __future__ import annotations
 
@@ -49,6 +47,8 @@ N_LAGS = 65
 SIGMA_TARGET = 1.25
 BASE_TARGET = 0.25
 PEAK_TARGET = 0.90   # target = BASE_TARGET + (PEAK_TARGET-BASE)*Gaussian (>=0.25)
+ATT_BASE = 64        # ~0.25 * 255 baseline removed before cosine agreement
+LAYER_ORDER = ["conv1", "conv2", "conv3", "score", "qual", "fuse1", "fuse2", "valid"]
 
 
 # ---------------------------------------------------------------------------
@@ -59,11 +59,7 @@ def _ste_floor(x: torch.Tensor) -> torch.Tensor:
 
 
 def quantize_grid(x: torch.Tensor, exp: int) -> torch.Tensor:
-    """Quantize real activation x (range [0, 2^exp]) to integer grid 0..255 (STE).
-
-    Returns integer-valued float tensor q in [0,255]; real value is
-    q * 2^exp / 255. Forward is exact integer rounding.
-    """
+    """Quantize real activation x (range [0, 2^exp]) to integer grid 0..255 (STE)."""
     scale = 255.0 / float(2 ** int(exp))
     q = _ste_floor(x * scale + 0.5)
     return torch.clamp(q, 0.0, 255.0)
@@ -89,21 +85,15 @@ class QLayer(nn.Module):
             self.bias = nn.Parameter(torch.zeros(out_ch))
             nn.init.normal_(self.weight, std=0.5 / math.sqrt(max(1, in_ch)))
         else:
-            # standard conv weight layout [out, in/groups, k]
             self.weight = nn.Parameter(torch.empty(out_ch, in_ch // groups, kernel))
             self.bias = nn.Parameter(torch.zeros(out_ch))
-            # Kaiming-like scale keeps ReLU/cap activations in [0,1] range
             fan_in = (in_ch // groups) * kernel
             nn.init.normal_(self.weight, std=1.5 / math.sqrt(max(1, fan_in)))
-        # Weight quantization exponent s_c (per output channel), activation
-        # range exponents e_in/e_out (power-of-2 multiples of 1/255 grid).
         self.register_buffer("ws", torch.zeros(out_ch, dtype=torch.long))
         self.register_buffer("in_exp", torch.zeros((), dtype=torch.long))
         self.register_buffer("out_exp", torch.zeros((), dtype=torch.long))
 
-    # -- quantization helpers ------------------------------------------------
     def _fake_quant_grid_params(self):
-        """Return integer-valued (with STE) weight/bias tensors + shift_eff."""
         w = self.weight
         b = self.bias
         ws = self.ws.to(device=w.device, dtype=torch.float32)
@@ -116,8 +106,7 @@ class QLayer(nn.Module):
         wr = w * scale
         w_int = torch.clamp(torch.floor(wr + 0.5), -127.0, 127.0)
         wr_c = torch.clamp(wr, -127.0, 127.0)
-        wq = wr_c + (w_int - wr_c).detach()  # STE through floor+clamp
-        # bias_int = round(b * 255 * 2^(ws - e_in))
+        wq = wr_c + (w_int - wr_c).detach()
         b_scale = 255.0 * torch.pow(2.0, ws - float(e_in))
         br = b * b_scale
         b_int = torch.clamp(torch.floor(br + 0.5), -2147483648.0, 2147483647.0)
@@ -134,7 +123,6 @@ class QLayer(nn.Module):
                              padding=self.padding, dilation=self.dilation,
                              groups=self.groups)
             return F.relu(y)
-        # QAT: x is an integer activation grid (0..255) as float with STE.
         wq, bq, shift_eff = self._fake_quant_grid_params()
         if self.linear:
             acc = F.linear(x, wq, bq)
@@ -208,7 +196,7 @@ def readout_disp_px(score: torch.Tensor) -> torch.Tensor:
 
 
 def gaussian_target(disp_px: torch.Tensor, device) -> torch.Tensor:
-    """Target score map peak at i_mid = 32 + 0.5*disp, shape [N,65]."""
+    """Target score map peak at i_mid = 32 + 0.5*disp_px, shape [N,65]."""
     lags = torch.arange(N_LAGS, device=device, dtype=torch.float32)[None, :]
     i_mid = 32.0 + 0.5 * disp_px[:, None].to(device=device, dtype=torch.float32)
     g = torch.exp(-0.5 * ((lags - i_mid) / SIGMA_TARGET) ** 2)
@@ -216,26 +204,11 @@ def gaussian_target(disp_px: torch.Tensor, device) -> torch.Tensor:
 
 
 # ---------------------------------------------------------------------------
-# Integer Stage B helpers (shared semantics with numpy/C reference)
+# Integer helpers (numpy reference)
 # ---------------------------------------------------------------------------
-def _int_requant(acc: np.ndarray, bias: np.ndarray, shift: np.ndarray) -> np.ndarray:
-    """Exact integer requantization: clamp((acc + bias + half) >> shift, 0,255)."""
-    acc = acc.astype(np.int64, copy=False)
-    bias = bias.astype(np.int64, copy=False)
-    sh = shift.astype(np.int64, copy=False)
-    # broadcast shift/bias over trailing spatial dims if needed
-    out = np.empty(acc.shape, dtype=np.int64)
-    for c in range(acc.shape[-2] if acc.ndim >= 2 else acc.shape[-1]):
-        pass
-    return out
-
-
 def _requant_np(acc: np.ndarray, bias: np.ndarray, shift: np.ndarray,
                 channel_axis: int) -> np.ndarray:
-    """Vectorized exact requant along channel_axis.
-
-    acc: int64 array; bias/shift: 1D arrays broadcast along channel_axis.
-    """
+    """Vectorized exact requant along channel_axis (int64)."""
     bshape = [1] * acc.ndim
     bshape[channel_axis] = -1
     b = bias.astype(np.int64).reshape(bshape)
@@ -258,7 +231,7 @@ def _conv_np(x: np.ndarray, layer: dict) -> np.ndarray:
     K = w.shape[2]
     xpad = np.pad(x.astype(np.int64), ((0, 0), (0, 0), (pad, pad)))
     acc = np.zeros((B, Cout, L), dtype=np.int64)
-    if groups == Cin and Cout == Cin:  # depthwise
+    if groups == Cin and Cout == Cin and groups > 1:  # depthwise
         for k in range(K):
             start = k * dil
             acc += xpad[:, :, start:start + L] * w[:, 0, k][None, :, None]
@@ -299,70 +272,80 @@ def integer_readout_score(score_u8: np.ndarray) -> int:
     return 2 * iso - 16384
 
 
+def _box3_np(x: np.ndarray) -> np.ndarray:
+    """Zero-padded 3x3 sum over axes (0=row, 1=col) of a [4,4,...] int array."""
+    H = x.copy()
+    H[:, 1:] += x[:, :-1]
+    H[:, :-1] += x[:, 1:]
+    out = H.copy()
+    out[1:] += H[:-1]
+    out[:-1] += H[1:]
+    return out
+
+
+def attention_np(S: np.ndarray, Q: np.ndarray) -> dict:
+    """Integer B1..B3 for one frame. S [16,65], Q [16] int64."""
+    S = S.astype(np.int64)
+    Q = Q.astype(np.int64)
+    # B1
+    qsum = int(Q.sum())
+    inv_q = (65536 + (qsum >> 1)) // max(1, qsum)
+    G0 = np.clip((np.sum((Q * inv_q)[:, None] * S, axis=0) + 32768) >> 16, 0, 255)
+    # B2
+    sc = np.maximum(0, S - ATT_BASE)
+    gc = np.maximum(0, G0 - ATT_BASE)
+    dot = np.sum(sc * gc[None, :], axis=1)
+    sn = np.sum(sc * sc, axis=1)
+    gn = int(np.sum(gc * gc))
+    denom = sn * gn
+    agr = np.zeros(16, dtype=np.int64)
+    nz = denom > 0
+    agr[nz] = np.clip((255 * dot[nz] * dot[nz] + (denom[nz] >> 1)) // denom[nz], 0, 255)
+    agr[(~nz) & (Q >= 32)] = 128   # neutral fallback for weak-signal windows; Q<32 stays 0
+    # B3
+    aw = (Q * agr + 128) >> 8
+    asum = int(aw.sum())
+    if asum == 0:
+        G_att = G0.copy()
+    else:
+        inv_a = (65536 + (asum >> 1)) // asum
+        G_att = np.clip((np.sum((aw * inv_a)[:, None] * S, axis=0) + 32768) >> 16, 0, 255)
+    nsum = _box3_np(aw.reshape(4, 4)).reshape(16)
+    num = _box3_np((aw[:, None] * S).reshape(4, 4, N_LAGS)).reshape(16, N_LAGS)
+    inv_n = (65536 + (nsum >> 1)) // np.maximum(nsum, 1)
+    S3 = np.clip((num * inv_n[:, None] + 32768) >> 16, 0, 255)
+    S3 = np.where((nsum == 0)[:, None], G_att[None, :], S3)
+    return {"G0": G0, "agr": agr, "aw": aw, "G_att": G_att, "S3_att": S3}
+
+
 def stage_b_int(score_single_u8: np.ndarray, quality_u8: np.ndarray,
                 exp: dict) -> dict:
-    """Pure integer Stage B + readout for one 16-window frame.
-
-    score_single_u8: [16,65] uint8, quality_u8: [16] uint8.
-    Returns score_fused_u8 [16,65], valid_u8 [16], disp_single_q8[16],
-    disp_fused_q8[16].
-    """
+    """Pure integer Stage B-v4 + readout for one 16-window frame."""
     S = score_single_u8.astype(np.int64)          # [16,65]
     Q = quality_u8.astype(np.int64)              # [16]
     qsum = int(Q.sum())
-    inv_q = (65536 + (qsum >> 1)) // max(1, qsum)
-    w_i = Q * inv_q                              # Q16 weights
-    G_num = np.sum(w_i[:, None] * S, axis=0)     # [65]
-    G = np.clip((G_num + 32768) >> 16, 0, 255)   # [65]
-    # zero-padded 3x3 spatial sum over 4x4
-    S4 = S.reshape(4, 4, N_LAGS)
-    H = np.zeros((4, 4, N_LAGS), dtype=np.int64)
-    for c in range(4):
-        H[:, c, :] = S4[:, c, :]
-        if c > 0:
-            H[:, c, :] += S4[:, c - 1, :]
-        if c < 3:
-            H[:, c, :] += S4[:, c + 1, :]
-    S3 = np.zeros((4, 4, N_LAGS), dtype=np.int64)
-    for r in range(4):
-        S3[r, :, :] = H[r, :, :]
-        if r > 0:
-            S3[r, :, :] += H[r - 1, :, :]
-        if r < 3:
-            S3[r, :, :] += H[r + 1, :, :]
-    S3 = S3.reshape(16, N_LAGS)
-
-    alpha_lut = exp["alpha_lut_q15"].astype(np.int64)  # [256]
-    alpha_i = alpha_lut[Q]                             # [16]
-    beta_lut = exp["beta_lut_q15"].astype(np.int64)    # [256]
-    beta_i = beta_lut[Q]                               # [16]
-    num = (alpha_i[:, None] * (G[None, :] - S)
-           + beta_i[:, None] * (S3 - 9 * S))
-    fused = np.clip(S + ((num + 16384) >> 15), 0, 255)  # [16,65]
+    att = attention_np(S, Q)
+    agr = att["agr"]
+    J = np.empty((16, 4, N_LAGS), dtype=np.int64)
+    J[:, 0, :] = S
+    J[:, 1, :] = att["G_att"][None, :]
+    J[:, 2, :] = att["S3_att"]
+    J[:, 3, :] = agr[:, None]
+    h = _conv_np(J, exp["layers"]["fuse1"])
+    R_u8 = _conv_np(h, exp["layers"]["fuse2"])[:, 0, :]       # [16,65] 0..255
+    gate = np.clip((224 - Q[:, None]) * 2, 0, 255)  # [16,1], 0..255 (Q>=224 -> 0, Q<=96 -> 255)
+    delta_r = (gate * 2 * (R_u8.astype(np.int64) - 128) + 128) >> 8
+    fused = np.clip(S + delta_r, 0, 255).astype(np.uint8)
     fused_u8 = fused.astype(np.uint8)
 
     # ---- valid head features -------------------------------------------
-    arg_s = np.argmax(S, axis=1).astype(np.int64)       # [16]
+    arg_s = np.argmax(S, axis=1).astype(np.int64)
     arg_f = np.argmax(fused, axis=1).astype(np.int64)
     delta = np.minimum(255, np.abs(arg_s - arg_f) * 4)
-    Q4 = Q.reshape(4, 4)
-    Hq = np.zeros((4, 4), dtype=np.int64)
-    for c in range(4):
-        Hq[:, c] = Q4[:, c]
-        if c > 0:
-            Hq[:, c] += Q4[:, c - 1]
-        if c < 3:
-            Hq[:, c] += Q4[:, c + 1]
-    S3q = np.zeros((4, 4), dtype=np.int64)
-    for r in range(4):
-        S3q[r, :] = Hq[r, :]
-        if r > 0:
-            S3q[r, :] += Hq[r - 1, :]
-        if r < 3:
-            S3q[r, :] += Hq[r + 1, :]
-    f1 = (S3q.reshape(16) + 4) // 9
+    S3q = _box3_np(Q.reshape(4, 4)).reshape(16)
+    f1 = (S3q + 4) // 9
     f3 = np.full(16, (qsum + 8) // 16, dtype=np.int64)
-    feats = np.stack([Q, f1, delta, f3], axis=1).astype(np.int64)  # [16,4]
+    feats = np.stack([Q, f1, delta, f3, agr], axis=1).astype(np.int64)  # [16,5]
     valid = _linear_np(feats, exp["layers"]["valid"]).reshape(-1)
     valid_u8 = valid.astype(np.uint8)
 
@@ -382,7 +365,6 @@ def infer_frame_int8(features_q7: np.ndarray, exp: dict) -> dict:
     """Pure-integer Python reference inference for one 16-window 4x4 frame.
 
     features_q7: uint8 [16,4,65] values 0..127 (dataset canonical features).
-    Returns uint8/int32 arrays matching C/NEON exactly.
     """
     from dataset_z8npd import q7_to_u8
     x = q7_to_u8(features_q7).astype(np.int64)  # [16,4,65]
@@ -390,14 +372,11 @@ def infer_frame_int8(features_q7: np.ndarray, exp: dict) -> dict:
     x = _conv_np(x, exp["layers"]["conv2"])
     x = _conv_np(x, exp["layers"]["conv3"])   # [16,4,65]
     score = _conv_np(x, exp["layers"]["score"])[:, 0, :]  # [16,65]
-    # quality head: integer channel means over 65 lags
     sums = x.sum(axis=2)                     # [16,4]
     means = (sums + 32) // 65                # [16,4]
     quality = _linear_np(means, exp["layers"]["qual"]).reshape(-1)  # [16]
-    # Empty/degenerate curve zero-signal gate: if either mask channel has
-    # fewer than 3 non-zero lags, force score_single=0 and quality=0 BEFORE
-    # Stage B (so the dark window cannot pollute global consensus G), and
-    # force valid=0 at the output.
+    # Zero-signal gate: <3 non-zero lags in either mask channel -> score=0,
+    # quality=0 BEFORE Stage B, and valid=0 at the output.
     support_L = (features_q7[:, 2, :] != 0).sum(axis=1)
     support_R = (features_q7[:, 3, :] != 0).sum(axis=1)
     gated = (support_L < 3) | (support_R < 3)
@@ -419,13 +398,96 @@ def infer_frame_int8(features_q7: np.ndarray, exp: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Torch Stage B helpers (batched; integer version is exact vs attention_np)
+# ---------------------------------------------------------------------------
+def _box3_torch(x: torch.Tensor) -> torch.Tensor:
+    """Zero-padded 3x3 sum over dims (1=row, 2=col) of [B,4,4,...]."""
+    H = x.clone()
+    H[:, :, 1:] += x[:, :, :-1]
+    H[:, :, :-1] += x[:, :, 1:]
+    out = H.clone()
+    out[:, 1:] += H[:, :-1]
+    out[:, :-1] += H[:, 1:]
+    return out
+
+
+def _fdiv(a: torch.Tensor, b) -> torch.Tensor:
+    return torch.div(a, b, rounding_mode="floor")
+
+
+@torch.no_grad()
+def attention_int_torch(S_i: torch.Tensor, Q_i: torch.Tensor) -> dict:
+    """Batched exact-integer B1..B3. S_i [B,16,65] long, Q_i [B,16] long."""
+    B = S_i.shape[0]
+    qsum = Q_i.sum(dim=1)
+    inv_q = _fdiv(65536 + _fdiv(qsum, 2), torch.clamp(qsum, min=1))
+    G0 = torch.clamp(_fdiv(((Q_i * inv_q[:, None])[:, :, None] * S_i).sum(dim=1)
+                           + 32768, 65536), 0, 255)                     # [B,65]
+    sc = torch.clamp(S_i - ATT_BASE, min=0)
+    gc = torch.clamp(G0 - ATT_BASE, min=0)
+    dot = (sc * gc[:, None, :]).sum(dim=2)
+    sn = (sc * sc).sum(dim=2)
+    gn = (gc * gc).sum(dim=1, keepdim=True)
+    denom = sn * gn
+    agr = _fdiv(255 * dot * dot + _fdiv(denom, 2), torch.clamp(denom, min=1))
+    neutral = torch.where(Q_i >= 32, torch.full_like(agr, 128), torch.zeros_like(agr))
+    agr = torch.where(denom == 0, neutral, torch.clamp(agr, 0, 255))
+    aw = _fdiv(Q_i * agr + 128, 256)
+    asum = aw.sum(dim=1)
+    inv_a = _fdiv(65536 + _fdiv(asum, 2), torch.clamp(asum, min=1))
+    G_att = torch.clamp(_fdiv(((aw * inv_a[:, None])[:, :, None] * S_i).sum(dim=1)
+                              + 32768, 65536), 0, 255)
+    G_att = torch.where((asum == 0)[:, None], G0, G_att)
+    nsum = _box3_torch(aw.reshape(B, 4, 4)).reshape(B, 16)
+    num = _box3_torch((aw[:, :, None] * S_i).reshape(B, 4, 4, N_LAGS)).reshape(B, 16, N_LAGS)
+    inv_n = _fdiv(65536 + _fdiv(nsum, 2), torch.clamp(nsum, min=1))
+    S3 = torch.clamp(_fdiv(num * inv_n[:, :, None] + 32768, 65536), 0, 255)
+    S3 = torch.where((nsum == 0)[:, :, None], G_att[:, None, :], S3)
+    return {"G0": G0, "agr": agr, "aw": aw, "G_att": G_att, "S3_att": S3}
+
+
+@torch.no_grad()
+def attention_cont_torch(S: torch.Tensor, Q: torch.Tensor) -> dict:
+    """Continuous (FP32) equivalent of B1..B3. S [B,16,65] in [0,1], Q [B,16]."""
+    B = S.shape[0]
+    base = float(ATT_BASE) / 255.0
+    G0 = (Q[:, :, None] * S).sum(dim=1) / (Q.sum(dim=1, keepdim=True) + 1e-8)
+    sc = F.relu(S - base)
+    gc = F.relu(G0 - base)
+    dot = (sc * gc[:, None, :]).sum(dim=2)
+    sn = (sc * sc).sum(dim=2)
+    gn = (gc * gc).sum(dim=1, keepdim=True)
+    den = sn * gn
+    agr = torch.clamp(dot * dot / (den + 1e-8), 0.0, 1.0)
+    neutral = torch.where(Q >= 32.0 / 255.0, torch.full_like(agr, 0.5), torch.zeros_like(agr))
+    agr = torch.where(den <= 1e-12, neutral, agr)
+    aw = Q * agr
+    eps = 1e-6
+    G_att = ((aw[:, :, None] * S).sum(dim=1) + eps * G0) \
+        / (aw.sum(dim=1, keepdim=True) + eps)
+    nsum = _box3_torch(aw.reshape(B, 4, 4)).reshape(B, 16)
+    num = _box3_torch((aw[:, :, None] * S).reshape(B, 4, 4, N_LAGS)).reshape(B, 16, N_LAGS)
+    S3 = (num + eps * G_att[:, None, :]) / (nsum[:, :, None] + eps)
+    return {"G0": G0, "agr": agr, "aw": aw, "G_att": G_att, "S3_att": S3}
+
+
+def _build_J(S, att) -> torch.Tensor:
+    """S [B,16,65], att dict with G_att [B,65], S3_att [B,16,65], agr [B,16]
+    (same dtype family as S) -> J [B*16,4,65]."""
+    B = S.shape[0]
+    G = att["G_att"][:, None, :].expand(B, 16, N_LAGS)
+    A = att["agr"][:, :, None].expand(B, 16, N_LAGS)
+    J = torch.stack([S, G, att["S3_att"], A], dim=2)       # [B,16,4,65]
+    return J.reshape(B * 16, 4, N_LAGS)
+
+
+# ---------------------------------------------------------------------------
 # Model
 # ---------------------------------------------------------------------------
 class Z8NPDNet16(nn.Module):
     def __init__(self):
         super().__init__()
-        # Stage A: 3 dilated standard Conv1d layers (ReLU-only), RF radius
-        # = 3 + 6 + 8 = 17 lags, 35,364 MAC/window.
+        # Stage A (identical to v3; warm-startable)
         self.conv1 = QLayer(4, 6, 7, padding=3, dilation=1)    # r=3
         self.conv2 = QLayer(6, 6, 7, padding=6, dilation=2)    # r=6
         self.conv3 = QLayer(6, 4, 5, padding=8, dilation=4)    # r=8
@@ -433,14 +495,13 @@ class Z8NPDNet16(nn.Module):
         with torch.no_grad():
             self.score.bias.fill_(BASE_TARGET + 0.03)
         self.qual = QLayer(4, 1, 1, linear=True)
-        # Stage B
-        self.valid_fc = QLayer(4, 1, 1, linear=True)
-        # Stage B learned fusion scalars: alpha(q) high when quality low,
-        # near zero for confident clean windows; beta(q) also quality-gated.
-        self.alpha_base = nn.Parameter(torch.tensor(3.0))
-        self.alpha_slope = nn.Parameter(torch.tensor(-8.0))
-        beta0 = 0.15
-        self.beta_raw = nn.Parameter(torch.tensor(math.atanh(beta0)))
+        # Stage B-v4 non-linear joint cost-volume refinement
+        self.fuse1 = QLayer(4, 6, 5, padding=2, dilation=1)    # 120 weights
+        self.fuse2 = QLayer(6, 1, 3, padding=1, dilation=1)    # 18 weights
+        with torch.no_grad():
+            nn.init.normal_(self.fuse2.weight, std=0.05)
+            self.fuse2.bias.fill_(0.50)                        # residual 0 == uint8 128
+        self.valid_fc = QLayer(5, 1, 1, linear=True)
         self.qat = False
 
     def train(self, mode: bool = True):
@@ -450,13 +511,42 @@ class Z8NPDNet16(nn.Module):
     def named_qlayers(self):
         return [
             ("conv1", self.conv1), ("conv2", self.conv2), ("conv3", self.conv3),
-            ("score", self.score), ("qual", self.qual), ("valid", self.valid_fc),
+            ("score", self.score), ("qual", self.qual),
+            ("fuse1", self.fuse1), ("fuse2", self.fuse2),
+            ("valid", self.valid_fc),
         ]
 
-    def freeze_quantization(self, calib_x: torch.Tensor, verbose: bool = False):
+    # ---- calibration -------------------------------------------------------
+    def _calib_fuse1_max(self, calib_frames: torch.Tensor) -> float:
+        """Max FP32 activation of fuse1 on real J built from Stage A + B1..B3."""
+        saved = self.qat
+        self.qat = False
+        mx = 0.0
+        with torch.no_grad():
+            N = calib_frames.shape[0]
+            for i in range(0, N, 16):
+                xb = calib_frames[i:i + 16]
+                Bn = xb.shape[0]
+                s, q, _ = self.forward_stage_a(xb.reshape(Bn * 16, 4, N_LAGS))
+                S = s.reshape(Bn, 16, N_LAGS)
+                Q = q.reshape(Bn, 16)
+                S_i = torch.clamp(torch.floor(S * 255.0 + 0.5), 0, 255).long()
+                Q_i = torch.clamp(torch.floor(Q * 255.0 + 0.5), 0, 255).long()
+                att = attention_int_torch(S_i, Q_i)
+                att_f = {k: v.to(torch.float32) / 255.0 for k, v in att.items()}
+                J = _build_J(S_i.to(torch.float32) / 255.0, att_f)
+                h = self.fuse1(J, False)
+                mx = max(mx, float(h.max().item()))
+        self.qat = saved
+        return mx
+
+    def freeze_quantization(self, calib_x: torch.Tensor,
+                            calib_frames: Optional[torch.Tensor] = None,
+                            verbose: bool = False):
         """Calibrate per-layer power-of-2 activation ranges and fix all shifts.
 
-        Must be called after FP32 pretraining and before QAT fine-tuning.
+        calib_x: [N,4,65] windows for Stage A calibration.
+        calib_frames: [M,16,4,65] real frames for fuse1 calibration.
         """
         conv_order = [self.conv1, self.conv2, self.conv3]
         with torch.no_grad():
@@ -465,13 +555,14 @@ class Z8NPDNet16(nn.Module):
             for layer in conv_order:
                 h = layer(h, False)
                 maxes.append(float(h.max().item()))
+
         def pick_exp(maxv: float) -> int:
             if maxv <= 1.0:
                 return 0
             return int(min(4, max(0, math.ceil(math.log2(maxv * 1.10)))))
+
         exps = [pick_exp(v) for v in maxes]
-        # chain activation exponents
-        exps_full = [0] + exps  # input exp=0, then after each of 6 conv layers
+        exps_full = [0] + exps
         for i, layer in enumerate(conv_order):
             layer.in_exp.fill_(exps_full[i])
             layer.out_exp.fill_(exps_full[i + 1])
@@ -480,6 +571,17 @@ class Z8NPDNet16(nn.Module):
         self.score.out_exp.fill_(0)
         self.qual.in_exp.fill_(feat_exp)
         self.qual.out_exp.fill_(0)
+
+        # fuse1 / fuse2 calibration (needs Stage A + B1..B3 on real frames)
+        if calib_frames is not None and calib_frames.shape[0] > 0:
+            f1_max = self._calib_fuse1_max(calib_frames)
+        else:
+            f1_max = 1.0
+        f1_exp = pick_exp(f1_max)
+        self.fuse1.in_exp.fill_(0)
+        self.fuse1.out_exp.fill_(f1_exp)
+        self.fuse2.in_exp.fill_(f1_exp)
+        self.fuse2.out_exp.fill_(0)
         self.valid_fc.in_exp.fill_(0)
         self.valid_fc.out_exp.fill_(0)
 
@@ -494,10 +596,8 @@ class Z8NPDNet16(nn.Module):
                 ws = torch.clamp(ws, min=0, max=layer.shift_max)
                 e_in = int(layer.in_exp.item())
                 e_out = int(layer.out_exp.item())
-                # Require shift_eff = ws + e_out - e_in >= 1 where possible
                 min_ws = max(0, 1 + e_in - e_out)
                 ws = torch.clamp(ws, min=min_ws)
-                # ensure int32 bias range: |b| * 255 * 2^(ws-e_in) <= 1.5e9
                 bmax = layer.bias.detach().abs() * 255.0
                 for _ in range(32):
                     too_big = (bmax * torch.pow(2.0, (ws - e_in).float())) > 1.5e9
@@ -511,11 +611,10 @@ class Z8NPDNet16(nn.Module):
                           f"shift[{int(sh.min())},{int(sh.max())}]")
         if verbose:
             print("  activation maxes:", [round(v, 3) for v in maxes],
-                  "exps:", exps)
+                  "fuse1 max:", round(f1_max, 3), "exps:", exps, "fuse1_exp:", f1_exp)
         self.qat = True
 
     def freeze_shifts(self):
-        # backwards-compatible: legacy call
         dummy = torch.zeros(64, 4, N_LAGS, device=next(self.parameters()).device)
         self.freeze_quantization(dummy)
 
@@ -526,57 +625,35 @@ class Z8NPDNet16(nn.Module):
                 x = quantize_grid(x, 0)
             x = self.conv1(x, True)
             x = self.conv2(x, True)
-            feat_g = self.conv3(x, True)            # grid [B,4,65] exp=e_feat
-            score_g = self.score(feat_g, True)[:, 0, :]  # grid [B,65] exp 0
-            # integer mean of feature grid over 65 lags == floor(mean + 0.5)
+            feat_g = self.conv3(x, True)
+            score_g = self.score(feat_g, True)[:, 0, :]
             mean_g = torch.clamp(_ste_floor(feat_g.mean(dim=-1) + 0.5),
                                  0.0, 255.0)
-            quality_g = self.qual(mean_g, True)[:, 0]   # grid [B] exp 0
+            quality_g = self.qual(mean_g, True)[:, 0]
             return score_g / 255.0, quality_g / 255.0, feat_g
         x = self.conv1(x, False)
         x = self.conv2(x, False)
-        feat = self.conv3(x, False)                 # [B,4,65] real
-        score = self.score(feat, False)[:, 0, :]    # [B,65] real
-        mean_feat = feat.mean(dim=-1)               # [B,4]
-        quality = self.qual(mean_feat, False)[:, 0]  # [B]
+        feat = self.conv3(x, False)
+        score = self.score(feat, False)[:, 0, :]
+        mean_feat = feat.mean(dim=-1)
+        quality = self.qual(mean_feat, False)[:, 0]
         return score, quality, feat
 
-    def _valid_features_int(self, score: torch.Tensor, quality: torch.Tensor,
-                            fused: torch.Tensor):
-        """Integer-defined valid features from detached maps -> grid floats."""
-        with torch.no_grad():
-            S_i = torch.clamp(torch.floor(score.detach() * 255.0 + 0.5), 0, 255).long()
-            Q_i = torch.clamp(torch.floor(quality.detach() * 255.0 + 0.5), 0, 255).long()
-            Fu_i = torch.clamp(torch.floor(fused.detach() * 255.0 + 0.5), 0, 255).long()
-            B = S_i.shape[0]
-            S4 = S_i.reshape(B, 4, 4, N_LAGS)
-            Q4 = Q_i.reshape(B, 4, 4)
-            # zero-padded 3x3 sums
-            H = S4.clone()
-            H[:, :, 1:, :] += S4[:, :, :-1, :]
-            H[:, :, :-1, :] += S4[:, :, 1:, :]
-            S3 = H.clone()
-            S3[:, 1:, :, :] += H[:, :-1, :, :]
-            S3[:, :-1, :, :] += H[:, 1:, :, :]
-            S3 = S3.reshape(B, 16, N_LAGS)
+    @staticmethod
+    @torch.no_grad()
+    def _valid_features_int(S_i, Q_i, Fu_i, agr_i):
+        """Integer-defined valid features -> float grid tensor [B,16,5]."""
+        B = S_i.shape[0]
+        S3q = _box3_torch(Q_i.reshape(B, 4, 4)).reshape(B, 16)
+        f1 = _fdiv(S3q + 4, 9)
+        arg_s = torch.argmax(S_i, dim=2)
+        arg_f = torch.argmax(Fu_i, dim=2)
+        delta = torch.clamp(torch.abs(arg_s - arg_f) * 4, max=255)
+        qsum = Q_i.sum(dim=1, keepdim=True)
+        f3 = _fdiv(qsum + 8, 16).expand(-1, 16)
+        return torch.stack([Q_i, f1, delta, f3, agr_i], dim=-1).to(torch.float32)
 
-            Hq = Q4.clone()
-            Hq[:, :, 1:] += Q4[:, :, :-1]
-            Hq[:, :, :-1] += Q4[:, :, 1:]
-            S3q = Hq.clone()
-            S3q[:, 1:, :] += Hq[:, :-1, :]
-            S3q[:, :-1, :] += Hq[:, 1:, :]
-            f1 = torch.div(S3q.reshape(B, 16) + 4, 9, rounding_mode="floor")
-            arg_s = torch.argmax(S_i, dim=2)
-            arg_f = torch.argmax(Fu_i, dim=2)
-            delta = torch.clamp(torch.abs(arg_s - arg_f) * 4, max=255)
-            qsum = Q_i.sum(dim=1, keepdim=True)
-            f3 = torch.div(qsum + 8, 16, rounding_mode="floor").expand(-1, 16)
-            # integer grid features 0..255 (real = grid/255)
-            feats = torch.stack([Q_i, f1, delta, f3], dim=-1).to(torch.float32)
-        return feats, S_i, Q_i, Fu_i, S3
-
-    # ---- Stage B + full frame forward -------------------------------------
+    # ---- Stage B-v4 + full frame forward ----------------------------------
     def forward_frames(self, x_frames: torch.Tensor):
         """x_frames: [B,16,4,65] q7/127 float features."""
         B = x_frames.shape[0]
@@ -584,76 +661,59 @@ class Z8NPDNet16(nn.Module):
         score_flat, quality_flat, _feat = self.forward_stage_a(flat)
         score = score_flat.reshape(B, 16, N_LAGS)
         quality = quality_flat.reshape(B, 16)
+        # Exact zero-signal gate (bit-exact with infer_frame_int8): <3 non-zero lags
+        # in either mask channel -> score=0, quality=0 before Stage B, valid=0 at output.
+        with torch.no_grad():
+            sup_L = (x_frames[:, :, 2, :] > 0).sum(dim=-1)
+            sup_R = (x_frames[:, :, 3, :] > 0).sum(dim=-1)
+            gated = (sup_L < 3) | (sup_R < 3)  # [B, 16] bool
+        # Zero gated windows before Stage B (exact match with infer_frame_int8)
+        mask_keep = (~gated).to(score.dtype)
+        score = score * mask_keep[:, :, None]
+        quality = quality * mask_keep
 
-        # detach Stage A outputs for Stage B branch
+        # Stage B consumes detached Stage A outputs
         S_det = score.detach()
         Q_det = quality.detach()
-        # continuous alpha/beta parameters (gradients flow to params)
-        alpha_cont = torch.sigmoid(self.alpha_base + self.alpha_slope * Q_det)
-        beta_base = torch.tanh(self.beta_raw)
-        beta_cont = beta_base * (1.0 - Q_det) ** 2       # [B,16] quality-gated
-        # continuous consensus & 3x3 mean on detached grids
-        G_cont = ((Q_det[:, :, None] * S_det).sum(dim=1)
-                  / (Q_det.sum(dim=1, keepdim=True) + 1e-8))
-        S4f = S_det.reshape(B, 4, 4, N_LAGS)
-        Hf = S4f.clone()
-        Hf[:, :, 1:, :] += S4f[:, :, :-1, :]
-        Hf[:, :, :-1, :] += S4f[:, :, 1:, :]
-        S3f = Hf.clone()
-        S3f[:, 1:, :, :] += Hf[:, :-1, :, :]
-        S3f[:, :-1, :, :] += Hf[:, 1:, :, :]
-        L3_cont = S3f.reshape(B, 16, N_LAGS) / 9.0
-        fused_cont = (S_det
-                      + alpha_cont[:, :, None] * (G_cont[:, None, :] - S_det)
-                      + beta_cont[:, :, None] * (L3_cont - S_det))
-        fused_cont = torch.clamp(fused_cont, 0.0, 1.0)
+        with torch.no_grad():
+            S_i = torch.clamp(torch.floor(S_det * 255.0 + 0.5), 0, 255).long()
+            Q_i = torch.clamp(torch.floor(Q_det * 255.0 + 0.5), 0, 255).long()
+            att_i = attention_int_torch(S_i, Q_i)
 
-        if not self.qat:
-            fused = fused_cont
-        else:
-            # exact integer Stage B forward with STE gradient via fused_cont
-            with torch.no_grad():
-                S_i = torch.clamp(torch.floor(S_det * 255.0 + 0.5), 0, 255).long()
-                Q_i = torch.clamp(torch.floor(Q_det * 255.0 + 0.5), 0, 255).long()
-                qsum = Q_i.sum(dim=1)
-                inv_q = torch.div(65536 + torch.div(qsum, 2, rounding_mode="floor"),
-                                  torch.clamp(qsum, min=1), rounding_mode="floor")
-                w_i = Q_i * inv_q[:, None]
-                G_num = (w_i[:, :, None] * S_i).sum(dim=1)
-                G = torch.clamp(torch.div(G_num + 32768, 65536, rounding_mode="floor"),
-                                0, 255)
-                S4 = S_i.reshape(B, 4, 4, N_LAGS)
-                H = S4.clone()
-                H[:, :, 1:, :] += S4[:, :, :-1, :]
-                H[:, :, :-1, :] += S4[:, :, 1:, :]
-                S3 = H.clone()
-                S3[:, 1:, :, :] += H[:, :-1, :, :]
-                S3[:, :-1, :, :] += H[:, 1:, :, :]
-                S3 = S3.reshape(B, 16, N_LAGS)
-                alpha_q15 = torch.clamp(
-                    torch.floor(alpha_cont.detach() * 32768.0 + 0.5), 0, 32768).long()
-                q_grid = (torch.arange(256, device=Q_det.device,
-                                       dtype=torch.float32) / 255.0)
-                beta_lut = torch.clamp(
-                    torch.floor((beta_base.detach() * (1.0 - q_grid) ** 2 / 9.0)
-                                * 32768.0 + 0.5), -32768, 32767).long()
-                beta_i = beta_lut[Q_i]                    # [B,16]
-                num = (alpha_q15[:, :, None] * (G[:, None, :] - S_i)
-                       + beta_i[:, :, None] * (S3 - 9 * S_i))
-                fused_i = torch.clamp(
-                    S_i + torch.div(num + 16384, 32768, rounding_mode="floor"),
-                    0, 255)
-            fused_grid = fused_i.to(torch.float32) / 255.0
-            fused = fused_grid + (fused_cont - fused_cont.detach())
-
-        # valid head (features detached, gradients only to valid_fc weights)
-        valid_feats, _, _, _, _ = self._valid_features_int(score, quality, fused)
-        valid_feats = valid_feats.reshape(B * 16, 4)
         if self.qat:
-            valid_g = self.valid_fc(valid_feats, True).reshape(B, 16)
-            valid = valid_g / 255.0
+            with torch.no_grad():
+                J = _build_J(S_i.to(torch.float32),
+                             {k: v.to(torch.float32) for k, v in att_i.items()})
+            h = self.fuse1(J, True)
+            R_g = self.fuse2(h, True)[:, 0, :].reshape(B, 16, N_LAGS)  # grid 0..255
+            agr_i = att_i["agr"]
+            S_f = S_i.to(torch.float32)
+            gate_i = torch.clamp((224.0 - Q_i.to(torch.float32)) * 2.0,
+                                 0.0, 255.0)[:, :, None]  # [B,16,1]
+            raw_d = gate_i * 2.0 * (R_g - 128.0) + 128.0
+            delta_g = _ste_floor(raw_d / 256.0)
+            fused_g = torch.clamp(S_f + delta_g, 0.0, 255.0)
+            fused = fused_g / 255.0
         else:
-            valid = self.valid_fc(valid_feats / 255.0, False).reshape(B, 16)
+            att_f = attention_cont_torch(S_det, Q_det)
+            J = _build_J(S_det, att_f)
+            h = self.fuse1(J, False)
+            R_cont = torch.clamp(self.fuse2(h, False)[:, 0, :], 0.0, 1.0)
+            R_cont = R_cont.reshape(B, 16, N_LAGS)
+            agr_f = att_f["agr"]
+            gate_f = torch.clamp(((224.0 / 255.0) - Q_det) * 2.0,
+                                 0.0, 1.0)[:, :, None]  # [B,16,1] in [0,1]
+            fused = torch.clamp(S_det + gate_f * 2.0 * (R_cont - 0.5), 0.0, 1.0)
+
+        with torch.no_grad():
+            Fu_i = torch.clamp(torch.floor(fused.detach() * 255.0 + 0.5), 0, 255).long()
+            valid_feats = self._valid_features_int(S_i, Q_i, Fu_i, att_i["agr"])
+        valid_feats = valid_feats.reshape(B * 16, 5)
+        if self.qat:
+            valid = (self.valid_fc(valid_feats, True)[:, 0] / 255.0).reshape(B, 16)
+        else:
+            valid = self.valid_fc(valid_feats / 255.0, False)[:, 0].reshape(B, 16)
+        valid = valid * mask_keep
         return {
             "score_single": score,
             "quality": quality,
@@ -666,36 +726,14 @@ class Z8NPDNet16(nn.Module):
         layers = {}
         for name, layer in self.named_qlayers():
             layers[name] = layer.export_int8()
-        with torch.no_grad():
-            # alpha LUT over quality_u8 0..255, Q15
-            q_grid = torch.arange(256, dtype=torch.float32) / 255.0
-            alpha = torch.sigmoid(self.alpha_base.cpu() + self.alpha_slope.cpu() * q_grid)
-            alpha_lut_q15 = torch.clamp(torch.floor(alpha * 32768.0 + 0.5),
-                                        0, 32768).to(torch.int64).numpy().astype(np.uint16)
-            beta = float(torch.tanh(self.beta_raw.cpu()).item())
-            beta_lut_f = beta * (1.0 - q_grid.numpy()) ** 2 / 9.0 * 32768.0
-            beta_lut_q15 = np.clip(np.floor(beta_lut_f + 0.5),
-                                   -32768, 32767).astype(np.int16)
-            beta_q15 = int(max(-32768, min(32767, math.floor((beta / 9.0) * 32768.0 + 0.5))))
-            alpha_base = float(self.alpha_base.item())
-            alpha_slope = float(self.alpha_slope.item())
         return {
             "layers": layers,
             "activation_exponents": {
-                "conv1": [int(self.conv1.in_exp.item()), int(self.conv1.out_exp.item())],
-                "conv2": [int(self.conv2.in_exp.item()), int(self.conv2.out_exp.item())],
-                "conv3": [int(self.conv3.in_exp.item()), int(self.conv3.out_exp.item())],
-                "score": [int(self.score.in_exp.item()), int(self.score.out_exp.item())],
-                "qual": [int(self.qual.in_exp.item()), int(self.qual.out_exp.item())],
-                "valid": [int(self.valid_fc.in_exp.item()), int(self.valid_fc.out_exp.item())],
+                name: [int(l.in_exp.item()), int(l.out_exp.item())]
+                for name, l in self.named_qlayers()
             },
-            "alpha_lut_q15": alpha_lut_q15,
-            "beta_lut_q15": beta_lut_q15,
-            "beta_q15": beta_q15,
-            "alpha_base": alpha_base,
-            "alpha_slope": alpha_slope,
-            "beta_float": beta,
-            "edge_width": 9,
+            "model": "Z8-NPDNet-v4",
+            "att_base": ATT_BASE,
             "shift_half_rule": "half = 1<<(s-1) if s>0 else 0",
         }
 
@@ -712,15 +750,17 @@ class Z8NPDNet16(nn.Module):
         }
         per_window = sum(stage_a.values())
         stage_a_16 = per_window * 16
-        # Stage B per frame
         stage_b = {
-            "quality_weights": 16,              # Q_i * inv_q
-            "global_consensus": 16 * 65,        # w_i * S_i
-            "alpha_beta_mix": 2 * 16 * 65,      # 2 mults per element
-            "valid_fc": 4 * 16,
+            "global_consensus_G0": 16 + 16 * L,
+            "agreement_dot_sn_gn": 2 * 16 * L + L + 16 * 3,
+            "agreement_square_div": 16 * 3,
+            "G_att": 16 + 16 * L,
+            "S3_att": 16 * L + 16 * L + 16 * L,    # aw*S, 3x3 box adds, inv_n scale
+            "fuse1": 4 * 6 * 5 * L * 16,
+            "fuse2": 6 * 1 * 3 * L * 16,
+            "valid_fc": 5 * 16,
         }
         stage_b_total = sum(stage_b.values())
-        # readout: 5 w^2 mults per map * 16 windows * 2 maps (single+fused)
         readout = 5 * 16 * 2
         total_16 = stage_a_16 + stage_b_total + readout
         return {
@@ -756,39 +796,22 @@ def _c_array_i32(name: str, arr: np.ndarray) -> str:
             + ",\n".join(rows) + "\n};\n")
 
 
-def _c_array_u16(name: str, arr: np.ndarray) -> str:
-    flat = arr.reshape(-1).astype(np.int64).tolist()
-    rows = []
-    for i in range(0, len(flat), 16):
-        rows.append("    " + ", ".join(str(int(v)) for v in flat[i:i + 16]))
-    return (f"static const uint16_t {name}[{len(flat)}] = {{\n"
-            + ",\n".join(rows) + "\n};\n")
-
-
-def _c_array_i16(name: str, arr: np.ndarray) -> str:
-    flat = arr.reshape(-1).astype(np.int64).tolist()
-    rows = []
-    for i in range(0, len(flat), 16):
-        rows.append("    " + ", ".join(str(int(v)) for v in flat[i:i + 16]))
-    return (f"static const int16_t {name}[{len(flat)}] = {{\n"
-            + ",\n".join(rows) + "\n};\n")
-
-
 def write_weights_header(exp: dict, path: pathlib.Path) -> dict:
     lines = [
-        "/* AUTO-GENERATED by train_and_eval.py -- Z8-NPDNet-v1 INT8 weights */",
+        "/* AUTO-GENERATED by train_and_eval.py -- Z8-NPDNet-v4 INT8 weights */",
         "#ifndef Z8_NPD_WEIGHTS_INT8_H",
         "#define Z8_NPD_WEIGHTS_INT8_H",
         "#include <stdint.h>",
         "",
+        "#define Z8_NPD_MODEL_V4 1",
+        "#define Z8_NPD_V4_Q_GATED_RESIDUAL 1",
+        "#define Z8_NPD_V4_Q_GATE_THRESH 224",
         "#define Z8_NPD_N_LAGS 65",
         "#define Z8_NPD_N_WINDOWS 16",
-        "#define Z8_NPD_BETA_Q15 " + str(int(exp["beta_q15"])),
-        "#define Z8_NPD_ALPHA_LUT_LEN 256",
-        "#define Z8_NPD_EDGE_WIDTH 9",
+        f"#define Z8_NPD_ATT_BASE {int(exp.get('att_base', ATT_BASE))}",
     ]
     sizes = {}
-    for name in ["conv1", "conv2", "conv3", "score", "qual", "valid"]:
+    for name in LAYER_ORDER:
         ld = exp["layers"][name]
         wname = f"z8_{name}_w"
         bname = f"z8_{name}_b"
@@ -813,18 +836,12 @@ def write_weights_header(exp: dict, path: pathlib.Path) -> dict:
             "bias_bytes": int(b.size * 4),
             "shift_bytes": int(s.size),
         }
-    lines.append(_c_array_u16("z8_alpha_lut_q15", exp["alpha_lut_q15"]).rstrip())
-    lines.append(_c_array_i16("z8_beta_lut_q15", exp["beta_lut_q15"]).rstrip())
     lines.append("")
     lines.append("#endif /* Z8_NPD_WEIGHTS_INT8_H */")
-    # fix the shift array syntax (helper above intentionally simple)
-    txt = "\n".join(lines) + "\n"
-    txt = txt.replace("};", "}};") if False else txt
-    path.write_text(txt, encoding="utf-8")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     total_w = sum(v["weight_bytes"] for v in sizes.values())
     total_b = sum(v["bias_bytes"] for v in sizes.values())
-    total_s = sum(v["shift_bytes"] for v in sizes.values()) + 512
-    sizes["alpha_lut_q15_bytes"] = 512
+    total_s = sum(v["shift_bytes"] for v in sizes.values())
     sizes["total_weight_bytes"] = int(total_w)
     sizes["total_bias_bytes"] = int(total_b)
     sizes["total_shift_bytes"] = int(total_s)

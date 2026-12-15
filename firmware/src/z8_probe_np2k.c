@@ -621,6 +621,7 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
     uint32_t ctx_mask = 0u, cnt0 = 0u, cnt1 = 0u, cnt2 = 0u, cnt4 = 0u, cnt5 = 0u;
     uint32_t ipu_sched, eyes_safe, i, j, k, nf = 0u;
     uint32_t lock_fresh = 0u, plx = 0u, ply = 0u, lone_eye_seen = 0u;
+    uint32_t cold_start = 0u;
     uint32_t prev_eye_streak;
     uint64_t bkt_ptr_2720 = 0ull;
     int bkt_ptr_ok = 0, bkt_eye_block = 0;
@@ -686,7 +687,7 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
         np2k_inc_pack(&up->up_skip_pack, 0u);
         return;
     }
-    /* 04.74 DSH B2: validate Nikon's own bucket-base pointer at frame+0x2720.
+    /* 04.74 BKT-B2: validate Nikon's own bucket-base pointer at frame+0x2720.
      * A mismatch must never let us corrupt Buckets 4/5; mock frames that do
      * not populate +0x2720 (zero) still allow the normal 0/1/2 injection. */
     bkt_ptr_ok = np2k_ld64(frame_ctx + 0x2720ull, &bkt_ptr_2720);
@@ -716,6 +717,9 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
         return;
     }
     ipu_sched = (ctx_mask & 0x02u) != 0u ? 1u : 0u;
+    /* Cold start: no locked person AND Nikon stock sees no person. */
+    cold_start = (lock_fresh == 0u &&
+                  !(ipu_sched != 0u && (cnt0 != 0u || cnt2 != 0u))) ? 1u : 0u;
     if (ipu_sched != 0u && done0 == 0u) {
         np2k_inc_pack(&up->up_skip_pack, 8u);
         live->up_eye_streak = (uint8_t)prev_eye_streak;
@@ -744,10 +748,10 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
         uint32_t mh_sc = 0u, mhx = 0u, mhy = 0u, mhw = 0u, mhh = 0u;
         uint32_t oe_sc = 0u, oex = 0u, oey = 0u;
         np2k_up_cand_t cand;
-        if (cl > 1u || sc < 240u) continue;
+        if (cl > 1u || sc < (cold_start != 0u ? 320u : 240u)) continue;
         for (j = 0u; j < n; j++) {
             uint32_t c2 = lb[j][5], s2 = lb[j][4];
-            if (j == i || s2 < 205u) continue;
+            if (j == i || s2 < (cold_start != 0u ? 260u : 205u)) continue;
             if (c2 > 9u) continue;
             /* 04.76: shoulders/elbows must sit anatomically below the eye. */
             if (c2 >= 5u && c2 <= 8u && lb[j][1] < lb[i][1] + 10u) continue;
@@ -766,8 +770,8 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
             /* NEW Tier 1b: tree-peek single eye (cls 0/1 >= 245) with no
              * corroborating part.  Accept only when the locked target is
              * fresh and near (<=56 px) OR confirmed across >= 2 consecutive
-             * frames within 32 px (`up_lone_eye_*`). */
-            if (sc >= 245u) {
+             * frames within 32 px (`up_lone_eye_*`).  Disabled on cold start. */
+            if (cold_start == 0u && sc >= 245u) {
                 uint32_t accept = 0u;
                 if (lock_fresh != 0u &&
                     np2k_dist(lb[i][0], lb[i][1], plx, ply) <= 56u) {
@@ -835,10 +839,11 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
         uint32_t sc = lb[i][4], corr = 0u, fcue = 0u;
         uint32_t has_nose = 0u, has_ear = 0u, nx = 0u, ear_y = 0u;
         np2k_up_cand_t cand;
-        if (lb[i][5] != 9u || sc < 240u) continue;
+        if (lb[i][5] != 9u || sc < (cold_start != 0u ? 330u : 240u)) continue;
         for (j = 0u; j < n; j++) {
             uint32_t c2 = lb[j][5], s2 = lb[j][4];
-            if (c2 < 2u || c2 > 8u || s2 < 205u) continue;
+            if (c2 < 2u || c2 > 8u || s2 < (cold_start != 0u ? 260u : 205u)) continue;
+            if (cold_start != 0u && c2 > 4u) continue; /* face cue only */
             if (np2k_dist(lb[j][0], lb[j][1], lb[i][0], lb[i][1]) > 120u) continue;
             corr = 1u;
             if (c2 <= 4u) fcue = 1u;
@@ -866,6 +871,7 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
         uint32_t nx = lb[i][0], ny = lb[i][1], sc = lb[i][4];
         uint32_t best = 0u, best_sc = 0u, dd = 0u;
         np2k_up_cand_t cand;
+        if (cold_start != 0u) break; /* Tier 2b disabled on cold start */
         if (lb[i][5] != 2u || sc < 240u) continue;
         for (j = 0u; j < n; j++) {
             uint32_t c2 = lb[j][5], s2 = lb[j][4], d2;
@@ -894,10 +900,11 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
     /* Tier 3a: dual shoulders (ls/rs >= 240, spx >= 8) + 3rd part or min>=255. */
     {
         uint32_t ls = 0u, rs = 0u, lx = 0u, ly = 0u, rx2 = 0u, ry2 = 0u;
+        uint32_t sh_min = (cold_start != 0u) ? 320u : 240u;
         for (i = 0u; i < n; i++) {
-            if (lb[i][5] == 5u && lb[i][4] >= 240u && lb[i][4] > ls) {
+            if (lb[i][5] == 5u && lb[i][4] >= sh_min && lb[i][4] > ls) {
                 ls = lb[i][4]; lx = lb[i][0]; ly = lb[i][1];
-            } else if (lb[i][5] == 6u && lb[i][4] >= 240u && lb[i][4] > rs) {
+            } else if (lb[i][5] == 6u && lb[i][4] >= sh_min && lb[i][4] > rs) {
                 rs = lb[i][4]; rx2 = lb[i][0]; ry2 = lb[i][1];
             }
         }
@@ -910,7 +917,8 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
                 uint32_t third = 0u, has_ear = 0u, ex2 = 0u, ey2 = 0u, es2 = 0u;
                 for (j = 0u; j < n; j++) {
                     uint32_t c2 = lb[j][5], s2 = lb[j][4];
-                    if (s2 < 215u || c2 == 5u || c2 == 6u) continue;
+                    if (s2 < (cold_start != 0u ? 260u : 215u) ||
+                        c2 == 5u || c2 == 6u) continue;
                     if (np2k_dist(lb[j][0], lb[j][1], mx, my) > 96u) continue;
                     third = 1u;
                     if ((c2 == 3u || c2 == 4u) && s2 > es2 &&
@@ -918,7 +926,8 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
                         has_ear = 1u; ex2 = lb[j][0]; ey2 = lb[j][1]; es2 = s2;
                     }
                 }
-                if ((ls >= 255u && rs >= 255u) || third != 0u) {
+                if (cold_start != 0u ? (third != 0u)
+                                     : ((ls >= 255u && rs >= 255u) || third != 0u)) {
                     uint32_t up_dy = np2k_clamp32((spx * 140u) >> 8, 12u, 72u);
                     np2k_up_cand_t cand;
                     np2k_memzero(&cand, (uint32_t)sizeof(cand));
@@ -948,6 +957,7 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
         uint32_t ear_sc = 0u, eax = 0u, eay = 0u;
         uint32_t elb_sc = 0u, elx = 0u, ely = 0u;
         uint32_t near_existing = 0u;
+        if (cold_start != 0u) break; /* Tier 3b disabled on cold start */
         if ((cl != 5u && cl != 6u) || sc < 245u) continue;
         for (k = 0u; k < ncand; k++) {
             if (np2k_dist(cands[k].hx, cands[k].hy, sx, sy) <= 56u) {
@@ -998,7 +1008,7 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
     /* Tier 4 (04.73 temporal hysteresis): lone head_box (>= 250) confirmed
      * across >= 2 consecutive frames within 48 px (rejects 1-frame flicker;
      * 04.81 relaxed 28 -> 48 px for fast H20 whip-pan re-acquisition). */
-    if (ncand == 0u) {
+    if (ncand == 0u && cold_start == 0u) {
         uint32_t best_sc = 0u, lx = 0u, ly = 0u, lw = 0u, lh = 0u;
         for (i = 0u; i < n; i++) {
             if (lb[i][5] == 9u && lb[i][4] >= 250u &&
@@ -1040,7 +1050,7 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
      *   - if Stage 2 already produced a native eye (cnt4/cnt5) -> 100% yield;
      *   - else promote our corroborated 0x1F eye into Buckets 4 & 5 (Hook #13
      *     may have cleanly skipped Stage 2 on exactly this steady eye lock);
-     *   - DSH B4 appends the missing Body behind a tree even when yielding. */
+     *   - BODY-B4 appends the missing Body behind a tree even when yielding. */
     if (ipu_sched != 0u && (cnt0 != 0u || cnt2 != 0u)) {
         uint64_t ibkt = buckets_va + ((cnt0 != 0u) ? 0ull : (2ull * 0x148ull));
         uint32_t u_icx = 0u, u_icy = 0u, u_ibw = 0u;
@@ -1093,7 +1103,7 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
         if (live->up_native_streak >= 2u) live->up_miss_active = 0u;
         np2k_inc_pack(&up->up_skip_pack, 16u);
 
-        /* DSH B4: Nikon missed the Body behind the tree -> append it. */
+        /* BODY-B4: Nikon missed the Body behind the tree -> append it. */
         if (cnt1 == 0u && found != 0u && sel.has_body != 0u) {
             (void)np2k_bkt_append(
                 buckets_va, 1u, 0u, (int32_t)sel.bx, (int32_t)sel.by,
@@ -1321,7 +1331,7 @@ static void np2k_upstream_people_inject(const z8p_control_t *c,
 
     /* Eyes (Buckets 4/5): ONLY in Tier 1, NOT in odd60_head_only whip-pan,
      * ONLY when Stage 2 0x40FE7128 cannot overwrite them, and NEVER when the
-     * validated DSH-B2 bucket pointer disagrees with our base. */
+     * validated BKT-B2 bucket pointer disagrees with our base. */
     eyes_safe = (ipu_sched == 0u || (done0 != 0u && cnt0 == 0u) ||
                  done4 != 0u) ? 1u : 0u;
     if (sel.tier == 1u && odd60_head_only == 0u && eyes_safe != 0u &&

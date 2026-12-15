@@ -212,7 +212,7 @@ Stock's CUB body recall is higher (98.08%) but its eye@12px is much lower (71.50
 - cub_test: min dHash64 distance 6 (0 = identical); n=1200.
 - CUB image-id overlap train∩test 0, val∩test 0.
 - Protected trees modified after stage start and attributable to this stage: **0** files.
-- Parallel-dispatch activity (z8_probe firmware build + dist-release-0454 publish) observed in protected trees: 171 files; not attributable to this stage (zero project writes outside the stage in the guard log).
+- Concurrent firmware build activity (z8_probe + dist-release-0454 publish) observed in protected trees: 171 files; not attributable to this stage (zero project writes outside the stage in the guard log).
 - Project writes outside the stage caught by the R20 write guard: **0**.
 - Immutable inputs match: **True** (pcnnp744_s2b, pcnnp744_v2, pcnnp_744_stock, slim_2.52M, vetonet_64).
 

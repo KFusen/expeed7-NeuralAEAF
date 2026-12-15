@@ -1,8 +1,8 @@
 # Stage 2A — ROM-Embedded BIRD_REFINE v2.1 ARM64 NEON Module
 
-Model: `C:\Users\chyfa\.gemini\antigravity\scratch\z8-311-expeed7-models\selftrain\artifacts\bird_refine_headzoom.z8ai`  
+Model: `<WORKSPACE_ROOT>\selftrain\artifacts\bird_refine_headzoom.z8ai`  
 SHA-256: `db2a2024e26ee625bafa8df1fe633252b3c7a8fcbacf8e0ff7b7d00a183119c7`  
-ROM blob header: `C:\Users\chyfa\.gemini\antigravity\scratch\z8-311-expeed7-models\selftrain\z8_fw_module\z8_bird_refine_blob.h`
+ROM blob header: `<WORKSPACE_ROOT>\selftrain\z8_fw_module\z8_bird_refine_blob.h`
 
 ## Build / runtime
 

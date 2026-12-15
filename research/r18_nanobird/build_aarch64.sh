@@ -2,9 +2,9 @@
 # Build the aarch64 scalar + ARMv8.0 NEON twins under WSL (z8build) and run
 # them with qemu-aarch64.  All outputs land in stage_r18_nanobird/build.
 set -euo pipefail
-STAGE=/mnt/c/Users/chyfa/.gemini/antigravity/scratch/z8-311-expeed7-models/selftrain/stage_r18_nanobird
-ENG=/mnt/c/Users/chyfa/.gemini/antigravity/scratch/z8-311-expeed7-models/selftrain/c_engine
-NEON=/mnt/c/Users/chyfa/.gemini/antigravity/scratch/z8-311-expeed7-models/selftrain/z8_probe/stage_r16/src/z8ai_infer_neon.c
+STAGE=<WORKSPACE_ROOT>/selftrain/stage_r18_nanobird
+ENG=<WORKSPACE_ROOT>/selftrain/c_engine
+NEON=<WORKSPACE_ROOT>/selftrain/z8_probe/stage_r16/src/z8ai_infer_neon.c
 cd "$STAGE"
 mkdir -p build/aarch64
 

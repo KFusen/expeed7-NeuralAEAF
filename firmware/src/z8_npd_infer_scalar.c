@@ -98,8 +98,38 @@ void z8_npd_infer_q7_scalar(const uint8_t q7[16][4][65],
         }
     }
 
+#ifdef Z8_NPD_MODEL_V4
+    {
+        /* Stage B-v4: attention B1..B3 -> fuse1 -> fuse2 -> residual */
+        uint8_t G_att[65];
+        uint8_t agr[16];
+        z8_npd_stage_b_v4_prepare(out, G_att, agr);
+        for (int w = 0; w < 16; w++) {
+            for (int l = 0; l < 65; l++) {
+                x[0 * 65 + l] = (int32_t)out->score_single[w][l];
+                x[1 * 65 + l] = (int32_t)G_att[l];
+                x[2 * 65 + l] = (int32_t)out->score_fused[w][l]; /* S3_att */
+                x[3 * 65 + l] = (int32_t)agr[w];
+            }
+            z8_scalar_conv(x, Z8_FUSE1_IN, a1, Z8_FUSE1_OUT,
+                           z8_fuse1_w, z8_fuse1_b, z8_fuse1_s,
+                           Z8_FUSE1_K, Z8_FUSE1_PAD, Z8_FUSE1_DIL);
+            z8_scalar_conv(a1, Z8_FUSE2_IN, sc, Z8_FUSE2_OUT,
+                           z8_fuse2_w, z8_fuse2_b, z8_fuse2_s,
+                           Z8_FUSE2_K, Z8_FUSE2_PAD, Z8_FUSE2_DIL);
+            for (int l = 0; l < 65; l++) {
+                out->score_fused[w][l] = (uint8_t)sc[l];
+            }
+            z8_npd_stage_b_v4_apply_residual(out->score_fused[w],
+                                             out->score_single[w],
+                                             out->quality[w]);
+        }
+        z8_npd_stage_b_v4_finish(out, gated, agr);
+    }
+#else
     /* Stage B (4x4 spatial fusion + valid head) + integer readout */
     z8_npd_stage_b(out, gated, ws);
+#endif
 }
 
 void z8_npd_infer_raw_scalar(const int32_t L[16][65],

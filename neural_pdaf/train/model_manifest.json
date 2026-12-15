@@ -1,6 +1,6 @@
 {
-  "model": "Z8-NPDNet-v3",
-  "description": "Z 8-native 16-window (4x4) INT8 Neural PDAF: shared per-window 1D CNN + 4x4 spatial anti-branch cost-volume head + integer local quadratic centroid readout",
+  "model": "Z8-NPDNet-v4",
+  "description": "Z 8-native 16-window (4x4) INT8 Neural PDAF: shared per-window 1D CNN + 4x4 cross-window integer self-attention + non-linear joint 1D CNN cost-volume refinement + integer local quadratic centroid readout",
   "created_by": "train_and_eval.py",
   "torch_version": "2.14.1+cu132",
   "device": "cuda",
@@ -53,10 +53,11 @@
       "quality mean-pool(feat[4]) -> Linear(4->1,ReLU) -> quality_u8"
     ],
     "stage_b": [
-      "quality-weighted global consensus G[65] = normalize(sum_i quality_i * score_single_i)",
-      "zero-padded 3x3 spatial sum S3[i,65] over 4x4 score map",
-      "score_fused[i,l] = clamp(score_single + alpha(q_i)*(G-s) + beta*(S3/9 - s))",
-      "valid Logit: Linear(4->1) over [q_i, 3x3-neighbour mean q, |peak_single-peak_fused|*4, global mean q]"
+      "B1 G0[65] = Q16-normalized quality-weighted consensus of 16 windows",
+      "B2 agr[w] = integer squared-cosine of (S[w]-64, G0-64) in 0..255 (no sqrt/expf)",
+      "B3 aw[w]=(Q*agr+128)>>8; G_att[65] attention global consensus; S3_att[w][65] 3x3 attention consensus",
+      "B4 J[w]=[S[w],G_att,S3_att[w],agr[w]] -> fuse1 QLayer(4->6,k5,p2) -> fuse2 QLayer(6->1,k3,p1) -> score_fused",
+      "B5 valid QLayer(5->1,linear) over [Q, 3x3 mean Q, |peak_single-peak_fused|*4, global mean Q, agr]"
     ],
     "readout": "argmax clamped 1..63; 5-tap clamped local window; nonnegative quadratic weights (s - min5)^2; fixed-point centroid in Q8; disp_q8 = 2*i_soft_q8 - 16384",
     "target_peak": "i_mid = 32 + 0.5 * disp_px (trained Gaussian sigma=1.25, baseline 0.25, peak 0.90)",
@@ -67,10 +68,10 @@
       ],
       "conv2": [
         2,
-        4
+        3
       ],
       "conv3": [
-        4,
+        3,
         4
       ],
       "score": [
@@ -81,15 +82,20 @@
         4,
         0
       ],
+      "fuse1": [
+        0,
+        1
+      ],
+      "fuse2": [
+        1,
+        0
+      ],
       "valid": [
         0,
         0
       ]
     },
-    "alpha_base": 3.8559510707855225,
-    "alpha_slope": -6.177072525024414,
-    "beta_float": 0.27372628450393677,
-    "beta_q15": 997
+    "att_base": 64
   },
   "quantization": {
     "weights": "per-output-channel symmetric INT8 [-127,127], power-of-two scale 2^-ws",
@@ -109,16 +115,16 @@
           7,
           7,
           7,
-          7,
-          7
+          6,
+          8
         ],
         "requant_shift_eff": [
           8,
           9,
           9,
           9,
-          9,
-          9
+          8,
+          10
         ],
         "in_exp": 0,
         "out_exp": 2,
@@ -133,22 +139,22 @@
         ],
         "weight_shift_ws": [
           7,
-          7,
-          8,
-          7,
+          6,
+          6,
+          6,
           7,
           7
         ],
         "requant_shift_eff": [
-          9,
-          9,
-          10,
-          9,
-          9,
-          9
+          8,
+          7,
+          7,
+          7,
+          8,
+          8
         ],
         "in_exp": 2,
-        "out_exp": 4,
+        "out_exp": 3,
         "weight_bytes": 252,
         "bias_bytes": 24
       },
@@ -160,17 +166,17 @@
         ],
         "weight_shift_ws": [
           7,
-          8,
-          6,
+          7,
+          5,
           7
         ],
         "requant_shift_eff": [
-          7,
+          8,
           8,
           6,
-          7
+          8
         ],
-        "in_exp": 4,
+        "in_exp": 3,
         "out_exp": 4,
         "weight_bytes": 120,
         "bias_bytes": 16
@@ -198,20 +204,64 @@
           4
         ],
         "weight_shift_ws": [
-          8
+          7
         ],
         "requant_shift_eff": [
-          4
+          3
         ],
         "in_exp": 4,
         "out_exp": 0,
         "weight_bytes": 4,
         "bias_bytes": 4
       },
+      "fuse1": {
+        "weight_shape": [
+          6,
+          4,
+          5
+        ],
+        "weight_shift_ws": [
+          7,
+          7,
+          7,
+          7,
+          6,
+          7
+        ],
+        "requant_shift_eff": [
+          8,
+          8,
+          8,
+          8,
+          7,
+          8
+        ],
+        "in_exp": 0,
+        "out_exp": 1,
+        "weight_bytes": 120,
+        "bias_bytes": 24
+      },
+      "fuse2": {
+        "weight_shape": [
+          1,
+          6,
+          3
+        ],
+        "weight_shift_ws": [
+          8
+        ],
+        "requant_shift_eff": [
+          7
+        ],
+        "in_exp": 1,
+        "out_exp": 0,
+        "weight_bytes": 18,
+        "bias_bytes": 4
+      },
       "valid": {
         "weight_shape": [
           1,
-          4
+          5
         ],
         "weight_shift_ws": [
           7
@@ -221,7 +271,7 @@
         ],
         "in_exp": 0,
         "out_exp": 0,
-        "weight_bytes": 4,
+        "weight_bytes": 5,
         "bias_bytes": 4
       }
     }
@@ -236,23 +286,26 @@
       "qual": 4
     },
     "stage_a_16windows": 565824,
-    "stage_b_total": 3200,
+    "stage_b_total": 151073,
     "stage_b_breakdown": {
-      "quality_weights": 16,
-      "global_consensus": 1040,
-      "alpha_beta_mix": 2080,
-      "valid_fc": 64
+      "global_consensus_G0": 1056,
+      "agreement_dot_sn_gn": 2193,
+      "agreement_square_div": 48,
+      "G_att": 1056,
+      "S3_att": 3120,
+      "fuse1": 124800,
+      "fuse2": 18720,
+      "valid_fc": 80
     },
     "readout_total": 160,
-    "total_16windows": 569184,
-    "per_window_equiv": 35574.0,
-    "int8_weight_bytes": 552,
-    "int32_bias_bytes": 76,
-    "alpha_lut_bytes": 512,
-    "total_param_bytes": 1204,
+    "total_16windows": 717057,
+    "per_window_equiv": 44816.0625,
+    "int8_weight_bytes": 691,
+    "int32_bias_bytes": 104,
+    "total_param_bytes": 821,
     "budget_checks": {
       "stage_a_per_window_le_40000": true,
-      "total_16windows_le_640000": true,
+      "total_16windows_le_800000": true,
       "int8_weights_le_12KB": true
     }
   },
@@ -344,10 +397,10 @@
   },
   "training": {
     "v135_pools": {
-      "clean_windows": 4575,
-      "enc_d3_frames": 1010,
-      "bokeh_neg_frames": 974,
-      "real_clean_frames": 1110,
+      "clean_windows": 42573,
+      "enc_d3_frames": 19130,
+      "bokeh_neg_frames": 5018,
+      "real_clean_frames": 6966,
       "held_out_v2": [
         9,
         10,
@@ -373,12 +426,13 @@
       ]
     },
     "warm_start": "z8_npd_fp32_state.pt",
-    "fp32_steps": 3500,
+    "warm_start_loaded_tensors": 25,
+    "fp32_steps": 6000,
     "fp32_last_losses": {
-      "map": 0.010454898700118065,
-      "readout": 1.1024303436279297,
-      "shrink": 0.007621701341122389,
-      "quality": 0.06951005756855011
+      "map": 0.005719608627259731,
+      "readout": 2.0869269371032715,
+      "shrink": 0.041485194116830826,
+      "quality": 0.0441899411380291
     },
     "qat_exponents": {
       "conv1": [
@@ -387,10 +441,10 @@
       ],
       "conv2": [
         2,
-        4
+        3
       ],
       "conv3": [
-        4,
+        3,
         4
       ],
       "score": [
@@ -401,17 +455,25 @@
         4,
         0
       ],
+      "fuse1": [
+        0,
+        1
+      ],
+      "fuse2": [
+        1,
+        0
+      ],
       "valid": [
         0,
         0
       ]
     },
-    "qat_steps": 2000,
+    "qat_steps": 2500,
     "qat_last_losses": {
-      "map": 0.009806237183511257,
-      "readout": 1.2471632957458496,
-      "shrink": 0.05528522655367851,
-      "quality": 0.044980887323617935
+      "map": 0.005854301154613495,
+      "readout": 1.0885450839996338,
+      "shrink": 0.1792953908443451,
+      "quality": 0.036688823252916336
     },
     "weight_sizes": {
       "conv1": {
@@ -439,16 +501,25 @@
         "bias_bytes": 4,
         "shift_bytes": 1
       },
-      "valid": {
-        "weight_bytes": 4,
+      "fuse1": {
+        "weight_bytes": 120,
+        "bias_bytes": 24,
+        "shift_bytes": 6
+      },
+      "fuse2": {
+        "weight_bytes": 18,
         "bias_bytes": 4,
         "shift_bytes": 1
       },
-      "alpha_lut_q15_bytes": 512,
-      "total_weight_bytes": 552,
-      "total_bias_bytes": 76,
-      "total_shift_bytes": 531,
-      "total_param_bytes": 1159
+      "valid": {
+        "weight_bytes": 5,
+        "bias_bytes": 4,
+        "shift_bytes": 1
+      },
+      "total_weight_bytes": 691,
+      "total_bias_bytes": 104,
+      "total_shift_bytes": 26,
+      "total_param_bytes": 821
     }
   },
   "files": {

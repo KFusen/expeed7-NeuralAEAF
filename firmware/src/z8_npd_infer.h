@@ -385,6 +385,231 @@ static inline void z8_npd_apply_support_mask_impl(const uint8_t q7[16][4][65],
     }
 }
 
+#ifdef Z8_NPD_MODEL_V4
+/* ------------------------------------------------------------------ */
+/* Stage B-v4: attention (B1..B3), residual refinement, valid head     */
+/* ------------------------------------------------------------------ */
+#ifndef Z8_NPD_ATT_BASE
+#define Z8_NPD_ATT_BASE 64
+#endif
+
+/* B1..B3.  Does NOT touch ws->scratch (only ~330 B of stack).  Writes
+ * S3_att[w][l] directly into out->score_fused, G_att[65] and agr[16]. */
+static inline void z8_npd_stage_b_v4_prepare(z8_npd_frame_out_t *out,
+                                             uint8_t G_att[65],
+                                             uint8_t agr[16])
+{
+    uint8_t G0[65];
+    uint8_t gc[65];
+    int32_t Q[16];
+    int32_t w_i[16];
+    int32_t aw[16];
+    int32_t qsum = 0;
+    int64_t gn = 0;
+
+    for (int w = 0; w < 16; w++) {
+        Q[w] = (int32_t)out->quality[w];
+        qsum += Q[w];
+    }
+
+    /* B1 */
+    {
+        int32_t inv_q = (65536 + (qsum >> 1)) / ((qsum > 0) ? qsum : 1);
+        for (int w = 0; w < 16; w++) {
+            w_i[w] = Q[w] * inv_q;
+        }
+        for (int l = 0; l < 65; l++) {
+            int64_t sum = 0;
+            for (int w = 0; w < 16; w++) {
+                sum += (int64_t)w_i[w] * (int64_t)out->score_single[w][l];
+            }
+            int64_t g = (sum + 32768) >> 16;
+            if (g < 0) g = 0;
+            if (g > 255) g = 255;
+            G0[l] = (uint8_t)g;
+        }
+    }
+
+    /* B2 */
+    for (int l = 0; l < 65; l++) {
+        int32_t g = (int32_t)G0[l];
+        int32_t c = (g > Z8_NPD_ATT_BASE) ? (g - Z8_NPD_ATT_BASE) : 0;
+        gc[l] = (uint8_t)c;
+        gn += (int64_t)c * (int64_t)c;
+    }
+    for (int w = 0; w < 16; w++) {
+        int64_t dot = 0, sn = 0;
+        const uint8_t *s = out->score_single[w];
+        for (int l = 0; l < 65; l++) {
+            int32_t sv = (int32_t)s[l];
+            int32_t sc = (sv > Z8_NPD_ATT_BASE) ? (sv - Z8_NPD_ATT_BASE) : 0;
+            dot += (int64_t)sc * (int64_t)gc[l];
+            sn += (int64_t)sc * (int64_t)sc;
+        }
+        int64_t denom = sn * gn;
+        int64_t a;
+        if (denom > 0) {
+            a = (255ll * dot * dot + (denom >> 1)) / denom;
+            if (a < 0) a = 0;
+            if (a > 255) a = 255;
+        } else {
+            a = (Q[w] >= 32) ? 128 : 0;
+        }
+        agr[w] = (uint8_t)a;
+    }
+
+    /* B3 */
+    int32_t asum = 0;
+    for (int w = 0; w < 16; w++) {
+        aw[w] = (Q[w] * (int32_t)agr[w] + 128) >> 8;
+        asum += aw[w];
+    }
+    if (asum == 0) {
+        for (int l = 0; l < 65; l++) {
+            G_att[l] = G0[l];
+        }
+    } else {
+        int32_t inv_a = (65536 + (asum >> 1)) / asum;
+        for (int w = 0; w < 16; w++) {
+            w_i[w] = aw[w] * inv_a;
+        }
+        for (int l = 0; l < 65; l++) {
+            int64_t sum = 0;
+            for (int w = 0; w < 16; w++) {
+                sum += (int64_t)w_i[w] * (int64_t)out->score_single[w][l];
+            }
+            int64_t g = (sum + 32768) >> 16;
+            if (g < 0) g = 0;
+            if (g > 255) g = 255;
+            G_att[l] = (uint8_t)g;
+        }
+    }
+
+    /* S3_att: aw-weighted zero-padded 3x3 consensus -> out->score_fused */
+    for (int r = 0; r < 4; r++) {
+        const int r0 = (r > 0) ? r - 1 : 0;
+        const int r1 = (r < 3) ? r + 1 : 3;
+        for (int c = 0; c < 4; c++) {
+            const int c0 = (c > 0) ? c - 1 : 0;
+            const int c1 = (c < 3) ? c + 1 : 3;
+            const int w = r * 4 + c;
+            int32_t nsum = 0;
+            for (int rr = r0; rr <= r1; rr++) {
+                for (int cc = c0; cc <= c1; cc++) {
+                    nsum += aw[rr * 4 + cc];
+                }
+            }
+            if (nsum == 0) {
+                for (int l = 0; l < 65; l++) {
+                    out->score_fused[w][l] = G_att[l];
+                }
+                continue;
+            }
+            int64_t inv_n = (65536 + (nsum >> 1)) / nsum;
+            for (int l = 0; l < 65; l++) {
+                int64_t num = 0;
+                for (int rr = r0; rr <= r1; rr++) {
+                    for (int cc = c0; cc <= c1; cc++) {
+                        const int nw = rr * 4 + cc;
+                        num += (int64_t)aw[nw] *
+                               (int64_t)out->score_single[nw][l];
+                    }
+                }
+                int64_t val = (num * inv_n + 32768) >> 16;
+                if (val < 0) val = 0;
+                if (val > 255) val = 255;
+                out->score_fused[w][l] = (uint8_t)val;
+            }
+        }
+    }
+}
+
+/* On entry score_fused_w[l] holds R_u8[l]; on exit the fused score. */
+static inline void z8_npd_stage_b_v4_apply_residual(
+    uint8_t score_fused_w[65], const uint8_t score_single_w[65],
+    uint8_t quality_w)
+{
+    int32_t gate = (Z8_NPD_V4_Q_GATE_THRESH - (int32_t)quality_w) * 2;
+    if (gate < 0) gate = 0;
+    if (gate > 255) gate = 255;
+    for (int l = 0; l < 65; l++) {
+        int64_t delta = z8_npd_floor_shift64(
+            (int64_t)gate * 2ll * ((int64_t)score_fused_w[l] - 128ll) + 128ll,
+            8u);
+        int64_t val = (int64_t)score_single_w[l] + delta;
+        if (val < 0) val = 0;
+        if (val > 255) val = 255;
+        score_fused_w[l] = (uint8_t)val;
+    }
+}
+
+/* valid head (5 inputs) + integer readouts, after score_fused is final. */
+static inline void z8_npd_stage_b_v4_finish(z8_npd_frame_out_t *out,
+                                            const uint8_t gated[16],
+                                            const uint8_t agr[16])
+{
+    int32_t Q[16];
+    int32_t S3q[16];
+    int32_t qsum = 0;
+    for (int w = 0; w < 16; w++) {
+        Q[w] = (int32_t)out->quality[w];
+        qsum += Q[w];
+    }
+    for (int r = 0; r < 4; r++) {
+        const int r0 = (r > 0) ? r - 1 : 0;
+        const int r1 = (r < 3) ? r + 1 : 3;
+        for (int c = 0; c < 4; c++) {
+            const int c0 = (c > 0) ? c - 1 : 0;
+            const int c1 = (c < 3) ? c + 1 : 3;
+            int32_t s = 0;
+            for (int rr = r0; rr <= r1; rr++) {
+                for (int cc = c0; cc <= c1; cc++) {
+                    s += Q[rr * 4 + cc];
+                }
+            }
+            S3q[r * 4 + c] = s;
+        }
+    }
+    const int32_t f3 = (qsum + 8) / 16;
+    for (int w = 0; w < 16; w++) {
+        int arg_s = 0, arg_f = 0;
+        uint8_t best_s = out->score_single[w][0];
+        uint8_t best_f = out->score_fused[w][0];
+        for (int l = 1; l < 65; l++) {
+            if (out->score_single[w][l] > best_s) {
+                best_s = out->score_single[w][l];
+                arg_s = l;
+            }
+            if (out->score_fused[w][l] > best_f) {
+                best_f = out->score_fused[w][l];
+                arg_f = l;
+            }
+        }
+        int32_t delta = (arg_s > arg_f ? (arg_s - arg_f) : (arg_f - arg_s)) * 4;
+        if (delta > 255) delta = 255;
+        int32_t f[5];
+        f[0] = Q[w];
+        f[1] = (S3q[w] + 4) / 9;
+        f[2] = delta;
+        f[3] = f3;
+        f[4] = (int32_t)agr[w];
+        int32_t acc = 0;
+        for (int j = 0; j < 5; j++) {
+            acc += f[j] * (int32_t)z8_valid_w[j];
+        }
+        int32_t vv = z8_npd_requant(acc, z8_valid_b[0],
+                                    (uint32_t)z8_valid_s[0]);
+        if (gated[w]) {
+            vv = 0;
+        }
+        out->valid[w] = (uint8_t)vv;
+        out->disp_single_q8[w] = z8_npd_readout_q8(out->score_single[w]);
+        out->disp_fused_q8[w] = z8_npd_readout_q8(out->score_fused[w]);
+    }
+}
+
+#else /* !Z8_NPD_MODEL_V4 */
+
 /* Stage B: quality-weighted global consensus + 3x3 spatial fusion + valid
  * head + integer readout.  Inputs out->score_single and out->quality must
  * already have gated windows zeroed (quality=0, score_single=0).
@@ -516,5 +741,7 @@ static inline void z8_npd_stage_b(z8_npd_frame_out_t *out,
     }
     (void)ws; /* ws is used through S/S3 aliases above */
 }
+
+#endif /* Z8_NPD_MODEL_V4 */
 
 #endif /* Z8_NPD_INFER_H */

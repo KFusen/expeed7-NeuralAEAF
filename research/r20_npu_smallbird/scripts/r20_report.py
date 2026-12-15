@@ -463,9 +463,9 @@ def main():
                  f"{iso.get('cub_split_ids', {}).get('val_test_overlap')}.")
         L.append(f"- Protected trees modified after stage start and attributable "
                  f"to this stage: **{iso.get('n_hits_attributable')}** files.")
-        L.append(f"- Parallel-dispatch activity (z8_probe firmware build + "
+        L.append(f"- Concurrent firmware build activity (z8_probe + "
                  f"dist-release-0454 publish) observed in protected trees: "
-                 f"{iso.get('n_hits_parallel_dispatch')} files; not attributable to "
+                 f"{iso.get('n_hits_concurrent_build')} files; not attributable to "
                  f"this stage (zero project writes outside the stage in the guard log).")
         L.append(f"- Project writes outside the stage caught by the R20 write guard: "
                  f"**{(iso.get('write_guard') or {}).get('n_violations')}**.")

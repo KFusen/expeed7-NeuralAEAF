@@ -20,6 +20,7 @@ import ctypes as C
 import hashlib
 import json
 import math
+import os
 import pathlib
 import sys
 
@@ -97,14 +98,11 @@ _install_write_guard()
 CUB_ROOT = PROJ / "selftrain/datasets/cub"
 CUB_IMAGES = CUB_ROOT / "images"
 BIRD_HEAD_ROOT = PROJ / "selftrain/datasets/bird_head_zoom"
-COCO_ROOT = pathlib.Path(r"C:\Users\chyfa\AppData\Local\Temp\e7run\coco\val2017\val2017")
-COCO_ANN = pathlib.Path(r"C:\Users\chyfa\AppData\Local\Temp\e7run\coco\annotations")
-E7RUN = pathlib.Path(r"C:\Users\chyfa\AppData\Local\Temp\e7run")
+COCO_ROOT = pathlib.Path(r"<TEMP_E7RUN>\coco\val2017\val2017")
+COCO_ANN = pathlib.Path(r"<TEMP_E7RUN>\coco\annotations")
+E7RUN = pathlib.Path(r"<TEMP_E7RUN>")
 BENCH_JSON = PROJ / "bench_v2_v3/v2_vs_v3_benchmark.json"
-PARROT = pathlib.Path(
-    r"C:\Users\chyfa\.gemini\antigravity\brain"
-    r"\e83fa39a-f437-45a1-82e2-a1cdff079139"
-    r"\.user_uploaded\media_1796853446310_81669182.jpg")
+PARROT = pathlib.Path(os.environ.get("Z8_SAMPLE_PARROT_JPG", "sample_parrot.jpg"))
 BUNDLE = PROJ / "selftrain/sony_research/bundle_20261209/sony_bird_af_a1ii_a7r6_bundle"
 SONY_PY = BUNDLE / "python_cuda"
 SONY_WEIGHTS = BUNDLE / "weights_pt"

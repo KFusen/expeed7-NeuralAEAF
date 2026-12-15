@@ -53,8 +53,10 @@ _Alignas(64) static uint8_t g_npd_host_window[Z8P_NPD_WINDOW_BYTES];
 #define NPD_STATE_PTR ((z8p_npd_shadow_state_t *)(void *)(NPD_WINDOW_BASE + \
                                                           Z8P_NPD_STATE_OFF))
 
+#if Z8P_NPD_CARD_LOG_ENABLED
 static const char npd_path_a[16] = "A:\\Z8NPDSHD.BIN";
 static const char npd_path_b[16] = "B:\\Z8NPDSHD.BIN";
+#endif
 
 /* 4x4 probe order: (dr, dc) row-major relative to (r_base, c_base). */
 static const int8_t npd_offs[16][2] = {
@@ -253,6 +255,7 @@ static inline void npd_put64(uint8_t *p, uint64_t v)
     npd_put32(p + 4u, (uint32_t)(v >> 32));
 }
 
+#if Z8P_NPD_CARD_LOG_ENABLED
 /* Standard IEEE CRC32 table (byte-at-a-time) so the CPU1 snapshot + CRC
  * critical section stays well below 0.5 ms while CPU0 ring appends pause. */
 static const uint32_t npd_crc_tab[256] = {
@@ -299,6 +302,7 @@ static uint32_t npd_crc32(const uint8_t *p, uint32_t n)
     }
     return ~c;
 }
+#endif /* Z8P_NPD_CARD_LOG_ENABLED */
 
 /* ------------------------------------------------------------------ */
 /* DDR aperture + safe loaders (byte-wise, LE)                        */
@@ -707,6 +711,7 @@ static int32_t npd_clamp_s32(int64_t v)
     return (int32_t)v;
 }
 
+#if Z8P_NPD_CARD_LOG_ENABLED
 static int16_t npd_q8_to_q4(int32_t v)
 {
     int64_t q;
@@ -716,6 +721,7 @@ static int16_t npd_q8_to_q4(int32_t v)
     if (q < -32768ll) q = -32768ll;
     return (int16_t)q;
 }
+#endif
 
 static int npd_sign_match(int32_t a, int32_t b)
 {
@@ -1593,6 +1599,7 @@ static void npd_score_apply(z8p_npd_shadow_state_t *st, const npd_fs_t *fs,
 /* ------------------------------------------------------------------ */
 /* Ring frame record + append handshake                               */
 /* ------------------------------------------------------------------ */
+#if Z8P_NPD_CARD_LOG_ENABLED
 static void npd_build_record(uint8_t *rec, const z8p_npd_shadow_state_t *st,
                              const z8_npd_workspace_t *ws,
                              const npd_probe_aux_t *aux,
@@ -1705,6 +1712,7 @@ static void npd_ring_try_append(z8p_npd_shadow_state_t *st, uint8_t *img,
     st->append_busy = 0u;
     npd_dmb();
 }
+#endif /* Z8P_NPD_CARD_LOG_ENABLED */
 
 /* ------------------------------------------------------------------ */
 /* Public Hook #14 handler                                            */
@@ -1930,6 +1938,13 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
     }
     if (h9_seq_now != 0u) st->last_h9_seq = h9_seq_now;
 
+#if !Z8P_NPD_CARD_LOG_ENABLED
+    /* Silent build: no ring append; keep locals referenced. */
+    (void)af_mode;
+    (void)infer_us;
+    (void)servo_vel_u;
+    (void)ci;
+#else
     /* Ring append: >=100 ms pacing or immediately on bimodal/red-box/H20. */
     if (did_infer != 0) {
         uint64_t gap = npd_ms_ticks(f, 100u);
@@ -1949,6 +1964,7 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
             }
         }
     }
+#endif /* Z8P_NPD_CARD_LOG_ENABLED */
     (void)n_valid_raw;
 }
 
@@ -2031,6 +2047,7 @@ void z8p_servo_op3_guard_hook(z8p_servo_out_arg_t *arg)
 /* ------------------------------------------------------------------ */
 /* CPU1 snapshot -> NSH1 header + END5 + CRC32 + card emit            */
 /* ------------------------------------------------------------------ */
+#if Z8P_NPD_CARD_LOG_ENABLED
 static void npd_hdr_write(uint8_t *img, const z8p_npd_shadow_state_t *st,
                           uint32_t writes_next, uint32_t cntfrq,
                           const struct z8p_control *c)
@@ -2173,6 +2190,7 @@ static void npd_hdr_write(uint8_t *img, const z8p_npd_shadow_state_t *st,
     npd_put32(img + Z8P_NPD_H_NP2K_STK_MODES,
               (ip != 0) ? ip->h1_stock_np2k_mask : 0u);
 }
+#endif /* Z8P_NPD_CARD_LOG_ENABLED */
 
 /* ------------------------------------------------------------------ */
 /* Public API                                                         */
@@ -2215,6 +2233,7 @@ void z8p_npd_init(struct z8p_control *c)
     npd_dmb();
 }
 
+#if Z8P_NPD_CARD_LOG_ENABLED
 void z8p_npd_poll(struct z8p_control *c)
 {
     z8p_npd_shadow_state_t *st = z8p_npd_state();
@@ -2272,5 +2291,14 @@ void z8p_npd_poll(struct z8p_control *c)
     st->flushing = 0u;
     npd_dmb();
 }
+#else /* !Z8P_NPD_CARD_LOG_ENABLED: silent daily-driver build (0 card writes) */
+void z8p_npd_poll(struct z8p_control *c)
+{
+    z8p_npd_shadow_state_t *st = z8p_npd_state();
+    if (st != 0 && st->magic != Z8P_NPD_STATE_MAGIC) {
+        z8p_npd_init(c);
+    }
+}
+#endif /* Z8P_NPD_CARD_LOG_ENABLED */
 
 #endif /* Z8P_NPD_CAP_ENABLED */

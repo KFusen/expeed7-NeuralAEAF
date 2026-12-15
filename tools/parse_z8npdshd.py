@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
-"""Decode Nikon Z8 C 4.85 .. C 5.23 `Z8NPDSHD.BIN` (NSH1) Neural PDAF shadow file.
-
-Versions 5/6 (C 5.14+ / C 5.23 Z8-NPDNet-v3 + Hook #15): header adds the
-IPU1 routing probe block at 0x2B0..0x2E7 (reserved from 0x2E8); the frame
-summary uses u16 infer/hook us, live lens encoder pos @0x14, lens target
-@0x38, servo velocity (lo16 @0x2A + hi16 in flags[31:16]), drive_op in
-flags[15:12] and STEP_MOVE flag 0x100.  Hook #15 op=3 guard activity is
-visible through the per-frame drive_op / servo_vel (reported in `servo`).
+"""Decode Nikon Z8 C 4.85 / C 5.10 `Z8NPDSHD.BIN` (NSH1) Neural PDAF shadow file.
 
 Layout (little endian, exactly 62,472 bytes):
-  1,024 B  scorecard header (magic "NSH1", version 1..6; version 2
+  1,024 B  scorecard header (magic "NSH1", version 1, 2, 3 or 4; version 2
            adds eight Active Neural PDAF u32 counters at 0x220..0x23C; version 3
            adds lens identification/calibration telemetry at 0x240..0x29F;
            version 4 adds Lead-Lag and Tier B/C rescue counters at
@@ -120,8 +113,7 @@ OFF_H_LL_BRAKE_FRAMES = 0x2A4      # u32 approach braking frames
 OFF_H_LL_DAMP_FRAMES = 0x2A8       # u32 sign-flip overshoot damping frames
 OFF_H_ACTIVE_TIERBC_REDBOX = 0x2AC # u32 Tier B/C red-box rescue frames
 OFF_H_RESERVED_V4 = 0x2B0
-# version >= 5: IPU vs NeuPro-S routing / H2-H3 guard probe (C 5.14+)
-OFF_H_NP2K_MAGIC = 0x2B0           # u32 "IPU1"
+OFF_H_NP2K_MAGIC = 0x2B0
 OFF_H_NP2K_MODE_SEEN = 0x2B4
 OFF_H_NP2K_LAST_MODE = 0x2B8
 OFF_H_NP2K_H2_IPU_PASS = 0x2BC
@@ -135,7 +127,12 @@ OFF_H_NP2K_STK_20_HITS = 0x2D8
 OFF_H_NP2K_STK_MODES = 0x2DC
 OFF_H_NP2K_OUR_1F = 0x2E0
 OFF_H_NP2K_OUR_20 = 0x2E4
-OFF_H_RESERVED_V5 = 0x2E8          # ..0x3FF zero (v5 and v6)
+OFF_H_RESERVED_V5 = 0x2E8
+IPU1_MAGIC = b"IPU1"
+SUBJ_MODE_NAMES = {
+    0: "Off", 1: "Auto", 2: "People", 3: "Animal",
+    4: "Vehicle", 5: "Bird", 6: "Plane",
+}
 LENS_PROFILE_NAMES = {
     0: "NIKKOR/Default",
     1: "Viltrox AF 135/1.8 LAB Z",
@@ -208,7 +205,7 @@ def decode(data: bytes) -> dict:
         errors.append(f"writes {hdr['writes']} < 1")
     if hdr["cntfrq"] == 0:
         errors.append("cntfrq == 0")
-    if hdr["version"] >= 5:
+    if hdr["version"] >= 5:  # v6 keeps the v5 header layout
         reserved_off = OFF_H_RESERVED_V5
     elif hdr["version"] >= 4:
         reserved_off = OFF_H_RESERVED_V4
@@ -330,23 +327,34 @@ def decode(data: bytes) -> dict:
         "damp_frames": u32(data, OFF_H_LL_DAMP_FRAMES) if hdr["version"] >= 4 else 0,
     }
 
-    if hdr["version"] >= 5:
-        hdr["np2k_ipu"] = {
-            "magic": need(OFF_H_NP2K_MAGIC, 4).decode("latin1"),
-            "mode_seen_mask": u32(data, OFF_H_NP2K_MODE_SEEN),
-            "last_mode": u32(data, OFF_H_NP2K_LAST_MODE),
-            "h2_ipu_pass": u32(data, OFF_H_NP2K_H2_IPU_PASS),
-            "h2_np2k_skip": u32(data, OFF_H_NP2K_H2_NP2K_SKIP),
-            "h3_ipu_pass": u32(data, OFF_H_NP2K_H3_IPU_PASS),
-            "h3_np2k_skip": u32(data, OFF_H_NP2K_H3_NP2K_SKIP),
-            "h2_ipu_mode_mask": u32(data, OFF_H_NP2K_H2_IPU_MODES),
-            "h3_ipu_mode_mask": u32(data, OFF_H_NP2K_H3_IPU_MODES),
-            "stock_1f_hits": u32(data, OFF_H_NP2K_STK_1F_HITS),
-            "stock_20_hits": u32(data, OFF_H_NP2K_STK_20_HITS),
-            "stock_np2k_mask": u32(data, OFF_H_NP2K_STK_MODES),
-            "our_h1_launch_1f": u32(data, OFF_H_NP2K_OUR_1F),
-            "our_h1_launch_20": u32(data, OFF_H_NP2K_OUR_20),
+    hdr["np2k_ipu"] = None
+    if hdr["version"] >= 5 and need(OFF_H_NP2K_MAGIC, 4) == IPU1_MAGIC:
+        probe_offs = {
+            "modes_seen": OFF_H_NP2K_MODE_SEEN,
+            "last_mode": OFF_H_NP2K_LAST_MODE,
+            "h2_ipu_pass": OFF_H_NP2K_H2_IPU_PASS,
+            "h2_np2k_skip": OFF_H_NP2K_H2_NP2K_SKIP,
+            "h3_ipu_pass": OFF_H_NP2K_H3_IPU_PASS,
+            "h3_np2k_skip": OFF_H_NP2K_H3_NP2K_SKIP,
+            "h2_ipu_modes": OFF_H_NP2K_H2_IPU_MODES,
+            "h3_ipu_modes": OFF_H_NP2K_H3_IPU_MODES,
+            "stock_1f": OFF_H_NP2K_STK_1F_HITS,
+            "stock_20": OFF_H_NP2K_STK_20_HITS,
+            "stock_modes": OFF_H_NP2K_STK_MODES,
+            "our_1f": OFF_H_NP2K_OUR_1F,
+            "our_20": OFF_H_NP2K_OUR_20,
         }
+        probe = {key: u32(data, off) for key, off in probe_offs.items()}
+
+        def mode_names(mask: int) -> list[str]:
+            return [SUBJ_MODE_NAMES.get(bit, f"mode{bit}")
+                    for bit in range(32) if mask & (1 << bit)]
+
+        probe["modes_seen_names"] = mode_names(probe["modes_seen"])
+        probe["h2_ipu_mode_names"] = mode_names(probe["h2_ipu_modes"])
+        probe["h3_ipu_mode_names"] = mode_names(probe["h3_ipu_modes"])
+        probe["stock_np2k_mode_names"] = mode_names(probe["stock_modes"])
+        hdr["np2k_ipu"] = probe
 
     footer_magic = need(FOOTER_OFF, 4)
     stored_crc = u32(data, CRC_OFF)
@@ -370,11 +378,33 @@ def decode(data: bytes) -> dict:
             continue
         seq = u32(raw, 0x04)
         ts = u64(raw, 0x08)
+        if hdr["version"] >= 6:
+            infer_us = struct.unpack_from("<H", raw, 0x10)[0]
+            hook_us = struct.unpack_from("<H", raw, 0x12)[0]
+            lp = struct.unpack_from("<i", raw, 0x14)[0]
+            lt = struct.unpack_from("<i", raw, 0x38)[0]
+            lens_pos = None if lp == 0x7FFFFFFF else lp
+            lens_tgt = None if lt == 0x7FFFFFFF else lt
+            nk_spread = struct.unpack_from("<H", raw, 0x34)[0]
+            nn_spread = struct.unpack_from("<H", raw, 0x36)[0]
+            flags = struct.unpack_from("<I", raw, 0x3C)[0]
+        else:
+            infer_us = u32(raw, 0x10)
+            hook_us = u32(raw, 0x14)
+            lens_pos = None
+            lens_tgt = None
+            nk_spread = s32(u32(raw, 0x34))
+            nn_spread = s32(u32(raw, 0x38))
+            flags = u32(raw, 0x3C)
         rec = {
             "slot": slot,
             "magic": raw[:4].decode("latin1"),
             "seq": seq,
             "ts_24mhz": ts,
+            "infer_us": infer_us,
+            "hook_us": hook_us,
+            "lens_pos": lens_pos,
+            "lens_tgt": lens_tgt,
             "af_period_us": u32(raw, 0x18),
             "shoot_mode": struct.unpack_from("<H", raw, 0x1C)[0],
             "af_subject_mode": struct.unpack_from("<H", raw, 0x1E)[0],
@@ -384,37 +414,15 @@ def decode(data: bytes) -> dict:
             "n_valid_nikon": raw[0x27],
             "n_highconf_nn": raw[0x28],
             "n_gated_empty": raw[0x29],
+            "servo_vel": s32(struct.unpack_from("<H", raw, 0x2A)[0] | (flags & 0xFFFF0000)),
             "nikon_med_disp_q8": s32(u32(raw, 0x2C)),
             "nn_med_disp_q8": s32(u32(raw, 0x30)),
-            "flags": u32(raw, 0x3C),
+            "nikon_spread_q8": nk_spread,
+            "nn_spread_q8": nn_spread,
+            "flags": flags,
+            "drive_op": (flags >> 12) & 0xF,
             "windows": [],
         }
-        if hdr["version"] >= 5:
-            # Current layout (z8_probe_npd.h): u16 infer/hook us, live lens
-            # pos @0x14, servo vel lo16 @0x2A, u16 spreads, lens tgt @0x38,
-            # drive_op / step-move / vel hi16 packed in flags.
-            lens_pos = s32(u32(raw, 0x14))
-            lens_tgt = s32(u32(raw, 0x38))
-            vel = s32(((rec["flags"] >> 16) << 16) |
-                      struct.unpack_from("<H", raw, 0x2A)[0])
-            rec.update({
-                "infer_us": struct.unpack_from("<H", raw, 0x10)[0],
-                "hook_us": struct.unpack_from("<H", raw, 0x12)[0],
-                "nikon_spread_q8": struct.unpack_from("<H", raw, 0x34)[0],
-                "nn_spread_q8": struct.unpack_from("<H", raw, 0x36)[0],
-                "lens_pos": None if lens_pos == 0x7FFFFFFF else lens_pos,
-                "lens_tgt": None if lens_tgt == 0x7FFFFFFF else lens_tgt,
-                "servo_vel": vel,
-                "drive_op": (rec["flags"] >> 12) & 0xF,
-                "step_move": bool(rec["flags"] & 0x100),
-            })
-        else:
-            rec.update({
-                "infer_us": u32(raw, 0x10),
-                "hook_us": u32(raw, 0x14),
-                "nikon_spread_q8": s32(u32(raw, 0x34)),
-                "nn_spread_q8": s32(u32(raw, 0x38)),
-            })
         rec["flags_decoded"] = {
             "bimodal": bool(rec["flags"] & 1),
             "redbox": bool(rec["flags"] & 2),
@@ -424,7 +432,7 @@ def decode(data: bytes) -> dict:
             "ll_lead": bool(rec["flags"] & 0x20),
             "ll_brake": bool(rec["flags"] & 0x40),
             "ll_damp": bool(rec["flags"] & 0x80),
-            "step_move": bool(rec["flags"] & 0x100) if hdr["version"] >= 5 else False,
+            "step_move": bool(rec["flags"] & 0x100),
         }
         for wi in range(WIN_TUPLES):
             to = FRAME_SUMMARY + wi * WIN_TUPLE_BYTES
@@ -467,21 +475,6 @@ def decode(data: bytes) -> dict:
     seqs = [r["seq"] for r in records_sorted]
     if len(set(seqs)) != len(seqs):
         errors.append("duplicate frame seq in ring")
-
-    # Servo / Hook #15 (op=3 guard) view derived from per-frame drive_op.
-    if hdr["version"] >= 5:
-        op_hist: dict[int, int] = {}
-        for r in records:
-            op_hist[r["drive_op"]] = op_hist.get(r["drive_op"], 0) + 1
-        with_lens = [r for r in records if r["lens_pos"] is not None]
-        hdr["servo"] = {
-            "frames": len(records),
-            "drive_op_hist": {str(k): v for k, v in sorted(op_hist.items())},
-            "op3_frames": op_hist.get(3, 0),
-            "op4_frames": op_hist.get(4, 0),
-            "step_move_frames": sum(1 for r in records if r["step_move"]),
-            "frames_with_live_encoder": len(with_lens),
-        }
 
     return {
         "file_bytes": len(data),
@@ -610,19 +603,23 @@ def print_report(path: pathlib.Path, rep: dict) -> None:
         ll = h["leadlag"]
         print(f"LeadLag: lead={ll['lead_frames']} "
               f"brake={ll['brake_frames']} damp={ll['damp_frames']}")
-    if h["version"] >= 5:
-        ip = h["np2k_ipu"]
-        print(f"IPU/NP2K: magic={ip['magic']} mode_seen=0x{ip['mode_seen_mask']:x} "
-              f"last_mode={ip['last_mode']} h2_ipu_pass={ip['h2_ipu_pass']} "
-              f"h2_np2k_skip={ip['h2_np2k_skip']} h3_ipu_pass={ip['h3_ipu_pass']} "
-              f"h3_np2k_skip={ip['h3_np2k_skip']} stock_1f={ip['stock_1f_hits']} "
-              f"stock_20={ip['stock_20_hits']} our_1f={ip['our_h1_launch_1f']} "
-              f"our_20={ip['our_h1_launch_20']}")
-        sv = h["servo"]
-        print(f"Servo(ring): frames={sv['frames']} drive_op_hist="
-              f"{sv['drive_op_hist']} op3={sv['op3_frames']} "
-              f"op4={sv['op4_frames']} step_move={sv['step_move_frames']} "
-              f"live_encoder_frames={sv['frames_with_live_encoder']}")
+    p = h.get("np2k_ipu")
+    if p:
+        def names(items: list[str]) -> str:
+            return "[" + ",".join(items) + "]"
+
+        last = SUBJ_MODE_NAMES.get(p["last_mode"], f"mode{p['last_mode']}")
+        print(f"NP2K/IPU1 Probe: modes_seen={names(p['modes_seen_names'])} "
+              f"last_mode={p['last_mode']}({last}) "
+              f"h2_ipu_pass={p['h2_ipu_pass']} "
+              f"h2_np2k_skip={p['h2_np2k_skip']} "
+              f"h2_ipu_modes={names(p['h2_ipu_mode_names'])}")
+        print(f"                 h3_ipu_pass={p['h3_ipu_pass']} "
+              f"h3_np2k_skip={p['h3_np2k_skip']} "
+              f"h3_ipu_modes={names(p['h3_ipu_mode_names'])} "
+              f"stock_1f={p['stock_1f']} stock_20={p['stock_20']} "
+              f"stock_modes={names(p['stock_np2k_mode_names'])} "
+              f"our_1f={p['our_1f']} our_20={p['our_20']}")
 
     recs = rep["ring_records"]
     if recs:
@@ -643,11 +640,10 @@ def print_report(path: pathlib.Path, rep: dict) -> None:
                   f"nn_med_q8={r['nn_med_disp_q8']} "
                   f"nikon_spread_q8={r['nikon_spread_q8']} "
                   f"nn_spread_q8={r['nn_spread_q8']} "
-                  + (f"pos={r['lens_pos']} tgt={r['lens_tgt']} "
-                     f"op={r['drive_op']} vel={r['servo_vel']} "
-                     f"{'(STEP)' if r['step_move'] else ''} "
-                     if h["version"] >= 5 else "") +
-                  f"flags=0x{fl & 0x1FF:03x}"
+                  f"pos={r['lens_pos']} tgt={r['lens_tgt']} "
+                  f"op={r['drive_op']} "
+                  f"vel={r['servo_vel']} "
+                  f"flags=0x{fl:02x}"
                   f"{'(B)' if fl & 1 else ''}"
                   f"{'(R)' if fl & 2 else ''}"
                   f"{'(H20)' if fl & 4 else ''}"
@@ -655,7 +651,8 @@ def print_report(path: pathlib.Path, rep: dict) -> None:
                   f"{'(TBC)' if fl & 0x10 else ''}"
                   f"{'(LD)' if fl & 0x20 else ''}"
                   f"{'(BK)' if fl & 0x40 else ''}"
-                  f"{'(DP)' if fl & 0x80 else ''}")
+                  f"{'(DP)' if fl & 0x80 else ''}"
+                  f"{'(STEP)' if fl & 0x100 else ''}")
             print("    win: " + " ".join(
                 f"{w['index']}:m{w['mode']}/D{w['state_D']}"
                 f"{'G' if w['gated'] else ''} q{w['nn_qual']} v{w['nn_valid']} "

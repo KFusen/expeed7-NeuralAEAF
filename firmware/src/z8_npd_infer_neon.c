@@ -74,6 +74,13 @@ _Static_assert(Z8_CONV3_IN == 6 && Z8_CONV3_OUT == 4 && Z8_CONV3_K == 5 &&
 _Static_assert(Z8_SCORE_IN == 4 && Z8_SCORE_OUT == 1 && Z8_SCORE_K == 1 &&
                Z8_SCORE_PAD == 0, "score shape");
 
+#ifdef Z8_NPD_MODEL_V4
+_Static_assert(Z8_FUSE1_IN == 4 && Z8_FUSE1_OUT == 6 && Z8_FUSE1_K == 5 &&
+               Z8_FUSE1_PAD == 2 && Z8_FUSE1_DIL == 1, "fuse1 shape");
+_Static_assert(Z8_FUSE2_IN == 6 && Z8_FUSE2_OUT == 1 && Z8_FUSE2_K == 3 &&
+               Z8_FUSE2_PAD == 1 && Z8_FUSE2_DIL == 1, "fuse2 shape");
+#endif
+
 #define NPD_CH_BYTES (Z8_NPD_PADDED_LAG * Z8_NPD_PACK_LANES)
 #define NPD_DATA_OFF (Z8_NPD_PAD_MAX * Z8_NPD_PACK_LANES)
 #define NPD_INLINE static inline __attribute__((always_inline))
@@ -305,6 +312,65 @@ static __attribute__((noinline)) void npd_unpack(const uint8_t *score8,
     }
 }
 
+#ifdef Z8_NPD_MODEL_V4
+/* src[8 windows][65] -> u8 packed [lag, window] for one channel, unscaled. */
+static __attribute__((noinline)) void npd_pack_u8_ch(const uint8_t src[8][65],
+                                                     uint8_t *dst_ch)
+{
+    for (int i = 0; i < 9; i++) {
+        const int l = (i < 8) ? i * 8 : 57;
+        uint8x8_t r[8];
+#pragma GCC unroll 8
+        for (int j = 0; j < 8; j++) {
+            r[j] = vld1_u8(src[j] + l);
+        }
+        npd_transpose8x8(r);
+#pragma GCC unroll 8
+        for (int n = 0; n < 8; n++) {
+            vst1_u8(dst_ch + (l + n) * Z8_NPD_PACK_LANES, r[n]);
+        }
+    }
+}
+
+/* J[w] = [S[w], G_att (broadcast), S3_att[w], agr[w] (broadcast)] */
+static __attribute__((noinline)) void npd_pack_v4(const uint8_t S8[8][65],
+                                                  const uint8_t G_att[65],
+                                                  const uint8_t S3_8[8][65],
+                                                  const uint8_t agr8[8],
+                                                  uint8_t *buf)
+{
+    npd_pack_u8_ch(S8, buf + 0 * NPD_CH_BYTES + NPD_DATA_OFF);
+    uint8_t *dst1 = buf + 1 * NPD_CH_BYTES + NPD_DATA_OFF;
+    for (int l = 0; l < 65; l++) {
+        vst1_u8(dst1 + l * Z8_NPD_PACK_LANES, vld1_dup_u8(G_att + l));
+    }
+    npd_pack_u8_ch(S3_8, buf + 2 * NPD_CH_BYTES + NPD_DATA_OFF);
+    uint8x8_t vagr = vld1_u8(agr8);
+    uint8_t *dst3 = buf + 3 * NPD_CH_BYTES + NPD_DATA_OFF;
+    for (int l = 0; l < 65; l++) {
+        vst1_u8(dst3 + l * Z8_NPD_PACK_LANES, vagr);
+    }
+}
+
+static __attribute__((noinline)) void npd_fuse1(const uint8_t *in,
+                                                uint8_t *out)
+{
+    for (int co = 0; co < Z8_FUSE1_OUT; co += 2) {
+        npd_conv_block(in, out, z8_fuse1_w, z8_fuse1_b, z8_fuse1_s, co, 2,
+                       Z8_FUSE1_IN, Z8_FUSE1_K, Z8_FUSE1_PAD, Z8_FUSE1_DIL);
+    }
+}
+
+static __attribute__((noinline)) void npd_fuse2(const uint8_t *in,
+                                                uint8_t *out)
+{
+    npd_conv_block(in, out, z8_fuse2_w, z8_fuse2_b, z8_fuse2_s, 0, 1,
+                   Z8_FUSE2_IN, Z8_FUSE2_K, Z8_FUSE2_PAD, Z8_FUSE2_DIL);
+}
+
+/* noinline wrappers keep z8_npd_infer_q7_neon's own frame tiny. */
+#endif /* Z8_NPD_MODEL_V4 */
+
 /* quality head: channel sums over 65 lags for 8 windows at once (at most
  * 65*255, fits uint16), rounded mean, then Linear(4->1). */
 static __attribute__((noinline)) void npd_quality(const uint8_t *feat,
@@ -333,6 +399,20 @@ static __attribute__((noinline)) void npd_quality(const uint8_t *feat,
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC pop_options
 #endif
+
+#ifdef Z8_NPD_MODEL_V4
+static __attribute__((noinline)) void npd_stage_b_v4_prepare_ni(
+    z8_npd_frame_out_t *out, uint8_t G_att[65], uint8_t agr[16])
+{
+    z8_npd_stage_b_v4_prepare(out, G_att, agr);
+}
+
+static __attribute__((noinline)) void npd_stage_b_v4_finish_ni(
+    z8_npd_frame_out_t *out, const uint8_t gated[16], const uint8_t agr[16])
+{
+    z8_npd_stage_b_v4_finish(out, gated, agr);
+}
+#endif /* Z8_NPD_MODEL_V4 */
 
 void z8_npd_infer_q7_neon(const uint8_t q7[16][4][65],
                           z8_npd_frame_out_t *out,
@@ -383,8 +463,31 @@ void z8_npd_infer_q7_neon(const uint8_t q7[16][4][65],
         }
     }
 
+#ifdef Z8_NPD_MODEL_V4
+    {
+        uint8_t G_att[65];
+        uint8_t agr[16];
+        /* B1..B3: S3_att lands in out->score_fused; bufA/bufB guards intact */
+        npd_stage_b_v4_prepare_ni(out, G_att, agr);
+        for (int b = 0; b < 2; b++) {
+            const int base = b * 8;
+            npd_pack_v4(out->score_single + base, G_att,
+                        out->score_fused + base, agr + base, bufA);
+            npd_fuse1(bufA, bufB);
+            npd_fuse2(bufB, bufA); /* lands at bufA + NPD_DATA_OFF == score8 */
+            npd_unpack(score8, out->score_fused + base); /* S3_att -> R_u8 */
+            for (int j = 0; j < 8; j++) {
+                z8_npd_stage_b_v4_apply_residual(out->score_fused[base + j],
+                                                 out->score_single[base + j],
+                                                 out->quality[base + j]);
+            }
+        }
+        npd_stage_b_v4_finish_ni(out, gated, agr);
+    }
+#else
     /* Stage B 4x4 spatial fusion + valid head + local 5-tap readout */
     z8_npd_stage_b(out, gated, ws);
+#endif
 }
 
 void z8_npd_infer_raw_neon(const int32_t L[16][65],

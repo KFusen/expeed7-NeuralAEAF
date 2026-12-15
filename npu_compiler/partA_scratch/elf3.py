@@ -1,5 +1,5 @@
 import struct, sys, re, pickle, os
-BIN = r"C:\Users\chyfa\.gemini\antigravity\scratch\z8-311-expeed7-models\selftrain\z8_probe\.re_cache\main-stock.bin"
+BIN = r"<WORKSPACE_ROOT>\selftrain\z8_probe\.re_cache\main-stock.bin"
 DATA = open(BIN, "rb").read()
 ELF = 0x1635120
 hdr = DATA[ELF:ELF+52]

@@ -18,7 +18,7 @@ Sources
 * LFW funneled images + official 10-fold ``pairs.txt``: Hugging Face
   ``DerrickUnleashed/LFW`` (upstream http://vis-www.cs.umass.edu/lfw/).
 * COCO val2017 non-bird images and ``e7run/fly`` non-bird images: local
-  read-only corpus under ``C:\\Users\\chyfa\\AppData\\Local\\Temp\\e7run``.
+  read-only corpus under ``<TEMP_E7RUN>``.
 
 The script is idempotent: extracted files are reused, manifests are
 rewritten, and previews are regenerated.
@@ -76,9 +76,9 @@ CELEBA_ID_META = CELEBA_ROOT / "identity_metadata.jsonl"
 BIRD_ROI = DATASETS / "bird_roi"
 BIRD_NEG = DATASETS / "bird_negatives"
 
-COCO_ROOT = pathlib.Path(r"C:\Users\chyfa\AppData\Local\Temp\e7run\coco")
-COCO_LIST = pathlib.Path(r"C:\Users\chyfa\AppData\Local\Temp\e7run\coco-list.json")
-FLY_ROOT = pathlib.Path(r"C:\Users\chyfa\AppData\Local\Temp\e7run\fly")
+COCO_ROOT = pathlib.Path(r"<TEMP_E7RUN>\coco")
+COCO_LIST = pathlib.Path(r"<TEMP_E7RUN>\coco-list.json")
+FLY_ROOT = pathlib.Path(r"<TEMP_E7RUN>\fly")
 
 CUB_BOX_MARGIN = 0.18
 FACE_BOX_MARGIN = 0.12

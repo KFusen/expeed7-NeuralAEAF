@@ -894,5 +894,5 @@ python partA_scratch/elf3.py
 ```
 """)
 
-open(r"C:\Users\chyfa\.gemini\antigravity\scratch\z8-311-expeed7-models\selftrain\np2k_compiler\NP2K_PROTOCOL.md", "w", encoding="utf-8").write(out.getvalue())
+open(r"<WORKSPACE_ROOT>\selftrain\np2k_compiler\NP2K_PROTOCOL.md", "w", encoding="utf-8").write(out.getvalue())
 print("bytes:", len(out.getvalue()))

@@ -1,7 +1,7 @@
 import sys, struct
 from capstone import *
 
-BIN = r"C:\Users\chyfa\.gemini\antigravity\scratch\z8-311-expeed7-models\selftrain\z8_probe\.re_cache\main-stock.bin"
+BIN = r"<WORKSPACE_ROOT>\selftrain\z8_probe\.re_cache\main-stock.bin"
 BASE = 0x40160000
 DATA = open(BIN, "rb").read()
 

@@ -265,12 +265,12 @@ _Static_assert(sizeof(z8p_np2k_up73_stats_t) == 20u,
 typedef struct z8p_np2k_sp74 {
     uint32_t magic;          /* 0x00 "SP74"                                  */
     uint32_t flags;          /* 0x04 bit0 latch, bit1 one-shot, bit2 p_self,
-                              *      bit3 DSH-B2 buckets pointer matched     */
+                              *      bit3 BKT-B2 buckets pointer matched     */
     uint64_t buf2_va;        /* 0x08 validated Stage-2 descriptor +0x18 VA   */
     uint64_t p_self_ptr;     /* 0x10 *(u64*)(0xA03870C80 + 0x8B178)          */
     uint16_t box[6];         /* 0x18 winning 0x1F eye (or lb[0])             */
     uint32_t s2_skip_cnt;    /* 0x24 HZ60 h1_ppl_60hz_skips                  */
-    uint32_t bkt_mismatch;   /* 0x28 DSH-B2 bucket pointer mismatches        */
+    uint32_t bkt_mismatch;   /* 0x28 BKT-B2 bucket pointer mismatches        */
     uint32_t h1_vsync_saves; /* 0x2C H1 60 Hz VSync-safe 0x1F saves          */
     uint8_t  buf2[208];      /* 0x30..0xFF raw Stage-2 / CDNN tensor probe   */
 } z8p_np2k_sp74_t;

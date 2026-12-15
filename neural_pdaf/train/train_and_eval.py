@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Z8-NPDNet-v2 end-to-end train / QAT INT8 / export / benchmark / parity vectors.
+"""Z8-NPDNet-v4 (cross-window self-attention + joint 1D CNN refinement) end-to-end train / QAT INT8 / export / benchmark / parity vectors.
 
 Combined real Z 8 + NIKKOR Z 24-70mm f/2.8 S dataset (48 files, 6,144 windows):
   train/aug pool (35 files, 4,480 windows):
@@ -228,9 +228,37 @@ def compute_losses(model, step_kind, batch):
                       fused_shrink=float(loss_fshrink), valid=float(loss_v))
 
 
-def make_v135_clean_batch(rng, pool, n: int = 128):
+def sparsify_positive_frames(rng, feats, mask, p: float = 0.25):
+    """With probability p per frame keep only k in [2,5] active windows (those
+    with mask > 0.5) and zero all other windows' features, so 2..5 agreeing
+    high-Q windows in an otherwise-empty frame (red-box / single-point AF) are
+    learned as VALID.  Returns (feats, mask, keep) with keep[b,w]=1 on kept
+    windows of sparsified frames; zeroed windows get mask=0 (no map loss)."""
+    feats = feats.copy()
+    mask = mask.copy()
+    keep = np.zeros(mask.shape, dtype=np.float32)
+    for b in range(feats.shape[0]):
+        if rng.random() >= p:
+            continue
+        active = np.flatnonzero(mask[b] > 0.5)
+        if len(active) < 2:
+            continue
+        k = min(int(rng.integers(2, 6)), len(active))
+        kept = rng.choice(active, size=k, replace=False)
+        drop = np.ones(16, dtype=bool)
+        drop[kept] = False
+        feats[b, drop] = 0
+        mask[b, drop] = 0.0
+        keep[b, kept] = 1.0
+    return feats, mask, keep
+
+
+def make_v135_clean_batch(rng, pool, n: int = 128, probs=None):
     feats, mirr, disp = pool
-    idx = rng.integers(0, len(disp), size=n)
+    if probs is not None:
+        idx = rng.choice(len(disp), size=n, p=probs)
+    else:
+        idx = rng.integers(0, len(disp), size=n)
     flip = rng.random(n) < 0.5
     fs = np.where(flip[:, None, None], mirr[idx], feats[idx])
     d = np.where(flip, -disp[idx], disp[idx]).astype(np.float32)
@@ -241,16 +269,26 @@ def make_v135_clean_batch(rng, pool, n: int = 128):
 
 
 def make_v135_enc_batch(rng, pool, nf: int = 8):
-    idx = rng.choice(len(pool["prob"]), size=nf, p=pool["prob"])
-    return (torch.from_numpy(D.features_to_float(pool["feats"][idx])).to(DEVICE),
+    probs = pool["probs"]
+    idx = rng.choice(len(probs), size=nf, p=probs)
+    feats, mask, keep = sparsify_positive_frames(
+        rng, pool["feats"][idx], pool["mask"][idx], 0.25)
+    q = pool["q"][idx].copy()
+    v = pool["v"][idx].copy()
+    sp = keep.sum(axis=1) > 0                       # sparsified frames
+    zeroed = sp[:, None] & (keep < 0.5) & (pool["mask"][idx] > 0.5)
+    v[keep > 0.5] = 1.0                             # kept windows: valid target 1.0
+    q[zeroed] = 0.0                                 # gated windows output exactly 0
+    v[zeroed] = 0.0
+    return (torch.from_numpy(D.features_to_float(feats)).to(DEVICE),
             torch.from_numpy(pool["disp"][idx]).to(DEVICE),
-            torch.from_numpy(pool["mask"][idx]).to(DEVICE),
-            torch.from_numpy(pool["q"][idx]).to(DEVICE),
-            torch.from_numpy(pool["v"][idx]).to(DEVICE))
+            torch.from_numpy(mask).to(DEVICE),
+            torch.from_numpy(q).to(DEVICE),
+            torch.from_numpy(v).to(DEVICE))
 
 
 def make_v135_bokeh_batch(rng, pool, nf: int = 8):
-    idx = rng.integers(0, len(pool["feats"]), size=nf)
+    idx = rng.choice(len(pool["feats"]), size=nf, p=pool["probs"])
     return (torch.from_numpy(D.features_to_float(pool["feats"][idx])).to(DEVICE),)
 
 
@@ -320,25 +358,43 @@ def build_real_clean_frame_pool(ds: D.Z8NPDDataset, v135=None, min_valid: int = 
         disp += [d0, -d0]
         mask += [ok, ok]
     n_nik = len(feats)
+    NIKKOR_SHARE = 0.27
     if v135 is not None and len(v135["clean_frames"]["feats"]):
         cf = v135["clean_frames"]
         feats += list(cf["feats"])
         disp += list(cf["disp"])
         mask += list(cf["mask"])
+        # NIKKOR keeps ~27%; the 5 multi-lens families share the rest equally
+        # (cf["probs"] is already family-balanced and sums to 1).
+        pv = np.asarray(cf["probs"], dtype=np.float64)
+        if n_nik > 0:
+            probs = np.concatenate([np.full(n_nik, NIKKOR_SHARE / n_nik),
+                                    (1.0 - NIKKOR_SHARE) * pv])
+        else:
+            probs = pv.copy()
+    else:
+        probs = np.full(len(feats), 1.0 / max(1, len(feats)), dtype=np.float64)
+    probs = probs / probs.sum()
     return dict(feats=np.stack(feats).astype(np.uint8),
                 disp=np.stack(disp).astype(np.float32),
-                mask=np.stack(mask).astype(np.float32), n_nikkor=n_nik)
+                mask=np.stack(mask).astype(np.float32), n_nikkor=n_nik,
+                probs=probs)
 
 
 def make_real_clean_frame_batch(rng, pool, nf: int = 8):
-    idx = rng.integers(0, len(pool["feats"]), size=nf)
-    return (torch.from_numpy(D.features_to_float(pool["feats"][idx])).to(DEVICE),
+    idx = rng.choice(len(pool["feats"]), size=nf, p=pool["probs"])
+    feats, mask, keep = sparsify_positive_frames(
+        rng, pool["feats"][idx], pool["mask"][idx], 0.25)
+    vt = np.full(mask.shape, 0.90, dtype=np.float32)
+    vt[keep > 0.5] = 1.0                      # kept windows of sparse frames: valid 1.0
+    return (torch.from_numpy(D.features_to_float(feats)).to(DEVICE),
             torch.from_numpy(pool["disp"][idx]).to(DEVICE),
-            torch.from_numpy(pool["mask"][idx]).to(DEVICE))
+            torch.from_numpy(mask).to(DEVICE),
+            torch.from_numpy(vt).to(DEVICE))
 
 
 def compute_real_clean_frame_loss(model, batch):
-    xf, disp, mask = batch
+    xf, disp, mask, vt = batch
     out = model.forward_frames(xf)
     m = mask.reshape(-1) > 0.5
     zero = torch.zeros((), device=xf.device)
@@ -360,24 +416,25 @@ def compute_real_clean_frame_loss(model, batch):
         parts[f"{name}_map"] = float(lmap)
         parts[f"{name}_ro"] = float(lro)
     l_fid = F.mse_loss(ro_f, ro_s.detach())
-    loss = loss + 0.6 * l_fid
+    loss = loss + 0.15 * l_fid
     qv = torch.full_like(d, 0.90)
     lq = F.mse_loss(out["quality"].reshape(-1)[m], qv)
-    lv = F.mse_loss(out["valid"].reshape(-1)[m], qv)
+    lv = F.mse_loss(out["valid"].reshape(-1)[m], vt.reshape(-1)[m])
     loss = loss + 0.5 * lq + 0.5 * lv
     parts.update(fidelity=float(l_fid), quality=float(lq), valid=float(lv))
     return loss, parts
 
 
-# period-20 interleave: 10 NIKKOR slots (50%), 2 real_clean_frame (10%),
-# 2 v135 clean (10%), 4 enc (20%), 2 bokeh (10%)
+# period-20 interleave (v4, occlusion-heavy): frame 3 (15%), real_clean_frame 2
+# (10%), v135 enc 4 (20%), v135 bokeh_neg 2 (10%), v135 clean 2 (10%), and 7
+# NIKKOR window/real_window/reject_window/reject_frame slots (35%).
 _V135_SLOTS = {1: "v135_enc_frame", 6: "v135_enc_frame", 11: "v135_enc_frame",
                16: "v135_enc_frame", 3: "v135_bokeh_neg", 13: "v135_bokeh_neg",
                4: "v135_clean", 14: "v135_clean",
                8: "real_clean_frame", 18: "real_clean_frame"}
 _NIKON_SLOTS = {0: "reject_frame", 10: "reject_window", 5: "real_window",
-                15: "real_window", 2: "window", 7: "frame", 9: "window",
-                12: "frame", 17: "window", 19: "window"}
+                15: "real_window", 2: "window", 9: "window", 19: "window",
+                7: "frame", 12: "frame", 17: "frame"}
 
 
 def _make_training_step(step, rng, aug, reject_pool, real_pool=None, v135=None,
@@ -391,7 +448,8 @@ def _make_training_step(step, rng, aug, reject_pool, real_pool=None, v135=None,
                 return kind, make_real_clean_frame_batch(rng, real_frame_pool, 8)
             return "frame", make_frame_batch(rng, aug, 8)
         if kind == "v135_clean":
-            return kind, make_v135_clean_batch(rng, v135["clean"], 128)
+            return kind, make_v135_clean_batch(rng, v135["clean"], 128,
+                                                v135["clean_probs"])
         if kind == "v135_enc_frame":
             return kind, make_v135_enc_batch(rng, v135["enc"], 8)
         if kind == "v135_bokeh_neg" and len(v135["bokeh"]["feats"]) > 0:
@@ -498,9 +556,13 @@ def train_qat(model, aug, steps: int, lr: float, seed: int = 5678,
 # Export / parity vector helpers
 # ---------------------------------------------------------------------------
 def build_calibration_tensor(ds: D.Z8NPDDataset, aug: D.Z8NPDAugmenter,
-                             n: int = 1024, v135=None) -> torch.Tensor:
-    """60% NIKKOR 24-70/2.8 S (half real, half augmented) + 40% Viltrox 135/1.8
-    (clean / enc_d3 / bokeh_neg) when v135 pools are given."""
+                             n: int = 1024, v135=None, n_frames: int = 32):
+    """Returns (calib_x [n,4,65], calib_frames [n_frames,16,4,65]).
+
+    calib_x: 60% NIKKOR 24-70/2.8 S (half real, half augmented) + 40% Viltrox
+    135/1.8 (clean / enc_d3 / bokeh_neg) when v135 pools are given.
+    calib_frames: mix of NIKKOR real/branch frames + Viltrox clean / enc_d3 /
+    bokeh_neg frames (used to calibrate fuse1's activation exponent)."""
     rng = np.random.default_rng(2025)
     fs = []
     n_v = int(round(n * 0.4)) if v135 is not None else 0
@@ -534,7 +596,33 @@ def build_calibration_tensor(ds: D.Z8NPDDataset, aug: D.Z8NPDAugmenter,
                 fs.append(bf[int(rng.integers(0, len(bf))), int(rng.integers(0, 16))])
             else:
                 fs.append(cf[int(rng.integers(0, len(cf)))])
-    return torch.from_numpy(D.features_to_float(np.stack(fs))).to(DEVICE)
+    calib_x = torch.from_numpy(D.features_to_float(np.stack(fs))).to(DEVICE)
+
+    # ---- 16-window calibration frames (for fuse1/fuse2 exponents) ---------
+    frames = []
+    train_frames = list(ds.train_frames())
+    n_real = 4 if v135 is not None else n_frames // 2
+    for _ in range(n_real):
+        fr = train_frames[int(rng.integers(0, len(train_frames)))]
+        frames.append(feats_of_frame(fr))
+    n_aug = (4 if v135 is not None else n_frames - n_real)
+    for _ in range(n_aug):
+        frames.append(aug.sample_branch_frame(rng)["features"])
+    if v135 is not None:
+        per = (n_frames - len(frames)) // 3
+        pools = [("clean_frames", None), ("enc", None), ("bokeh", None)]
+        counts = [per, per, n_frames - len(frames) - 2 * per]
+        for (key, _), cnt in zip(pools, counts):
+            pf = v135[key]["feats"] if key in v135 else []
+            for _ in range(cnt):
+                if len(pf):
+                    frames.append(np.asarray(pf[int(rng.integers(0, len(pf)))]))
+                else:
+                    fr = train_frames[int(rng.integers(0, len(train_frames)))]
+                    frames.append(feats_of_frame(fr))
+    calib_frames = torch.from_numpy(
+        D.features_to_float(np.stack(frames).astype(np.uint8))).to(DEVICE)
+    return calib_x, calib_frames
 
 
 def save_export_npz(exp: dict, path: pathlib.Path):
@@ -1270,14 +1358,14 @@ def evaluate_redbox(ds: D.Z8NPDDataset, exp: dict):
 # ---------------------------------------------------------------------------
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--fp32-steps", type=int, default=3500)
-    ap.add_argument("--qat-steps", type=int, default=2000)
-    ap.add_argument("--lr-fp32", type=float, default=1.5e-3)
+    ap.add_argument("--fp32-steps", type=int, default=6000)
+    ap.add_argument("--qat-steps", type=int, default=2500)
+    ap.add_argument("--lr-fp32", type=float, default=2e-3)
     ap.add_argument("--lr-qat", type=float, default=4e-4)
     ap.add_argument("--warm-start", type=str,
-                    default=str(HERE.parent / "phase3_train_v2"
+                    default=str(HERE.parent / "phase3_train_v3"
                                 / "z8_npd_fp32_state.pt"),
-                    help="FP32 state dict to warm-start from (v2 converged)")
+                    help="FP32 state dict to warm-start Stage A from (v3 converged)")
     ap.add_argument("--eval-only", action="store_true",
                     help="skip training, load z8_npd_export.npy")
     ap.add_argument("--resume-state", type=str, default=None,
@@ -1351,10 +1439,19 @@ def main(argv=None):
             if not init_path.exists():
                 init_path = HERE / "v1_fp32_init.pt"
             if init_path.exists():
-                model.load_state_dict(
-                    torch.load(init_path, map_location=DEVICE), strict=True)
+                state = torch.load(init_path, map_location=DEVICE)
+                msd = model.state_dict()
+                stage_a = ("conv1", "conv2", "conv3", "score", "qual")
+                keep = {k: v for k, v in state.items()
+                        if k.split(".")[0] in stage_a and k in msd
+                        and msd[k].shape == v.shape}
+                res = model.load_state_dict(keep, strict=False)
                 train_info["warm_start"] = init_path.name
-                print(f"warm start from {init_path.name}", flush=True)
+                train_info["warm_start_loaded_tensors"] = len(keep)
+                print(f"warm start Stage A from {init_path.name}: "
+                      f"{len(keep)} tensors; fresh init: "
+                      f"{sorted({k.split('.')[0] for k in res.missing_keys} - set(stage_a))}",
+                      flush=True)
             t0 = time.time()
             fp32_last = train_fp32(model, aug, ns.fp32_steps, ns.lr_fp32,
                                    reject_pool=reject_pool,
@@ -1364,8 +1461,9 @@ def main(argv=None):
             print(f"FP32 training done in {time.time()-t0:.1f}s", flush=True)
 
             model.eval()
-            calib_x = build_calibration_tensor(ds, aug, 1024, v135=v135)
-            model.freeze_quantization(calib_x, verbose=True)
+            calib_x, calib_frames = build_calibration_tensor(
+                ds, aug, 1024, v135=v135, n_frames=32)
+            model.freeze_quantization(calib_x, calib_frames, verbose=True)
             train_info["fp32_steps"] = ns.fp32_steps
             train_info["fp32_last_losses"] = fp32_last
             train_info["qat_exponents"] = model.export_int8()["activation_exponents"]
@@ -1395,8 +1493,8 @@ def main(argv=None):
           f"({len(parity_frames)} held-out frames)", flush=True)
 
     manifest = {
-        "model": "Z8-NPDNet-v3",
-        "description": "Z 8-native 16-window (4x4) INT8 Neural PDAF: shared per-window 1D CNN + 4x4 spatial anti-branch cost-volume head + integer local quadratic centroid readout",
+        "model": "Z8-NPDNet-v4",
+        "description": "Z 8-native 16-window (4x4) INT8 Neural PDAF: shared per-window 1D CNN + 4x4 cross-window integer self-attention + non-linear joint 1D CNN cost-volume refinement + integer local quadratic centroid readout",
         "created_by": "train_and_eval.py",
         "torch_version": torch.__version__,
         "device": str(DEVICE),
@@ -1439,18 +1537,16 @@ def main(argv=None):
                 "quality mean-pool(feat[4]) -> Linear(4->1,ReLU) -> quality_u8",
             ],
             "stage_b": [
-                "quality-weighted global consensus G[65] = normalize(sum_i quality_i * score_single_i)",
-                "zero-padded 3x3 spatial sum S3[i,65] over 4x4 score map",
-                "score_fused[i,l] = clamp(score_single + alpha(q_i)*(G-s) + beta*(S3/9 - s))",
-                "valid Logit: Linear(4->1) over [q_i, 3x3-neighbour mean q, |peak_single-peak_fused|*4, global mean q]",
+                "B1 G0[65] = Q16-normalized quality-weighted consensus of 16 windows",
+                "B2 agr[w] = integer squared-cosine of (S[w]-64, G0-64) in 0..255 (no sqrt/expf)",
+                "B3 aw[w]=(Q*agr+128)>>8; G_att[65] attention global consensus; S3_att[w][65] 3x3 attention consensus",
+                "B4 J[w]=[S[w],G_att,S3_att[w],agr[w]] -> fuse1 QLayer(4->6,k5,p2) -> fuse2 QLayer(6->1,k3,p1) -> score_fused",
+                "B5 valid QLayer(5->1,linear) over [Q, 3x3 mean Q, |peak_single-peak_fused|*4, global mean Q, agr]",
             ],
             "readout": "argmax clamped 1..63; 5-tap clamped local window; nonnegative quadratic weights (s - min5)^2; fixed-point centroid in Q8; disp_q8 = 2*i_soft_q8 - 16384",
             "target_peak": f"i_mid = 32 + 0.5 * disp_px (trained Gaussian sigma={SIGMA_TARGET}, baseline 0.25, peak 0.90)",
             "activation_exponents": exp.get("activation_exponents"),
-            "alpha_base": exp.get("alpha_base"),
-            "alpha_slope": exp.get("alpha_slope"),
-            "beta_float": exp.get("beta_float"),
-            "beta_q15": exp.get("beta_q15"),
+            "att_base": exp.get("att_base"),
         },
         "quantization": {
             "weights": "per-output-channel symmetric INT8 [-127,127], power-of-two scale 2^-ws",
@@ -1473,14 +1569,13 @@ def main(argv=None):
             **macs,
             "int8_weight_bytes": int(sum(ld["weight"].size for ld in exp["layers"].values())),
             "int32_bias_bytes": int(sum(ld["bias"].size * 4 for ld in exp["layers"].values())),
-            "alpha_lut_bytes": 512,
             "total_param_bytes": (
                 int(sum(ld["weight"].size for ld in exp["layers"].values()))
                 + int(sum(ld["bias"].size * 4 for ld in exp["layers"].values()))
-                + 512 + 64),
+                + int(sum(ld["shift"].size for ld in exp["layers"].values()))),
             "budget_checks": {
                 "stage_a_per_window_le_40000": macs["stage_a_per_window"] <= 40000,
-                "total_16windows_le_640000": macs["total_16windows"] <= 640000,
+                "total_16windows_le_800000": macs["total_16windows"] <= 800000,
                 "int8_weights_le_12KB": int(sum(ld["weight"].size for ld in exp["layers"].values())) <= 12288,
             },
         },
@@ -1523,7 +1618,17 @@ def main(argv=None):
 
     print("evaluating suite 6 (Viltrox 135/1.8 held-out encoder truth)...", flush=True)
     suite6 = V135.evaluate_heldout(exp, D, infer_frame_int8)
-    for batch_name, bins in suite6["by_batch"].items():
+    by_batch = suite6["by_batch"]
+    expected6 = ["v2_mid", "v2_close", "n24_24mm", "n2470_70_f4", "n600_all",
+                 "n50_f18", "n50_f28", "n50_f4_f56", "n24120_f4", "n24120_f56",
+                 "combined"]
+    for name in expected6:
+        if name not in by_batch:
+            print(f"Suite6[{name}] (not reported by V135.evaluate_heldout)", flush=True)
+    ordered6 = ([n for n in expected6 if n in by_batch]
+                + [n for n in by_batch if n not in expected6])
+    for batch_name in ordered6:
+        bins = by_batch[batch_name]
         for key, b in bins.items():
             if b.get("n"):
                 d3 = b["D3_MAE"]
@@ -1537,7 +1642,7 @@ def main(argv=None):
                 print(f"Suite6[{batch_name}] |gt| {key:10s} n=0", flush=True)
 
     report = {
-        "model": "Z8-NPDNet-v3",
+        "model": "Z8-NPDNet-v4",
         "created_by": "train_and_eval.py",
         "elapsed_eval_plus_train_sec": float(time.time() - t_start),
         "dataset_split": manifest["dataset"]["zero_leakage_split"],

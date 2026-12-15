@@ -36,11 +36,11 @@ import torch.nn.functional as F
 # --------------------------------------------------------------------------
 NP2K_DIR = Path(os.environ.get(
     "Z8_NP2K_DIR",
-    r"C:\Users\chyfa\.gemini\antigravity\scratch\z8-311-expeed7-models"
+    r"<WORKSPACE_ROOT>"
     r"\selftrain\np2k_compiler"))
 DATASETS = Path(os.environ.get(
     "Z8_DATASETS",
-    r"C:\Users\chyfa\.gemini\antigravity\scratch\z8-311-expeed7-models"
+    r"<WORKSPACE_ROOT>"
     r"\selftrain\datasets"))
 WORKSPACE = Path(os.environ.get("Z8_TRAIN_ROOT", r"E:\z8_skeleton_train"))
 CUB_DIR = DATASETS / "cub"

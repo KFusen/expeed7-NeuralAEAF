@@ -69,7 +69,7 @@ from bird_head_dataset import (  # noqa: E402
 CUB_ROOT = DATASETS / "cub"
 CUB_IMAGES = CUB_ROOT / "images"
 CUB_ANN = DATASETS / "raw" / "cub_annotations"
-E7RUN = Path(os.environ.get("E7RUN", r"C:\Users\chyfa\AppData\Local\Temp\e7run"))
+E7RUN = Path(os.environ.get("E7RUN", r"<TEMP_E7RUN>"))
 COCO_ROOT = E7RUN / "coco"
 COCO_IMAGES = COCO_ROOT / "val2017" / "val2017"
 COCO_ANN = COCO_ROOT / "annotations" / "annotations" / "instances_val2017.json"

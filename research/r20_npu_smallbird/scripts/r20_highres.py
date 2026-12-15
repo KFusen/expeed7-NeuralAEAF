@@ -138,7 +138,7 @@ def crop_window(image: Image.Image, cx, cy, w, h):
 def source_for(env, frame):
     if env in NATIVE:
         name, nw, nh = NATIVE[env]
-        p = pathlib.Path(r"C:\Users\chyfa\AppData\Local\Temp\e7run\frames") / name / f"f{frame:04d}.png"
+        p = pathlib.Path(r"<TEMP_E7RUN>\frames") / name / f"f{frame:04d}.png"
         with Image.open(p) as im:
             return im.convert("RGB"), nw, nh, "native"
     p = BENCH_FRAMES / env / f"f{frame:04d}.png"
