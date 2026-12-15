@@ -12078,6 +12078,131 @@ static void test_rel0483_clean_daily(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* 05.14 IPU guard probe: stock IPU passes through, NeuPro-S skips.    */
+/* ------------------------------------------------------------------ */
+static void test_rel0514_ipu_guard_probe(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_dual_t *d;
+    z8p_np2k_live_t *live;
+    z8p_np2k_ipu_probe_t *ip;
+    uint8_t *fc = g_np2k_ctx2;
+    uint8_t *a = g_np2k_arena;
+    uint64_t h2_va = Z8P_NP2K_CTX_STATE_VA + 0x29A8ull;
+    uint64_t h3_va = Z8P_NP2K_CTX_STATE_VA + 0x29F8ull;
+    np2k_tbox_t bb[1];
+    uint32_t i;
+
+    memset(z8p_test_control, 0, 16384u);
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    b2_setup();
+    np2k_setup_v2();
+    c->cntfrq = 62500000ull;
+    c->r16.lv_on = 1u;
+    z8p_test_cv = 0x19000000ull;
+    z8p_np2k_reset(c);
+    d = &c->np2k_dual;
+    d->h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    ip = z8p_np2k_ipu_probe();
+
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 10u; bb[0].h = 8u;
+    bb[0].score = 500u; bb[0].cls = 0u;
+
+    /* (a) H2 stock IPU (Animal): no skip write, desc count untouched. */
+    d->mode_2c94 = 3u;
+    g_np2k_ctx[Z8P_NP2K_IS_NP2K_1F_OFF] = 0u;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    fc[0x2732u] = 0u;
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK(fc[0x2732u] == 0u && np2k_get16(a + 0xA00u) == 1u &&
+          ip->h2_ipu_pass == 1u && ip->h2_np2k_skip == 0u &&
+          (ip->h2_ipu_mode_mask & (1u << 3u)) != 0u,
+          "0514 H2 stock IPU skip2=%u cnt=%u pass=%u skip=%u modes=0x%x",
+          fc[0x2732u], np2k_get16(a + 0xA00u), ip->h2_ipu_pass,
+          ip->h2_np2k_skip, ip->h2_ipu_mode_mask);
+
+    /* (b) H3 stock IPU (Vehicle): no skip write, desc count untouched. */
+    d->mode_2c94 = 4u;
+    g_np2k_ctx[Z8P_NP2K_IS_NP2K_20_OFF] = 0u;
+    np2k_put16(a + 0xC00u, 3u);
+    for (i = 0u; i < 3u; i++) np2k_fill_box12(a + 0xD00u + 12u * i, i, 7u);
+    fc[0x2733u] = 0u;
+    z8p_h3_bird_capture(h3_va);
+    CHECK(fc[0x2733u] == 0u && np2k_get16(a + 0xC00u) == 3u &&
+          ip->h3_ipu_pass == 1u && ip->h3_np2k_skip == 0u &&
+          (ip->h3_ipu_mode_mask & (1u << 4u)) != 0u,
+          "0514 H3 stock IPU skip3=%u cnt=%u pass=%u skip=%u modes=0x%x",
+          fc[0x2733u], np2k_get16(a + 0xC00u), ip->h3_ipu_pass,
+          ip->h3_np2k_skip, ip->h3_ipu_mode_mask);
+
+    /* (c) NeuPro-S 0x1F / 0x20: skip written, desc count cleared. */
+    d->mode_2c94 = 2u;
+    g_np2k_ctx[Z8P_NP2K_IS_NP2K_1F_OFF] = 1u;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    fc[0x2732u] = 0u;
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK(fc[0x2732u] == 1u && np2k_get16(a + 0xA00u) == 0u &&
+          ip->h2_np2k_skip == 1u && ip->h2_ipu_pass == 1u,
+          "0514 H2 NP2K skip2=%u cnt=%u skip=%u pass=%u",
+          fc[0x2732u], np2k_get16(a + 0xA00u), ip->h2_np2k_skip,
+          ip->h2_ipu_pass);
+
+    d->mode_2c94 = 5u;
+    g_np2k_ctx[Z8P_NP2K_IS_NP2K_20_OFF] = 1u;
+    np2k_put16(a + 0xC00u, 3u);
+    fc[0x2733u] = 0u;
+    z8p_h3_bird_capture(h3_va);
+    CHECK(fc[0x2733u] == 1u && np2k_get16(a + 0xC00u) == 0u &&
+          ip->h3_np2k_skip == 1u && ip->h3_ipu_pass == 1u,
+          "0514 H3 NP2K skip3=%u cnt=%u skip=%u pass=%u",
+          fc[0x2733u], np2k_get16(a + 0xC00u), ip->h3_np2k_skip,
+          ip->h3_ipu_pass);
+
+    /* (d) H1 observes stock mask bits 0x10 (mode 3) and 0x04 (mode 4). */
+    memset(z8p_test_control, 0, 16384u);
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    b2_setup();
+    np2k_setup_v2();
+    c->cntfrq = 62500000ull;
+    c->r16.lv_on = 1u;
+    z8p_test_cv = 0x1A000000ull;
+    z8p_np2k_reset(c);
+    d->h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    ip = z8p_np2k_ipu_probe();
+    np2k_put64(g_np2k_ctx + 0x000u, 0x0E19421800ull);
+    np2k_put64(fc + 0x10u, NP2K_ARENA_VA_T + 0xE00ull);
+    put32le(a + 0xE04u, 0x20Du);
+    put32le(g_np2k_frame + 0x218u, 1u);
+    put32le(g_np2k_frame + 0x21Cu, 1u);
+    put32le(g_np2k_frame + 0x220u, 0u);
+    g_np2k_frame[0x224u] = 0u;
+
+    d->mode_2c94 = 3u;
+    put32le(a + 0x1000u + 0x2C94u, 3u);
+    put32le(fc + 0x28u, 0x713u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+
+    d->mode_2c94 = 4u;
+    put32le(a + 0x1000u + 0x2C94u, 4u);
+    put32le(fc + 0x28u, 0x707u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+
+    CHECK(ip->h1_stock_1f_hits >= 1u && ip->h1_stock_20_hits >= 1u &&
+          (ip->h1_stock_np2k_mask & ((1u << 3u) | (1u << 4u))) ==
+              ((1u << 3u) | (1u << 4u)),
+          "0514 H1 stock mask 1f=%u 20=%u modes=0x%x",
+          ip->h1_stock_1f_hits, ip->h1_stock_20_hits,
+          ip->h1_stock_np2k_mask);
+
+    printf("R0514 IPU guard probe PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
 /* Release 04.53.00: zero card FS emission, RAM logic unchanged        */
 /* ------------------------------------------------------------------ */
 #if !Z8P_CARD_LOGS_ENABLED
@@ -12156,6 +12281,7 @@ int main(int argc, char **argv)
     test_rel0481_h20_fast_reacq();
     test_rel0482_bird_clean_merge();
     test_rel0483_clean_daily();
+    test_rel0514_ipu_guard_probe();
     printf("r20_clean_dual_host checks=%d failures=%d %s\n",
            g_checks, g_failures, (g_failures == 0) ? "PASS" : "FAIL");
     return (g_failures == 0) ? 0 : 1;
@@ -12187,6 +12313,7 @@ int main(int argc, char **argv)
     test_rel0481_h20_fast_reacq();
     test_rel0482_bird_clean_merge();
     test_rel0483_clean_daily();
+    test_rel0514_ipu_guard_probe();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();
@@ -12263,6 +12390,7 @@ int main(int argc, char **argv)
     test_rel0481_h20_fast_reacq();
     test_rel0482_bird_clean_merge();
     test_rel0483_clean_daily();
+    test_rel0514_ipu_guard_probe();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();

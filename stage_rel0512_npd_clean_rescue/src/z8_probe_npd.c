@@ -52,10 +52,8 @@ _Alignas(64) static uint8_t g_npd_host_window[Z8P_NPD_WINDOW_BYTES];
 #define NPD_STATE_PTR ((z8p_npd_shadow_state_t *)(void *)(NPD_WINDOW_BASE + \
                                                           Z8P_NPD_STATE_OFF))
 
-#if Z8P_NPD_CARD_LOG_ENABLED
 static const char npd_path_a[16] = "A:\\Z8NPDSHD.BIN";
 static const char npd_path_b[16] = "B:\\Z8NPDSHD.BIN";
-#endif
 
 /* 4x4 probe order: (dr, dc) row-major relative to (r_base, c_base). */
 static const int8_t npd_offs[16][2] = {
@@ -1773,7 +1771,6 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
                     infer_us, hook_us, shoot_mode,
                     period_valid, af_period_us);
 
-#if Z8P_NPD_CARD_LOG_ENABLED
     /* Ring append: >=100 ms pacing or immediately on bimodal/red-box/H20. */
     if (did_infer != 0) {
         uint64_t gap = npd_ms_ticks(f, 100u);
@@ -1791,19 +1788,17 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
             }
         }
     }
-#else
-    (void)af_mode;
-#endif
     (void)n_valid_raw;
 }
 
-#if Z8P_NPD_CARD_LOG_ENABLED
 /* ------------------------------------------------------------------ */
 /* CPU1 snapshot -> NSH1 header + END5 + CRC32 + card emit            */
 /* ------------------------------------------------------------------ */
 static void npd_hdr_write(uint8_t *img, const z8p_npd_shadow_state_t *st,
-                          uint32_t writes_next, uint32_t cntfrq)
+                          uint32_t writes_next, uint32_t cntfrq,
+                          const struct z8p_control *c)
 {
+    const z8p_np2k_ipu_probe_t *ip;
     uint32_t i, base;
     uint64_t total = st->total_h14_frames;
 
@@ -1910,9 +1905,37 @@ static void npd_hdr_write(uint8_t *img, const z8p_npd_shadow_state_t *st,
     npd_put32(img + Z8P_NPD_H_LL_DAMP_FRAMES, st->ll_damp_frames);
     npd_put32(img + Z8P_NPD_H_ACTIVE_TIERBC_REDBOX,
               st->active_tierbc_redbox_frames);
-}
 
-#endif /* Z8P_NPD_CARD_LOG_ENABLED */
+    /* 05.14.00 IPU1 routing probe, 0x2B0..0x2E7. */
+    npd_put32(img + Z8P_NPD_H_NP2K_MAGIC, Z8P_NPD_IPU1_MAGIC);
+    npd_put32(img + Z8P_NPD_H_NP2K_MODE_SEEN,
+              (c != 0) ? (uint32_t)c->np2k_dual.mode_seen_mask : 0u);
+    npd_put32(img + Z8P_NPD_H_NP2K_LAST_MODE,
+              (c != 0) ? (uint32_t)c->np2k_dual.mode_2c94 : 0u);
+    npd_put32(img + Z8P_NPD_H_NP2K_OUR_1F,
+              (c != 0) ? (uint32_t)c->np2k_dual.h1_launch_1f : 0u);
+    npd_put32(img + Z8P_NPD_H_NP2K_OUR_20,
+              (c != 0) ? (uint32_t)c->np2k_dual.h1_launch_20 : 0u);
+    ip = z8p_np2k_ipu_probe();
+    npd_put32(img + Z8P_NPD_H_NP2K_H2_IPU_PASS,
+              (ip != 0) ? ip->h2_ipu_pass : 0u);
+    npd_put32(img + Z8P_NPD_H_NP2K_H2_NP2K_SKIP,
+              (ip != 0) ? ip->h2_np2k_skip : 0u);
+    npd_put32(img + Z8P_NPD_H_NP2K_H3_IPU_PASS,
+              (ip != 0) ? ip->h3_ipu_pass : 0u);
+    npd_put32(img + Z8P_NPD_H_NP2K_H3_NP2K_SKIP,
+              (ip != 0) ? ip->h3_np2k_skip : 0u);
+    npd_put32(img + Z8P_NPD_H_NP2K_H2_IPU_MODES,
+              (ip != 0) ? ip->h2_ipu_mode_mask : 0u);
+    npd_put32(img + Z8P_NPD_H_NP2K_H3_IPU_MODES,
+              (ip != 0) ? ip->h3_ipu_mode_mask : 0u);
+    npd_put32(img + Z8P_NPD_H_NP2K_STK_1F_HITS,
+              (ip != 0) ? ip->h1_stock_1f_hits : 0u);
+    npd_put32(img + Z8P_NPD_H_NP2K_STK_20_HITS,
+              (ip != 0) ? ip->h1_stock_20_hits : 0u);
+    npd_put32(img + Z8P_NPD_H_NP2K_STK_MODES,
+              (ip != 0) ? ip->h1_stock_np2k_mask : 0u);
+}
 
 /* ------------------------------------------------------------------ */
 /* Public API                                                         */
@@ -1955,7 +1978,6 @@ void z8p_npd_init(struct z8p_control *c)
     npd_dmb();
 }
 
-#if Z8P_NPD_CARD_LOG_ENABLED
 void z8p_npd_poll(struct z8p_control *c)
 {
     z8p_npd_shadow_state_t *st = z8p_npd_state();
@@ -1994,7 +2016,7 @@ void z8p_npd_poll(struct z8p_control *c)
         s0 = st->score_seq;
         if ((s0 & 1u) != 0u) continue;
         npd_dmb();
-        npd_hdr_write(img, st, writes_next, cntfrq_u32);
+        npd_hdr_write(img, st, writes_next, cntfrq_u32, c);
         npd_dmb();
         s1 = st->score_seq;
         if (s0 == s1 && (s1 & 1u) == 0u) break;
@@ -2013,14 +2035,5 @@ void z8p_npd_poll(struct z8p_control *c)
     st->flushing = 0u;
     npd_dmb();
 }
-#else /* !Z8P_NPD_CARD_LOG_ENABLED: silent daily-driver build (0 card writes) */
-void z8p_npd_poll(z8p_control_t *c)
-{
-    z8p_npd_shadow_state_t *st = z8p_npd_state();
-    if (st != 0 && st->magic != Z8P_NPD_STATE_MAGIC) {
-        z8p_npd_init(c);
-    }
-}
-#endif /* Z8P_NPD_CARD_LOG_ENABLED */
 
 #endif /* Z8P_NPD_CAP_ENABLED */

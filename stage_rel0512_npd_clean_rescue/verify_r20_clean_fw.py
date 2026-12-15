@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Independent 05.13.00 (`C 4.85`) NPD-Shadow dual-skeleton firmware audit.
+"""Independent 05.14.00 (`C 4.85`) NPD-Shadow dual-skeleton firmware audit.
 
 Re-derives every release, contract, 14-hook, cave, sanitizer, embedded qdata
 and NPD-shadow-only card/writer invariant directly from
-`dist-probe-0513-npd-silent-daily/Z_8_0513.bin`, official `Z_8_0311.bin`, and
+`dist-probe-0514-np2k-ipu-probe/Z_8_0514.bin`, official `Z_8_0311.bin`, and
 proven real-Z8 base `Z_8_0464.bin`.
 """
 from __future__ import annotations
@@ -30,10 +30,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0513-npd-silent-daily" / "Z_8_0513.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0513-npd-silent-daily" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0513-npd-silent-daily" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0513-npd-silent-daily" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0514-np2k-ipu-probe" / "Z_8_0514.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0514-np2k-ipu-probe" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0514-np2k-ipu-probe" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0514-np2k-ipu-probe" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -41,11 +41,11 @@ OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
     OFFICIAL = pathlib.Path(r"e:\3059\Z_8_0311.bin")
 
-BUILD_DIR = HERE.parent / "build_rel0513_npd_silent_daily"
+BUILD_DIR = HERE.parent / "build_rel0512_npd_clean_rescue"
 PROBE_BIN = BUILD_DIR / "z8_probe_linked.bin"
 PROBE_LINK = BUILD_DIR / "z8_probe_link.json"
-PROBE_ASM = BUILD_DIR / "stage_rel0513_npd_silent_daily_asm_audit.json"
-PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0513_npd_silent_daily_link_audit.json"
+PROBE_ASM = BUILD_DIR / "stage_rel0512_npd_clean_rescue_asm_audit.json"
+PROBE_LINK_AUDIT = BUILD_DIR / "stage_rel0512_npd_clean_rescue_link_audit.json"
 BASE_PROBE = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_linked.bin"
 BASE_LINK = ROOT / "selftrain" / "z8_probe" / "build_r3" / "z8_probe_link.json"
 
@@ -64,9 +64,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "05.13.00"
-PUBLIC = "05.13"
-EG_NAME = "eg2070_051300.bi"
+IDENTITY = "05.14.00"
+PUBLIC = "05.14"
+EG_NAME = "eg2070_051400.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -265,7 +265,7 @@ def audit_qdata_slot(slot_bytes: bytes, expected_convs: int, stock_path: pathlib
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0513_npd_silent_daily_verify.json")
+                    default=HERE / "stage_rel0512_npd_clean_rescue_verify.json")
     ap.add_argument("--firmware", type=pathlib.Path, default=FINAL)
     args = ap.parse_args()
 
@@ -283,7 +283,7 @@ def main() -> int:
     pkg = open_lax(raw)
     eg = pkg.eg
     check("eg_bytes_81807711", len(eg) == EG_LEN, len(eg))
-    check("eg_name_eg2070_051300_bi", pkg.modules[2]["name"] == EG_NAME,
+    check("eg_name_eg2070_051400_bi", pkg.modules[2]["name"] == EG_NAME,
           pkg.modules[2]["name"])
     check("identity_runtime_05_00_00",
           eg[RUNTIME_ID_OFF:RUNTIME_ID_OFF + 8].decode("ascii", "replace") == IDENTITY)
@@ -407,7 +407,7 @@ def main() -> int:
             i += 1
     check("diff_vs_0464_only_allowed_spans", not stray, stray[:8])
 
-    # 05.13 NPD-shadow-only card contract: ZERO Z8BR* / Z8NPD00 path strings;
+    # 05.12 NPD-shadow-only card contract: ZERO Z8BR* / Z8NPD00 path strings;
     # Z8NPDSHD path templates present; z8p_card_emit retained for shadow.
     _np2k_a = b"A:\\Z8BRNP2K.BIN"
     _np2k_b = b"B:\\Z8BRNP2K.BIN"
@@ -416,18 +416,26 @@ def main() -> int:
           and _np2k_b not in probe)
     check("release_zero_z8br_path_strings",
           all(s not in probe for s in CARD_STRINGS))
-    check("release_npd_path_absent_silent",
-          b"A:\\Z8NPDSHD.BIN" not in probe and b"B:\\Z8NPDSHD.BIN" not in probe)
+    check("release_npd_path_templates",
+          b"A:\\Z8NPDSHD.BIN" in probe and b"B:\\Z8NPDSHD.BIN" in probe)
     check("release_old_z8npd00_absent",
           b"A:\\Z8NPD00.BIN" not in probe and
           b"B:\\Z8NPD00.BIN" not in probe)
-    check("release_zero_bin_strings_silent",
-          probe.find(b".BIN") < 0)
+    _other_bin = True
+    _pos = 0
+    while True:
+        _i = probe.find(b".BIN", _pos)
+        if _i < 0:
+            break
+        if _i < 8 or probe[_i - 8:_i + 4] != b"Z8NPDSHD.BIN":
+            _other_bin = False
+        _pos = _i + 4
+    check("release_only_z8npdshd_bin_strings", _other_bin)
 
     # All 14 hooks verified
     symbols = link["symbols"]
-    check("release_z8p_card_emit_absent_silent",
-          "z8p_card_emit" not in symbols)
+    check("release_z8p_card_emit_present",
+          "z8p_card_emit" in symbols)
     check("release_npd_recorder_symbols",
           "z8p_npd_poll" in symbols and
           "z8p_npd_on_grid_done" in symbols and
@@ -545,7 +553,7 @@ def main() -> int:
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0513.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0514.bin"]["sha256"] == sha(raw))
     check("manifest_npd_shadow",
           man.get("npd_shadow", {}).get("enabled") is True
           and man.get("npd_shadow", {}).get("npd_shadow_enabled") == 1
@@ -612,7 +620,7 @@ def main() -> int:
     failed = sorted(k for k, v in checks.items() if not v["ok"])
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0513-npd-silent-daily-verify/v1",
+        "schema": "z8-probe-0512-npd-clean-rescue-verify/v1",
         "status": status,
         "package": {"bytes": len(raw), "sha256": sha(raw), "identity": IDENTITY,
                     "eg_name": EG_NAME, "public_version": PUBLIC},
@@ -628,7 +636,7 @@ def main() -> int:
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"REL0513_NPD_SILENT_DAILY verify {status}: {report['passed']}/{report['total']} "
+    print(f"REL0512_NPD_CLEAN_RESCUE verify {status}: {report['passed']}/{report['total']} "
           f"checks, package={len(raw)} sha256={sha(raw)}")
     if failed:
         print("FAILED:", failed)

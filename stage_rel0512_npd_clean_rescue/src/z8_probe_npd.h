@@ -41,9 +41,6 @@
 #ifndef Z8P_NPD_ACTIVE_ENABLED
 #define Z8P_NPD_ACTIVE_ENABLED 1
 #endif
-#ifndef Z8P_NPD_CARD_LOG_ENABLED
-#define Z8P_NPD_CARD_LOG_ENABLED 1
-#endif
 
 /* File / ring geometry. */
 #define Z8P_NPD_SHADOW_FILE_BYTES        62472u
@@ -69,7 +66,7 @@
 #define Z8P_NPD_SHADOW_MAGIC             0x3148534Eu /* "NSH1" */
 #define Z8P_NPD_SHADOW_END_MAGIC         0x35444E45u /* "END5" */
 #define Z8P_NPD_SHADOW_FRAME_MAGIC       0x35384853u /* "SH85" */
-#define Z8P_NPD_SHADOW_VERSION           4u
+#define Z8P_NPD_SHADOW_VERSION           5u
 
 /* Private 80 KiB RW window offsets. */
 #define Z8P_NPD_WS_OFF                   0x00000u
@@ -160,7 +157,23 @@
 #define Z8P_NPD_H_LL_BRAKE_FRAMES        0x2A4u /* u32 approach braking   */
 #define Z8P_NPD_H_LL_DAMP_FRAMES         0x2A8u /* u32 overshoot damping  */
 #define Z8P_NPD_H_ACTIVE_TIERBC_REDBOX   0x2ACu /* u32 Tier B/C rescues   */
-#define Z8P_NPD_H_RESERVED               0x2B0u /* ..0x3FF zero           */
+/* 05.14.00 IPU vs NeuPro-S hardware routing & H2/H3 guard probe */
+#define Z8P_NPD_H_NP2K_MAGIC             0x2B0u /* u32 "IPU1" (0x31555049) */
+#define Z8P_NPD_H_NP2K_MODE_SEEN         0x2B4u /* u32 d->mode_seen_mask   */
+#define Z8P_NPD_H_NP2K_LAST_MODE         0x2B8u /* u32 d->mode_2c94        */
+#define Z8P_NPD_H_NP2K_H2_IPU_PASS       0x2BCu /* u32 live->h2_ipu_pass   */
+#define Z8P_NPD_H_NP2K_H2_NP2K_SKIP      0x2C0u /* u32 live->h2_np2k_skip  */
+#define Z8P_NPD_H_NP2K_H3_IPU_PASS       0x2C4u /* u32 live->h3_ipu_pass   */
+#define Z8P_NPD_H_NP2K_H3_NP2K_SKIP      0x2C8u /* u32 live->h3_np2k_skip  */
+#define Z8P_NPD_H_NP2K_H2_IPU_MODES      0x2CCu /* u32 live->h2_ipu_mode_mask */
+#define Z8P_NPD_H_NP2K_H3_IPU_MODES      0x2D0u /* u32 live->h3_ipu_mode_mask */
+#define Z8P_NPD_H_NP2K_STK_1F_HITS       0x2D4u /* u32 live->h1_stock_1f_hits */
+#define Z8P_NPD_H_NP2K_STK_20_HITS       0x2D8u /* u32 live->h1_stock_20_hits */
+#define Z8P_NPD_H_NP2K_STK_MODES         0x2DCu /* u32 live->h1_stock_np2k_mask */
+#define Z8P_NPD_H_NP2K_OUR_1F            0x2E0u /* u32 d->h1_launch_1f     */
+#define Z8P_NPD_H_NP2K_OUR_20            0x2E4u /* u32 d->h1_launch_20     */
+#define Z8P_NPD_H_RESERVED               0x2E8u /* ..0x3FF zero            */
+#define Z8P_NPD_IPU1_MAGIC               0x31555049u /* "IPU1" */
 
 #define Z8P_NPD_LENS_PROF_NIKKOR         0u
 #define Z8P_NPD_LENS_PROF_VILTROX_135    1u
