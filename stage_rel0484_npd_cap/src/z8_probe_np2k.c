@@ -267,13 +267,6 @@ z8p_np2k_live_t *z8p_np2k_live(void)
     return (z8p_np2k_live_t *)(void *)(dma + Z8P_NP2K_LIVE_OFF);
 }
 
-z8p_np2k_ipu_probe_t *z8p_np2k_ipu_probe(void)
-{
-    uint8_t *dma = z8p_get_dma();
-    if (dma == 0) return 0;
-    return (z8p_np2k_ipu_probe_t *)(void *)(dma + Z8P_NP2K_IPU_PROBE_OFF);
-}
-
 /* Exact 384x256 -> 8256x5504 sensor mapping: 8256/384 = 5504/256 = 43/2. */
 uint32_t z8p_np2k_map_x(uint32_t x)
 {
@@ -299,7 +292,6 @@ void z8p_np2k_reset(z8p_control_t *c)
     dma = z8p_get_dma();
     if (dma == 0) return;
     np2k_memzero(dma + Z8P_NP2K_LIVE_OFF, Z8P_NP2K_LIVE_BYTES);
-    np2k_memzero(dma + Z8P_NP2K_IPU_PROBE_OFF, Z8P_NP2K_IPU_PROBE_BYTES);
     ((z8p_np2k_state_t *)(void *)(dma + Z8P_NP2K_STATE_OFF))->magic = 0u;
     np2k_dmb();
 }
@@ -1380,7 +1372,6 @@ static void np2k_capture_common(uint32_t which, uint64_t h2_arg)
     z8p_control_t *c = z8p_get_control();
     z8p_np2k_dual_t *d;
     z8p_np2k_live_t *live;
-    z8p_np2k_ipu_probe_t *ip;
     uint64_t np2k = Z8P_NP2K_CTX_VA;
     uint64_t desc = 0ull, boxes = 0ull;
     uint32_t is_np2k = 0u, n = 0u, i, nz = 0u, now, latch, lpub = 0u;
@@ -1398,23 +1389,6 @@ static void np2k_capture_common(uint32_t which, uint64_t h2_arg)
 
     if (c == 0) return;
     d = &c->np2k_dual;
-    live = np2k_live_ready();
-    ip = z8p_np2k_ipu_probe();
-    /* 05.14: stock IPU completions (is_np2k == 0) must pass untouched, so the
-     * NP2K check comes before any skip[] write. */
-    if (np2k_ld32(np2k + is_off, &is_np2k) == 0) return;
-    if (is_np2k != 1u) {
-        if (is_np2k == 0u && ip != 0) {
-            if (which == 1u) {
-                ip->h2_ipu_pass++;
-                ip->h2_ipu_mode_mask |= (1u << (d->mode_2c94 & 15u));
-            } else {
-                ip->h3_ipu_pass++;
-                ip->h3_ipu_mode_mask |= (1u << (d->mode_2c94 & 15u));
-            }
-        }
-        return;
-    }
     /* 04.79.00 clean-merge-af: stop the 0x40FEEDF4 Animal-merger poisoning.
      * On every 0x1F H2 completion (even lpub == 0 or done0 == 0), set
      * skip[2] = 1 at frame_ctx + 0x2732 so Nikon's 0x40FE9E10 immediately
@@ -1423,8 +1397,7 @@ static void np2k_capture_common(uint32_t which, uint64_t h2_arg)
         uint64_t fctx = h2_arg - 0x29A8ull;
         if (fctx == d->h1_last_ctx &&
             np2k_ram_ok(fctx, 0x2A00u) != 0) {
-            if (np2k_st8(fctx + 0x2732ull, 1u) != 0 && ip != 0)
-                ip->h2_np2k_skip++;
+            (void)np2k_st8(fctx + 0x2732ull, 1u);
         }
     } else if (which == 2u && h2_arg >= 0x29F8ull) {
         /* 04.82.00 bird-clean-merge: mirror the 04.79 People H2 fix for the
@@ -1434,10 +1407,11 @@ static void np2k_capture_common(uint32_t which, uint64_t h2_arg)
         uint64_t fctx = h2_arg - 0x29F8ull;
         if (fctx == d->h1_last_ctx &&
             np2k_ram_ok(fctx, 0x2A00u) != 0) {
-            if (np2k_st8(fctx + 0x2733ull, 1u) != 0 && ip != 0)
-                ip->h3_np2k_skip++;
+            (void)np2k_st8(fctx + 0x2733ull, 1u);
         }
     }
+    live = np2k_live_ready();
+    if (np2k_ld32(np2k + is_off, &is_np2k) == 0 || is_np2k != 1u) return;
     if (which == 1u) {
         hits_p = &d->h2_hits; nz_p = &d->h2_nonzero_hits;
         last_h_cv = &d->last_h2_cv_lo; min_all = &d->min_dt_1f_all;
@@ -1728,19 +1702,6 @@ void z8p_h1_safe_launch(uint64_t ctx, uint64_t x21)
                 d2_act != 0u) {
                 live->h1_d2_on_hits++;
                 if ((mask & 0x80u) != 0u) live->h1_d2_mask80_hits++;
-            }
-        }
-        {
-            z8p_np2k_ipu_probe_t *ip = z8p_np2k_ipu_probe();
-            if (ip != 0) {
-                if ((mask & 0x10u) != 0u) {
-                    ip->h1_stock_1f_hits++;
-                    ip->h1_stock_np2k_mask |= (1u << (mode & 15u));
-                }
-                if ((mask & 0x04u) != 0u) {
-                    ip->h1_stock_20_hits++;
-                    ip->h1_stock_np2k_mask |= (1u << (mode & 15u));
-                }
             }
         }
         next_mask = mask;

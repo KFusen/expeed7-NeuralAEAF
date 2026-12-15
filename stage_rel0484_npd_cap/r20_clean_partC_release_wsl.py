@@ -68,13 +68,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0521-viltrox-op3-tune" / "MANIFEST.json"
-LINK_JSON = HERE.parent / "build_rel0512_npd_clean_rescue" / "z8_probe_link.json"
+MANIFEST = ROOT / "dist-probe-0522-npd-cap-v2" / "MANIFEST.json"
+LINK_JSON = HERE.parent / "build_rel0484_npd_cap" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "05.21.00"
+IDENTITY = "05.22.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -261,8 +261,7 @@ HOOKS = ((0x40DFF680, "z8_probe_result_trampoline"),
          (0x40FE7E68, "z8_probe_h3_trampoline"),
          (0x40FEBA20, "z8_probe_h1_trampoline"),
          (0x40FEA1E0, "z8_probe_s2_trampoline"),
-         (0x40E2C1A4, "z8_probe_npd_trampoline"),
-         (0x40E0FCA0, "z8_probe_servo_op3_trampoline"))
+         (0x40E2C1A4, "z8_probe_npd_trampoline"))
 STOCK_SITES = ((0x40695D28, 0xD29A1608),
                (0x40695D40, 0xD29A1608),
                (0x40217CB4, 0xB8287934),
@@ -1669,17 +1668,17 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0521-viltrox-op3-tune" / "Z_8_0521.bin")
+                    default=ROOT / "dist-probe-0522-npd-cap-v2" / "Z_8_0522.bin")
     ap.add_argument("--card", type=pathlib.Path, default=None)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
     ap.add_argument("--out", type=pathlib.Path, default=None)
     ap.add_argument("--json", type=pathlib.Path,
-                    default=HERE / "stage_rel0512_npd_clean_rescue_partC.json")
+                    default=HERE / "stage_rel0484_npd_cap_partC.json")
     args = ap.parse_args()
 
     if args.out is None:
-        out = pathlib.Path(f"/tmp/z8_partC_0512_out_{os.getpid()}")
+        out = pathlib.Path(f"/tmp/z8_partC_0484_out_{os.getpid()}")
     else:
         out = args.out
     out = out.resolve()
@@ -1687,7 +1686,7 @@ def main() -> int:
         raise SystemExit(f"output exists: {out}")
     fresh_card = args.fresh_card
     if args.card is None:
-        card = pathlib.Path(f"/tmp/z8_partC_0512_card_{os.getpid()}.raw")
+        card = pathlib.Path(f"/tmp/z8_partC_0483_card_{os.getpid()}.raw")
         fresh_card = True
     else:
         card = args.card
@@ -1699,11 +1698,11 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0521.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0522.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0521.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0522.bin"]["sha256"]))
 
     stock_seed = None
     if fresh_card:
@@ -1786,25 +1785,22 @@ def main() -> int:
             g, int(symbols["z8p_result_hook"]["va"], 16),
             int(symbols["z8p_read_cv"]["va"], 16),
             injection["result_va_int"])
-        # 05.12 NPD Shadow: inject_b2 and inject_np2k_dual both borrow
-        # 0xA101CC000.. (up to 0xA101D3FFF) as test scratch, overlapping the
-        # upper half of the Z8NPDSHD.BIN staging image and
-        # z8p_npd_shadow_state_t: save before both, restore after both.
-        saved_npd_arena = g.read_bytes(0xA101CC000, 0x8000)
         b2_injection = inject_b2(g, symbols, ctl)
+        # 04.84 NPD-Cap: save private NPD state across inject_np2k_dual (which
+        # borrows 0xA101CC000..0xA101D3FFF as test scratch), then drive the
+        # real linked Hook #14 @ 0x40E2C1A4 for 8 frames x 16 windows so real
+        # CPU1 z8p_npd_poll flushes A:\Z8NPD00.BIN (74,824 B) to the FAT32 card.
+        saved_npd_st = g.read_bytes(0xA101D2480, 0x40)
         np2k_dual_obs = inject_np2k_dual(g, symbols, int(symbols["z8p_read_cv"]["va"], 16))
-        qtest_write_bytes(g, 0xA101CC000, saved_npd_arena)
+        qtest_write_bytes(g, 0xA101D2480, saved_npd_st)
 
         # Exercise Hook #14 @ 0x40E2C1A4 on real EL1 (8 frames x 16 windows).
         npd_ctx_va = 0xA03870C80
         npd_lp_va = 0xA037D963C
-        npd_st_va = 0xA101D3C00
+        npd_st_va = 0xA101D2480
         npd_saved = [
             (npd_ctx_va + 0x000, g.read_bytes(npd_ctx_va + 0x000, 4 + 16 * 0x3BC)),
-            (npd_ctx_va + 0x73930, g.read_bytes(npd_ctx_va + 0x73930, 493 * 4)),
-            (npd_ctx_va + 0x740E4, g.read_bytes(npd_ctx_va + 0x740E4, 493 * 4)),
             (npd_ctx_va + 0x74898, g.read_bytes(npd_ctx_va + 0x74898, 493 * 2)),
-            (npd_ctx_va + 0x74C72, g.read_bytes(npd_ctx_va + 0x74C72, 493 * 2)),
             (npd_ctx_va + 0x7504C, g.read_bytes(npd_ctx_va + 0x7504C, 493 * 2)),
             (npd_ctx_va + 0x89E8E, g.read_bytes(npd_ctx_va + 0x89E8E, 2)),
             (npd_ctx_va + 0x89F2C, g.read_bytes(npd_ctx_va + 0x89F2C, 4)),
@@ -1882,25 +1878,20 @@ def main() -> int:
             for f_i in range(8):
                 qtest_write_bytes(g, npd_lp_va, struct.pack("<ii", 10000 + f_i * 120, 11000 + f_i * 120))
                 if f_i > 0:
-                    # Backdate last_append_ts so >=100 ms ring pacing fires on every frame
-                    st_cur = g.read_bytes(npd_st_va, 0x90)
-                    ts_prev = u64(st_cur, 0x60)
-                    qtest_write_bytes(g, npd_st_va + 0x60,
-                                      struct.pack("<Q", max(0, ts_prev - 3_000_000)))
+                    # Backdate last_capture_ts by 200 ms so pacing fires on every frame
+                    st_cur = g.read_bytes(npd_st_va, 0x40)
+                    ts_prev = u64(st_cur, 0x28)
+                    qtest_write_bytes(g, npd_st_va + 0x28,
+                                      struct.pack("<Q", max(0, ts_prev - 5_000_000)))
                 call_hook_site(g, 0x40E2C1A4, 0x40E2C1A8, {19: npd_ctx_va}, B2_STACK_TOP)
-            st_after_h14 = g.read_bytes(npd_st_va, 0x90)
-            # Backdate first_ts by 5 s so CPU1 z8p_npd_poll flushes on resume.
-            qtest_write_bytes(g, npd_st_va + 0x48,
-                              struct.pack("<Q", max(1, u64(st_after_h14, 0x48) - 120_000_000)))
+            st_after_h14 = g.read_bytes(npd_st_va, 0x40)
             npd_el1_obs = {
                 "magic": f"0x{u32(st_after_h14, 0x00):08X}",
-                "flushing_after_h14": u32(st_after_h14, 0x04),
-                "writes_before_flush": u32(st_after_h14, 0x10),
-                "ring_count_after_h14": u32(st_after_h14, 0x18),
-                "total_h14_frames": u64(st_after_h14, 0x38),
-                "total_windows_eval": u64(st_after_h14, 0x40),
-                "infer_ticks_sum": u64(st_after_h14, 0x70),
-                "total_hook_ticks_sum": u64(st_after_h14, 0x78),
+                "state_after_h14": u32(st_after_h14, 0x04),
+                "file_idx_before_flush": u32(st_after_h14, 0x08),
+                "n_frames_after_h14": u32(st_after_h14, 0x0C),
+                "total_h14_hits": u32(st_after_h14, 0x10),
+                "total_captured": u32(st_after_h14, 0x18),
             }
         finally:
             for va_s, blob_s in npd_saved:
@@ -1908,7 +1899,7 @@ def main() -> int:
 
         ctl = control_dict(g.read_bytes(CONTROL_VA, 0x4000))
         # Resume the real RTOS so CPU1 publishes, Gear engine polls, and
-        # z8p_npd_poll flushes A:\Z8NPDSHD.BIN (62,472 B) to the FAT32 card.
+        # z8p_npd_poll flushes A:\Z8NPD00.BIN (74,824 B) to the FAT32 card.
         for _it in range(30):
             g.qmp.command("cont")
             time.sleep(2)
@@ -1916,21 +1907,21 @@ def main() -> int:
             ctl = control_dict(g.read_bytes(CONTROL_VA, 0x4000))
             np2k_writes = u32(g.read_bytes(CONTROL_VA + 0x1A0 + 0x54, 4), 0)
             npd_st_live = g.read_bytes(npd_st_va, 0x40)
-            npd_writes = u32(npd_st_live, 0x10)
-            npd_flushing = u32(npd_st_live, 0x04)
+            npd_fidx = u32(npd_st_live, 0x08)
+            npd_state = u32(npd_st_live, 0x04)
             if _it in (0, 2, 5, 11, 23, 29):
                 print(f"resume[{_it}]: slim_hb={ctl['slim_heartbeat']} "
                       f"lv_on={ctl['p0_lv_on']} np2k_w={np2k_writes} "
-                      f"npd_w={npd_writes} npd_fl={npd_flushing} "
+                      f"npd_fidx={npd_fidx} npd_st={npd_state} "
                       f"l2_cnt={ctl['l2_count']} t9_w={ctl['l2_t9_writes']}",
                       flush=True)
             if (ctl["l2_count"] >= 1 and ctl["publish_calls"] >= 5 and
-                    ctl["l2_t9_writes"] >= 3 and npd_writes >= 1 and npd_flushing == 0):
+                    ctl["l2_t9_writes"] >= 3 and npd_fidx >= 1 and npd_state == 0):
                 break
         npd_st_final = g.read_bytes(npd_st_va, 0x40)
-        npd_el1_obs["writes_after_flush"] = u32(npd_st_final, 0x10)
-        npd_el1_obs["flushing_after_flush"] = u32(npd_st_final, 0x04)
-        npd_el1_obs["ring_count_after_flush"] = u32(npd_st_final, 0x18)
+        npd_el1_obs["state_after_flush"] = u32(npd_st_final, 0x04)
+        npd_el1_obs["file_idx_after_flush"] = u32(npd_st_final, 0x08)
+        npd_el1_obs["n_frames_after_flush"] = u32(npd_st_final, 0x0C)
         ctl_raw = g.read_bytes(CONTROL_VA, 0x4000)
         ctl = control_dict(ctl_raw)
         # 04.83 silent-card direct EL1 telemetry read (no card file parse):
@@ -2042,20 +2033,20 @@ def main() -> int:
                  if pathlib.PurePosixPath(p).name.upper() == ppl_name]
     np2k_files = [p for p in z8br
                   if pathlib.PurePosixPath(p).name.upper() == np2k_name]
-    # 05.12 NPD Shadow: ONLY Z8NPDSHD.BIN (+ stock Nikon entries) may exist;
+    # 04.84 NPD-Cap: ONLY Z8NPD00.BIN (+ stock Nikon entries) may exist;
     # ZERO Z8BR* files or bytes may appear on card.
     npd_files = sorted(p for p in entries
                        if pathlib.PurePosixPath(p).name.upper().startswith("Z8NPD"))
     allow = {"NIKON001.DSC", "DCIM", "DCIM/100NZ8",
-             "DCIM/100NZ8/_DSC0001.JPG", "NIKON", "NIKON/Z_8", "Z8NPDSHD.BIN"}
+             "DCIM/100NZ8/_DSC0001.JPG", "NIKON", "NIKON/Z_8", "Z8NPD00.BIN"}
     unexpected = sorted(set(entries) - allow)
     npd_parsed = {}
-    if "Z8NPDSHD.BIN" in entries:
-        extracted_npd = out / "Z8NPDSHD.BIN"
-        fat32.extract(card, "Z8NPDSHD.BIN", extracted_npd)
+    if "Z8NPD00.BIN" in entries:
+        extracted_npd = out / "Z8NPD00.BIN"
+        fat32.extract(card, "Z8NPD00.BIN", extracted_npd)
         pr = subprocess.run(
-            [sys.executable, str(HERE.parent / "parse_z8npdshd.py"),
-             str(extracted_npd), "--json", str(out / "z8npdshd_partC.json")],
+            [sys.executable, str(HERE.parent / "parse_z8npd.py"),
+             str(extracted_npd), "--json", str(out / "z8npd_partC.json")],
             capture_output=True, text=True, check=False)
         npd_parsed = {
             "bytes": extracted_npd.stat().st_size,
@@ -2063,8 +2054,8 @@ def main() -> int:
             "stdout": pr.stdout.strip(),
             "stderr": pr.stderr.strip(),
         }
-        if (out / "z8npdshd_partC.json").exists():
-            npd_parsed["report"] = json.loads((out / "z8npdshd_partC.json").read_text(encoding="utf-8"))
+        if (out / "z8npd_partC.json").exists():
+            npd_parsed["report"] = json.loads((out / "z8npd_partC.json").read_text(encoding="utf-8"))
     # Raw byte scan: no Z8BR* card string may survive even in an orphaned
     # cluster or deleted directory entry.
     try:
@@ -2187,19 +2178,19 @@ def main() -> int:
         "fsck_no_errors": fsck["fsck_exit"] == 0,
 
         # ---- firmware / runtime identity -----------------------------
-        "runtime_identity_05_11_00": runtime_id == IDENTITY.encode(),
-        "npd_el1_hook14_shadow_8": (
-            npd_el1_obs.get("magic") == "0x5353504E" and
-            npd_el1_obs.get("total_h14_frames", 0) >= 8 and
-            npd_el1_obs.get("total_windows_eval", 0) >= 128 and
-            npd_el1_obs.get("ring_count_after_h14", 0) >= 8 and
-            npd_el1_obs.get("total_hook_ticks_sum", 0) > 0),
-        "npd_cpu1_flushed_shadow": (
-            1 <= npd_el1_obs.get("writes_after_flush", 0) <= 30 and
-            npd_el1_obs.get("flushing_after_flush") == 0),
-        "npd_card_file_exact_62472": (
-            npd_files == ["Z8NPDSHD.BIN"] and
-            npd_parsed.get("bytes") == 62472 and
+        "runtime_identity_04_84_00": runtime_id == IDENTITY.encode(),
+        "npd_el1_hook14_captured_8": (
+            npd_el1_obs.get("magic") == "0x5344504E" and
+            npd_el1_obs.get("state_after_h14") == 1 and
+            npd_el1_obs.get("n_frames_after_h14") == 8 and
+            npd_el1_obs.get("total_h14_hits", 0) >= 8),
+        "npd_cpu1_flushed_reset": (
+            npd_el1_obs.get("file_idx_after_flush", 0) >= 1 and
+            npd_el1_obs.get("state_after_flush") == 0 and
+            npd_el1_obs.get("n_frames_after_flush") == 0),
+        "npd_card_file_exact_74824": (
+            npd_files == ["Z8NPD00.BIN"] and
+            npd_parsed.get("bytes") == 74824 and
             npd_parsed.get("rc") == 0),
         "hook14_npd_site_bl": (
             int.from_bytes(hook_words["0x40e2c1a4"], "little") >> 26) == 0x25,
@@ -2238,9 +2229,9 @@ def main() -> int:
     failed = [k for k, v in checks.items() if not v]
     status = "PASS" if not failed else "FAIL"
     report = {
-        "schema": "z8-probe-0512-npd-clean-rescue-partC/v1",
+        "schema": "z8-probe-0484-npd-cap-partC/v1",
         "status": status,
-        "stage": "REL0512_NPD_CLEAN_RESCUE",
+        "stage": "REL0484_NPD_CAP",
         "part": "C",
         "npd_el1": npd_el1_obs,
         "npd_card_parsed": npd_parsed,
