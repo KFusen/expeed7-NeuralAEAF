@@ -69,22 +69,6 @@ void z8p_rev_brake_hook(z8p_servo_out_arg_t *arg)
     if (op == 3u) z8p_ppl_count(Z8P_PPLC_H9OP3);
     if (op != 2u && op != 3u && op != 4u) {
         /* HOLD frame: never let a stale Hook #4 flag leak into a later frame. */
-#if Z8P_NP2K_ENABLED && !defined(Z8P_REV_STANDALONE_TEST)
-        {
-            z8p_np2k_ipu_probe_t *ipp = z8p_np2k_ipu_probe();
-            if (ipp != 0) {
-                ipp->h9_drive_op = op;
-                ipp->h9_tgt_pos = arg->cmd[1];
-#ifndef Z8_PROBE_HOST_TEST
-                ipp->h9_cur_pos = *(volatile int32_t *)(uintptr_t)0xA037D1F20ull;
-#else
-                ipp->h9_cur_pos = RB_POS();
-#endif
-                ipp->h9_cur_ms = RB_CUR_MS;
-                ipp->h9_seq++;
-            }
-        }
-#endif
         c->r16.static_af_damped_flag = 0u;
         return;
     }
@@ -92,18 +76,6 @@ void z8p_rev_brake_hook(z8p_servo_out_arg_t *arg)
     cur_ms = RB_CUR_MS;
     cur_pos = RB_POS();
     target_pos = arg->cmd[1];
-#if Z8P_NP2K_ENABLED && !defined(Z8P_REV_STANDALONE_TEST)
-    {
-        z8p_np2k_ipu_probe_t *ip = z8p_np2k_ipu_probe();
-        if (ip != 0) {
-            ip->h9_cur_pos = cur_pos;
-            ip->h9_tgt_pos = target_pos;
-            ip->h9_drive_op = op;
-            ip->h9_cur_ms = cur_ms;
-            ip->h9_seq++;
-        }
-    }
-#endif
     delta = (int64_t)target_pos - (int64_t)cur_pos;
     if (delta == 0) {
         c->r16.static_af_damped_flag = 0u;

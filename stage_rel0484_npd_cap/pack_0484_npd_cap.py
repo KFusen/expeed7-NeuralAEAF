@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack Nikon Z8 04.84.00 `C 4.84` NPD-Cap dual-skeleton firmware.
+"""Pack Nikon Z8 05.24.00 `C 5.24` NPD-Cap dual-skeleton firmware.
 
 Base: the real-Z8-proven `dist-probe-0464-np2k/Z_8_0464.bin` (99,051,117 B).
 The packer is fully pluggable: it validates and embeds two qdata skeletons,
@@ -22,7 +22,7 @@ Windows and WSL invocation are both supported:
     python selftrain/rel_0484_npd_cap/stage_rel0484_npd_cap/pack_0484_npd_cap.py
     python3 .../pack_0484_npd_cap.py --people-qdata /mnt/e/.../people_skeleton_0x1f.bin
 
-Default output: ../../dist-probe-0484-npd-cap/Z_8_0484.bin
+Default output: ../../dist-probe-0524-npd-cap-v2/Z_8_0524.bin
 """
 from __future__ import annotations
 
@@ -54,8 +54,8 @@ import qdata_codec as qc  # noqa: E402
 # ---------------------------------------------------------------------------
 BASE_PACKAGE = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 BASE_EG_NAME = "eg2070_046400.bi"
-DEFAULT_OUT = ROOT / "dist-probe-0484-npd-cap"
-OUT_NAME = "Z_8_0484.bin"
+DEFAULT_OUT = ROOT / "dist-probe-0524-npd-cap-v2"
+OUT_NAME = "Z_8_0524.bin"
 
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
@@ -83,12 +83,12 @@ PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
 TRAILER_ID_OFF = EG_LEN - 11
 
-IDENTITY = "04.84.00"
+IDENTITY = "05.24.00"
 BASE_IDENTITY = "04.64.00"
-PUBLIC = "04.84"
+PUBLIC = "05.24"
 BASE_PUBLIC = "04.64"
-EG_NAME = "eg2070_048400.bi"
-TEMP_EG_NAME = "eg2070_0484r0.bi"
+EG_NAME = "eg2070_052400.bi"
+TEMP_EG_NAME = "eg2070_0524r0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
 
 PEOPLE_OFF = 0x1CAF7E0
@@ -918,7 +918,7 @@ Both blobs pass `qdata_codec.parse_qdata`: exact size, conv count, zero pad
 errors, and metadata/block_desc byte-identical to the stock `qdata_animal.bin` /
 `qdata_vehicle.bin`.
 
-## 04.84 NPD-cap contract
+## 05.24 NPD-cap contract
 
 - **100% C 4.83 real-time behavior**: every AF / tracking / `0x1F` People /
   `0x20` Bird / `UPIN` / `H1` / `H2` / `H3` / Hook #13 / `FUS1` /
@@ -1023,7 +1023,7 @@ internal checksum. Only the verified `.data.external` tables were patched:
 python selftrain/rel_0484_npd_cap/stage_rel0484_npd_cap/pack_0484_npd_cap.py \\
   --people-qdata E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f.bin \\
   --bird-qdata E:\\z8_skeleton_train\\exports\\bird_skeleton_0x20.bin \\
-  --out-dir ../../dist-probe-0484-npd-cap
+  --out-dir ../../dist-probe-0524-npd-cap-v2
 ```
 """
     (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
