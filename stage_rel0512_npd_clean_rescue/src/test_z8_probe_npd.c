@@ -2099,6 +2099,39 @@ static void test_clean_rescue_d1(void)
               rs32(rec, Z8P_NPD_FR_LENS_POS), rs32(rec, Z8P_NPD_FR_LENS_TGT));
     }
 
+    /* 10h: Hook #9 real encoder pos / target / drive_op supersede the VA. */
+    {
+        uint8_t *img = z8p_npd_staging();
+        const uint8_t *rec;
+        z8p_np2k_ipu_probe_t *ipp;
+        uint32_t fl;
+        mock_reset(24000000ull);
+        mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+        mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+        w32(g_lens, 0u, 12345u);
+        w32(g_lens, 4u, 12500u);
+        ipp = z8p_np2k_ipu_probe();
+        CHECK(ipp != NULL, "05.16 H9 ipu probe unavailable");
+        if (ipp != NULL) {
+            ipp->h9_cur_pos = -4120;
+            ipp->h9_tgt_pos = -3850;
+            ipp->h9_drive_op = 3u;
+            ipp->h9_seq = 1u;
+            z8p_test_cv = 2000000000ull;
+            z8p_npd_on_grid_done(NPD_CTX_VA_T);
+            rec = ring_slot_ptr(img, 0u);
+            fl = r32(rec, Z8P_NPD_FR_FLAGS);
+            CHECK(rs32(rec, Z8P_NPD_FR_LENS_POS) == -4120 &&
+                  rs32(rec, Z8P_NPD_FR_LENS_TGT) == -3850 &&
+                  ((fl >> Z8P_NPD_FR_FLAG_OP_SHIFT) & 0xFu) == 3u &&
+                  (fl & Z8P_NPD_FR_FLAG_STEP_MOVE) != 0u,
+                  "05.16 H9 pos=%d tgt=%d flags=0x%x",
+                  rs32(rec, Z8P_NPD_FR_LENS_POS),
+                  rs32(rec, Z8P_NPD_FR_LENS_TGT), fl);
+            ipp->h9_seq = 0u;
+        }
+    }
+
     printf("NPD 05.12 clean 1.0x optical truth & D==1 full-speed rescue PASS\n");
     printf("NPD 05.15 anti-bokeh consensus & flip-veto & v6 step-resp PASS\n");
 }

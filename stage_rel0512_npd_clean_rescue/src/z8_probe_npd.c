@@ -1724,6 +1724,7 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
     int32_t lens_pos = Z8P_NPD_FR_INVALID_LENS;
     int32_t lens_tgt = Z8P_NPD_FR_INVALID_LENS;
     int lens_ok = 0;
+    uint32_t h9_seq_now = 0u, h9_op_now = 0u;
 
     if (st == 0 || ws == 0) return;
     if (st->magic != Z8P_NPD_STATE_MAGIC) return;
@@ -1809,7 +1810,14 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
 
     {
         uint32_t lp_u = 0u, lt_u = 0u;
-        if (npd_ld32(Z8P_NPD_LENS_POS_VA, &lp_u) != 0 &&
+        const z8p_np2k_ipu_probe_t *ip = z8p_np2k_ipu_probe();
+        if (ip != 0 && ip->h9_seq != 0u) {
+            lens_pos = ip->h9_cur_pos;
+            lens_tgt = ip->h9_tgt_pos;
+            lens_ok = 1;
+            h9_seq_now = ip->h9_seq;
+            h9_op_now = ip->h9_drive_op & 0x0Fu;
+        } else if (npd_ld32(Z8P_NPD_LENS_POS_VA, &lp_u) != 0 &&
             npd_ld32(Z8P_NPD_LENS_TGT_VA, &lt_u) != 0) {
             lens_pos = (int32_t)lp_u;
             lens_tgt = (int32_t)lt_u;
@@ -1849,7 +1857,16 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
         npd_active_writeback(ctx_va, ws, aux, &ci, lobs.prof, n_win, &fs);
 #endif
         if (shoot_mode >= 0x20Du) fs.flags |= Z8P_NPD_FR_FLAG_H20_BURST;
-        if (lens_ok != 0 && shoot_mode != 0x200u &&
+        if (h9_seq_now != 0u) {
+            fs.flags |= (h9_op_now << Z8P_NPD_FR_FLAG_OP_SHIFT);
+            if (shoot_mode != 0x200u &&
+                (h9_seq_now != st->last_h9_seq ||
+                 (st->have_last_lens_pos != 0u &&
+                  (lens_pos != st->last_lens_pos ||
+                   lens_tgt != st->last_lens_tgt)))) {
+                fs.flags |= Z8P_NPD_FR_FLAG_STEP_MOVE;
+            }
+        } else if (lens_ok != 0 && shoot_mode != 0x200u &&
             st->have_last_lens_pos != 0u &&
             (lens_pos != st->last_lens_pos ||
              lens_tgt != st->last_lens_tgt)) {
@@ -1873,6 +1890,7 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
         st->last_lens_tgt = lens_tgt;
         st->have_last_lens_pos = 1u;
     }
+    if (h9_seq_now != 0u) st->last_h9_seq = h9_seq_now;
 
     /* Ring append: >=100 ms pacing or immediately on bimodal/red-box/H20. */
     if (did_infer != 0) {

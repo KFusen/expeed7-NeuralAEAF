@@ -218,6 +218,8 @@
 #define Z8P_NPD_FR_FLAG_LL_BRAKE         0x40u
 #define Z8P_NPD_FR_FLAG_LL_DAMP          0x80u
 #define Z8P_NPD_FR_FLAG_STEP_MOVE        0x0100u
+#define Z8P_NPD_FR_FLAG_OP_SHIFT         12u /* bits[15:12] = Hook #9 drive_op */
+#define Z8P_NPD_FR_FLAG_OP_MASK          0xF000u
 
 /* 8 B per-window tuple offsets. */
 #define Z8P_NPD_WT_MODE_D                0u /* u8 (mode<<4)|(state_D&0xF) */
@@ -356,6 +358,7 @@ typedef struct z8p_npd_shadow_state {
     int32_t  last_lens_pos;
     int32_t  last_lens_tgt;
     uint32_t have_last_lens_pos;
+    uint32_t last_h9_seq;
 } z8p_npd_shadow_state_t;
 
 _Static_assert(sizeof(z8p_npd_shadow_state_t) <= 1024u,

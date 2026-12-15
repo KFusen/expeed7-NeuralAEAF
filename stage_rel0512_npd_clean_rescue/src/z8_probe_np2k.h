@@ -449,6 +449,11 @@ typedef struct z8p_np2k_ipu_probe {
     uint32_t h1_stock_1f_hits;   /* H1 frames where stock mask already had bit 0x10 */
     uint32_t h1_stock_20_hits;   /* H1 frames where stock mask already had bit 0x04 */
     uint32_t h1_stock_np2k_mask; /* mode_2c94 bitmask where stock mask had 0x14 != 0 */
+    int32_t  h9_cur_pos;         /* real RB_POS() (0x40DB3F90) from Hook #9 */
+    int32_t  h9_tgt_pos;         /* real arg->cmd[1] target from Hook #9    */
+    uint32_t h9_drive_op;        /* *arg->drive_op (2/3/4 drive, else hold) */
+    uint32_t h9_cur_ms;          /* RB_CUR_MS at last Hook #9 sample        */
+    uint32_t h9_seq;             /* monotonic Hook #9 motor-sample counter  */
 } z8p_np2k_ipu_probe_t;
 
 _Static_assert(sizeof(z8p_np2k_ipu_probe_t) <= Z8P_NP2K_IPU_PROBE_BYTES,
