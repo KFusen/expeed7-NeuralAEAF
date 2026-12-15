@@ -991,13 +991,13 @@ static void test_bimodal(void)
           st->bimodal_windows, st->bimodal_nn_tighter_spread);
     rec = ring_slot_ptr(img, 0u);
     CHECK((r32(rec, Z8P_NPD_FR_FLAGS) & Z8P_NPD_FR_FLAG_BIMODAL) != 0u &&
-          rs32(rec, Z8P_NPD_FR_NIKON_SPREAD) == 2000 &&
-          rs32(rec, Z8P_NPD_FR_NN_SPREAD) == 0 &&
+          r16(rec, Z8P_NPD_FR_NIKON_SPREAD) == 2000u &&
+          r16(rec, Z8P_NPD_FR_NN_SPREAD) == 0u &&
           rs32(rec, Z8P_NPD_FR_NIKON_MED) == 1000 &&
           rs32(rec, Z8P_NPD_FR_NN_MED) == nd,
-          "bimodal rec flags=%08x spreads=%d/%d med=%d/%d",
-          r32(rec, Z8P_NPD_FR_FLAGS), rs32(rec, Z8P_NPD_FR_NIKON_SPREAD),
-          rs32(rec, Z8P_NPD_FR_NN_SPREAD), rs32(rec, Z8P_NPD_FR_NIKON_MED),
+          "bimodal rec flags=%08x spreads=%u/%u med=%d/%d",
+          r32(rec, Z8P_NPD_FR_FLAGS), (unsigned)r16(rec, Z8P_NPD_FR_NIKON_SPREAD),
+          (unsigned)r16(rec, Z8P_NPD_FR_NN_SPREAD), rs32(rec, Z8P_NPD_FR_NIKON_MED),
           rs32(rec, Z8P_NPD_FR_NN_MED));
     printf("NPD shadow bimodal detection PASS\n");
 }
@@ -2003,7 +2003,104 @@ static void test_clean_rescue_d1(void)
               r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g3));
     }
 
+    /* 10e: 05.15.00 Anti-bokeh opposing-sign chaos frame MUST be vetoed
+     * (4 wins shifted +12 lag + 4 wins shifted -12 lag -> 0 red-box writeback). */
+    {
+        int32_t pos_L[65], pos_R[65], neg_L[65], neg_R[65];
+        for (i = 0u; i < 65u; i++) {
+            int32_t ip = (int32_t)i - 12;
+            int32_t in = (int32_t)i + 12;
+            if (ip < 0) ip = 0;
+            if (ip > 64) ip = 64;
+            if (in < 0) in = 0;
+            if (in > 64) in = 64;
+            pos_L[i] = g_good_L[ip];
+            pos_R[64u - i] = g_good_R[64 - ip];
+            neg_L[i] = g_good_L[in];
+            neg_R[64u - i] = g_good_R[64 - in];
+        }
+        mock_reset(24000000ull);
+        mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+        mock_setup_layout(NULL, NULL, 0x3E700, 3u);
+        for (i = 0u; i < 4u; i++) {
+            set_rec_curve(g_layout_k[i], pos_L, pos_R);
+            set_rec_curve(g_layout_k[4u + i], neg_L, neg_R);
+        }
+        for (i = 0u; i < 16u; i++) {
+            uint32_t gr = (g_cell_row[i] + 3u) * 29u + g_cell_col[i];
+            w32(rec_at(g_layout_k[i]), 0x004u, 0u);
+            w32(rec_at(g_layout_k[i]), 0x028u, 0u);
+            w16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * gr, 3u);
+            mock_grid_e(gr, 0x000Fu);
+        }
+        st = z8p_npd_state();
+        z8p_npd_on_grid_done(NPD_CTX_VA_T);
+        {
+            uint32_t g0 = (g_cell_row[0] + 3u) * 29u + g_cell_col[0];
+            CHECK(st->active_redbox_frames == 0u &&
+                  st->active_tierbc_redbox_frames == 0u &&
+                  r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0) == 3u,
+                  "05.15 bokeh opposing-sign frame not vetoed rb=%u tbc=%u D0=%u",
+                  st->active_redbox_frames, st->active_tierbc_redbox_frames,
+                  r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0));
+        }
+    }
+
+    /* 10f: 05.15.00 Temporal 80 ms sign-flip veto: frame 1 flipping sign is
+     * held off, frame 2 (8 ms later, same sign) rescues immediately to D==1. */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+    mock_setup_layout(NULL, NULL, 0x3E700, 3u);
+    set_rec_curve(g_layout_k[0], g_good_L, g_good_R);
+    set_rec_curve(g_layout_k[1], g_good_L, g_good_R);
+    set_rec_curve(g_layout_k[2], g_good_L, g_good_R);
+    for (i = 0u; i < 16u; i++) {
+        uint32_t gr = (g_cell_row[i] + 3u) * 29u + g_cell_col[i];
+        w32(rec_at(g_layout_k[i]), 0x004u, 0u);
+        w32(rec_at(g_layout_k[i]), 0x028u, 0u);
+        w16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * gr, 3u);
+        mock_grid_e(gr, 0x000Fu);
+    }
+    st = z8p_npd_state();
+    z8p_test_cv = 2000000000ull;
+    st->ll_have_prev = 1u;
+    st->ll_prev_ts = z8p_test_cv - 200000ull;
+    st->ll_prev_med_q8 = (cal_d >= 0) ? -2048 : 2048;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->active_redbox_frames == 0u,
+          "05.15 sign-flip frame 1 must be vetoed rb=%u",
+          st->active_redbox_frames);
+    z8p_test_cv += 200000ull;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    {
+        uint32_t g0 = (g_cell_row[0] + 3u) * 29u + g_cell_col[0];
+        CHECK(st->active_redbox_frames == 1u &&
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0) == 1u,
+              "05.15 same-sign frame 2 must rescue rb=%u D0=%u",
+              st->active_redbox_frames,
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0));
+    }
+
+    /* 10g: 05.15.00 NSH1 v6 120 Hz black-box lens_pos / lens_tgt recording */
+    {
+        uint8_t *img = z8p_npd_staging();
+        const uint8_t *rec;
+        mock_reset(24000000ull);
+        mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+        mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+        w32(g_lens, 0u, 12345u);
+        w32(g_lens, 4u, 12500u);
+        z8p_test_cv = 2000000000ull;
+        z8p_npd_on_grid_done(NPD_CTX_VA_T);
+        rec = ring_slot_ptr(img, 0u);
+        CHECK(rs32(rec, Z8P_NPD_FR_LENS_POS) == 12345 &&
+              rs32(rec, Z8P_NPD_FR_LENS_TGT) == 12500,
+              "05.15 NSH1 v6 lens pos/tgt mismatch pos=%d tgt=%d",
+              rs32(rec, Z8P_NPD_FR_LENS_POS), rs32(rec, Z8P_NPD_FR_LENS_TGT));
+    }
+
     printf("NPD 05.12 clean 1.0x optical truth & D==1 full-speed rescue PASS\n");
+    printf("NPD 05.15 anti-bokeh consensus & flip-veto & v6 step-resp PASS\n");
 }
 
 int main(int argc, char **argv)

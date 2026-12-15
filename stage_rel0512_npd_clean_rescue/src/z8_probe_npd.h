@@ -66,7 +66,7 @@
 #define Z8P_NPD_SHADOW_MAGIC             0x3148534Eu /* "NSH1" */
 #define Z8P_NPD_SHADOW_END_MAGIC         0x35444E45u /* "END5" */
 #define Z8P_NPD_SHADOW_FRAME_MAGIC       0x35384853u /* "SH85" */
-#define Z8P_NPD_SHADOW_VERSION           5u
+#define Z8P_NPD_SHADOW_VERSION           6u
 
 /* Private 80 KiB RW window offsets. */
 #define Z8P_NPD_WS_OFF                   0x00000u
@@ -189,8 +189,9 @@
 #define Z8P_NPD_FR_MAGIC                 0x00u
 #define Z8P_NPD_FR_SEQ                   0x04u
 #define Z8P_NPD_FR_TS                    0x08u
-#define Z8P_NPD_FR_INFER_US              0x10u
-#define Z8P_NPD_FR_HOOK_US               0x14u
+#define Z8P_NPD_FR_INFER_US              0x10u /* u16 clamped 0..65535 */
+#define Z8P_NPD_FR_HOOK_US               0x12u /* u16 clamped 0..65535 */
+#define Z8P_NPD_FR_LENS_POS              0x14u /* s32 live 0xA037D963C */
 #define Z8P_NPD_FR_AF_PERIOD_US          0x18u
 #define Z8P_NPD_FR_SHOOT_MODE            0x1Cu
 #define Z8P_NPD_FR_AF_SUBJ_MODE          0x1Eu
@@ -202,8 +203,10 @@
 #define Z8P_NPD_FR_N_GATED_EMPTY         0x29u
 #define Z8P_NPD_FR_NIKON_MED             0x2Cu
 #define Z8P_NPD_FR_NN_MED                0x30u
-#define Z8P_NPD_FR_NIKON_SPREAD          0x34u
-#define Z8P_NPD_FR_NN_SPREAD             0x38u
+#define Z8P_NPD_FR_NIKON_SPREAD          0x34u /* u16 clamped 0..65535 */
+#define Z8P_NPD_FR_NN_SPREAD             0x36u /* u16 clamped 0..65535 */
+#define Z8P_NPD_FR_LENS_TGT              0x38u /* s32 live 0xA037D9640 */
+#define Z8P_NPD_FR_INVALID_LENS          0x7FFFFFFF
 #define Z8P_NPD_FR_FLAGS                 0x3Cu
 
 #define Z8P_NPD_FR_FLAG_BIMODAL          0x01u
@@ -214,6 +217,7 @@
 #define Z8P_NPD_FR_FLAG_LL_LEAD          0x20u
 #define Z8P_NPD_FR_FLAG_LL_BRAKE         0x40u
 #define Z8P_NPD_FR_FLAG_LL_DAMP          0x80u
+#define Z8P_NPD_FR_FLAG_STEP_MOVE        0x0100u
 
 /* 8 B per-window tuple offsets. */
 #define Z8P_NPD_WT_MODE_D                0u /* u8 (mode<<4)|(state_D&0xF) */
@@ -349,6 +353,9 @@ typedef struct z8p_npd_shadow_state {
     uint32_t ll_brake_frames;
     uint32_t ll_damp_frames;
     uint32_t active_tierbc_redbox_frames;
+    int32_t  last_lens_pos;
+    int32_t  last_lens_tgt;
+    uint32_t have_last_lens_pos;
 } z8p_npd_shadow_state_t;
 
 _Static_assert(sizeof(z8p_npd_shadow_state_t) <= 1024u,
