@@ -2200,10 +2200,12 @@ static void test_clean_rescue_d1(void)
         uint32_t k;
         static const struct {
             uint32_t prof; uint32_t op_in; int32_t vel; int32_t def;
-        } sc[5] = {
+        } sc[7] = {
             { 0u, 3u, -604, 422 },
             { 2u, 3u, -604, 422 },
             { 2u, 3u, 870, 545 },
+            { 2u, 3u, 800, 1536 },
+            { 2u, 3u, 800, 1536 },
             { 2u, 3u, 800, 3840 },
             { 2u, 4u, 0, 545 },
         };
@@ -2211,9 +2213,19 @@ static void test_clean_rescue_d1(void)
         st = z8p_npd_state();
         CHECK(st != NULL && st->magic == Z8P_NPD_STATE_MAGIC, "10k state");
         g_mock_servo_en = 1;
-        for (k = 0u; k < 5u; k++) {
+        for (k = 0u; k < 7u; k++) {
             uint32_t i;
             z8p_test_cv = 2000000000ull;
+            st->op3_rev_ts = 0ull;
+            st->op3_last_dir_ts = 0ull;
+            st->op3_last_dir = 0;
+            if (k == 3u) {
+                st->op3_last_dir = 1;
+                st->op3_last_dir_ts = z8p_test_cv - 200000ull;
+            } else if (k == 4u) {
+                st->op3_last_dir = -1;
+                st->op3_last_dir_ts = z8p_test_cv - 200000ull;
+            }
             st->lens_profile_id = sc[k].prof;
             st->ll_have_prev = 1u;
             st->ll_prev_ts = z8p_test_cv;
@@ -2225,7 +2237,7 @@ static void test_clean_rescue_d1(void)
             cmd[0] = sc[k].vel;
             cmd[3] = (int32_t)sc[k].op_in;
             cmd[10] = sc[k].vel;
-            if (k == 4u) cmd[1] = 15658;
+            if (k == 6u) cmd[1] = 15658;
             op = sc[k].op_in;
             arg.cmd = cmd;
             arg.drive_op = &op;
@@ -2250,11 +2262,37 @@ static void test_clean_rescue_d1(void)
                       "05.20 s3 damp cmd0=%d op=%u damp=%u", cmd[0], op,
                       st->ll_damp_frames);
             } else if (k == 3u) {
+                CHECK(cmd[0] == 300 && cmd[10] == 300 && op == 3u &&
+                      r32(g_servo, 0u) == 300u &&
+                      st->ll_lead_frames == 1u && st->ll_brake_frames == 0u &&
+                      st->ll_damp_frames == 0u,
+                      "05.21 s3 3/8 lead cmd0=%d op=%u lead=%u", cmd[0], op,
+                      st->ll_lead_frames);
+            } else if (k == 4u) {
+                CHECK(cmd[0] == 0 && cmd[3] == 4 && cmd[10] == 0 && op == 4u &&
+                      st->ll_damp_frames == 1u && st->ll_lead_frames == 0u,
+                      "05.21 s4 rev cooldown cmd0=%d op=%u damp=%u", cmd[0],
+                      op, st->ll_damp_frames);
+                z8p_test_cv += 400ull * 24000ull;
+                st->ll_prev_ts = z8p_test_cv;
+                cmd[0] = 800;
+                cmd[10] = 800;
+                cmd[3] = 3;
+                op = 3u;
+                st->ll_lead_frames = 0u;
+                st->ll_damp_frames = 0u;
+                z8p_servo_op3_guard_hook(&arg);
+                CHECK(cmd[0] == 300 && cmd[10] == 300 && op == 3u &&
+                      r32(g_servo, 0u) == 300u &&
+                      st->ll_lead_frames == 1u && st->ll_damp_frames == 0u,
+                      "05.21 s4b cooldown expired cmd0=%d op=%u lead=%u",
+                      cmd[0], op, st->ll_lead_frames);
+            } else if (k == 5u) {
                 CHECK(cmd[0] == 400 && cmd[10] == 400 && op == 3u &&
                       r32(g_servo, 0u) == 400u &&
                       st->ll_lead_frames == 1u && st->ll_brake_frames == 0u &&
                       st->ll_damp_frames == 0u,
-                      "05.20 s4 lead cmd0=%d op=%u lead=%u", cmd[0], op,
+                      "05.21 s5 far lead cmd0=%d op=%u lead=%u", cmd[0], op,
                       st->ll_lead_frames);
             } else {
                 CHECK(cmd[0] == 0 && cmd[1] == 15658 && cmd[3] == 4 &&

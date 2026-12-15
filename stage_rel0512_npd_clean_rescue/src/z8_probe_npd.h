@@ -367,6 +367,10 @@ typedef struct z8p_npd_shadow_state {
     int32_t  last_lens_tgt;
     uint32_t have_last_lens_pos;
     uint32_t last_h9_seq;
+    uint64_t op3_rev_ts;
+    uint64_t op3_last_dir_ts;
+    int32_t  op3_last_dir;
+    uint32_t op3_pad;
 } z8p_npd_shadow_state_t;
 
 _Static_assert(sizeof(z8p_npd_shadow_state_t) <= 1024u,

@@ -1962,15 +1962,14 @@ void z8p_servo_op3_guard_hook(z8p_servo_out_arg_t *arg)
     uint64_t now, f;
     int32_t vel, def_q8, abs_def_q8;
     int fresh;
+    int in_rev_cooldown;
 
     if (arg == 0 || arg->drive_op == 0 || arg->cmd == 0) return;
-    if (*arg->drive_op != 3u) return;
     st = z8p_npd_state();
     if (st == 0 || st->magic != Z8P_NPD_STATE_MAGIC) return;
     if (st->lens_profile_id != Z8P_NPD_LENS_PROF_VILTROX_135 &&
         st->lens_profile_id != Z8P_NPD_LENS_PROF_3RDPARTY_FAST) return;
 
-    vel = arg->cmd[0];
     now = z8p_read_cv();
     c = z8p_get_control();
     f = (c != 0 && c->cntfrq != 0ull) ? c->cntfrq : 24000000ull;
@@ -1978,6 +1977,22 @@ void z8p_servo_op3_guard_hook(z8p_servo_out_arg_t *arg)
              (now - st->ll_prev_ts) <= npd_ms_ticks(f, 60u));
     def_q8 = fresh ? st->ll_prev_med_q8 : 0;
     abs_def_q8 = (def_q8 < 0) ? -def_q8 : def_q8;
+
+    if (fresh != 0 && abs_def_q8 >= 128) {
+        int32_t cur_dir = (def_q8 > 0) ? 1 : -1;
+        if (st->op3_last_dir != 0 && cur_dir != st->op3_last_dir &&
+            now >= st->op3_last_dir_ts &&
+            (now - st->op3_last_dir_ts) <= npd_ms_ticks(f, 500u)) {
+            st->op3_rev_ts = now;
+        }
+        st->op3_last_dir = cur_dir;
+        st->op3_last_dir_ts = now;
+    }
+    if (*arg->drive_op != 3u) return;
+
+    vel = arg->cmd[0];
+    in_rev_cooldown = (st->op3_rev_ts != 0ull && now >= st->op3_rev_ts &&
+                       (now - st->op3_rev_ts) <= npd_ms_ticks(f, 350u));
 
     if (fresh != 0 && abs_def_q8 >= 128 &&
         ((vel > 0 && def_q8 < 0) || (vel < 0 && def_q8 > 0))) {
@@ -1988,7 +2003,9 @@ void z8p_servo_op3_guard_hook(z8p_servo_out_arg_t *arg)
         npd_st32(Z8P_NPD_SERVO_VEL_VA, 0u);
         npd_st32(Z8P_NPD_SERVO_OP_VA, 4u);
         st->ll_brake_frames++;
-    } else if (fresh != 0 && abs_def_q8 < (12 * 256)) {
+    } else if (fresh != 0 &&
+               (abs_def_q8 < (4 * 256) ||
+                (in_rev_cooldown != 0 && abs_def_q8 < (12 * 256)))) {
         arg->cmd[0] = 0;
         arg->cmd[3] = 4;
         arg->cmd[10] = 0;
@@ -1996,6 +2013,12 @@ void z8p_servo_op3_guard_hook(z8p_servo_out_arg_t *arg)
         npd_st32(Z8P_NPD_SERVO_VEL_VA, 0u);
         npd_st32(Z8P_NPD_SERVO_OP_VA, 4u);
         st->ll_damp_frames++;
+    } else if (fresh != 0 && abs_def_q8 < (12 * 256)) {
+        int32_t v38 = (int32_t)(((int64_t)vel * 3) >> 3);
+        arg->cmd[0] = v38;
+        arg->cmd[10] = v38;
+        npd_st32(Z8P_NPD_SERVO_VEL_VA, (uint32_t)v38);
+        st->ll_lead_frames++;
     } else {
         int32_t vhalf = (int32_t)((int64_t)vel >> 1);
         arg->cmd[0] = vhalf;
