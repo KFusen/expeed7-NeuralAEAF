@@ -31,7 +31,7 @@
 
 ## 概览与版本对比 / Overview & Highlights
 
-本项目完整记录并开源了围绕 **Nikon Z 8（EXPEED 7：4× Cortex-A57 + 专用 NeuPro-S NPU + IPU）** 从官方 `C 3.11` 固件基线出发，自 **`C 4.52`** 起步、历经 **34 个实机验证里程碑** 持续演进至 **`C 5.13` (`05.13.00`)** 的全栈工程成果——涵盖裸机 EL1 C/ARM64 汇编探针源码、EXPEED 7 NeuPro-S `qdata` 编译器、自训双骨架 NPU 与纯整数 INT8 Neural PDAF 训练量化管线、静态与指令级审计套件、真实 RTOS QEMU Part C 验收框架，以及各代遥测解析工具。
+本项目完整记录并开源了围绕 **Nikon Z 8（EXPEED 7：4× Cortex-A57 + 专用 NeuPro-S NPU + IPU）** 从官方 `C 3.11` 固件基线出发，自 **`C 4.52`** 起步、历经 **34 个实机验证** 持续演进至 **`C 5.13` (`05.13.00`)** 的全栈工程成果——涵盖裸机 EL1 C/ARM64 汇编探针源码、EXPEED 7 NeuPro-S `qdata` 编译器、自训双骨架 NPU 与纯整数 INT8 Neural PDAF 训练量化管线、静态与指令级审计套件、真实 RTOS QEMU Part C 验收框架，以及各代遥测解析工具。
 
 This repository documents and open-sources the complete engineering lineage on **Nikon Z 8 (EXPEED 7)** from **`C 4.52`** through **`C 5.13` (`05.13.00`)**, spanning bare-metal AArch64 EL1 hooks, the NeuPro-S NPU `qdata` codec/compiler, self-trained dual-skeleton NPU models, the pure-integer **16-window (`4×4`) Batch-8 ARM64 NEON Neural PDAF** engine, live multi-lens auto-calibration, static/assembly/QEMU verification suites, and telemetry parsers.
 
