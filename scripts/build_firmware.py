@@ -26,7 +26,7 @@ Available profiles:
     c513-silent  Identical to c512 real-time AF & Active Neural PDAF, with
                  ZERO card writes (z8p_card_emit & Z8NPDSHD.BIN compiled out).
     c523         C 5.23: Z8-NPDNet-v3 multi-lens encoder-truth Neural PDAF +
-                 Hook #15 (0x40E0FCA0) 4-zone Viltrox 135/1.8 SSVCM op=3 servo
+                 Hook #15 (0x40E0FCA0) 4-zone Viltrox 135/1.8 HyperVCM op=3 servo
                  guard, 15 hooks, Z8NPDSHD.BIN telemetry (05.23.00).
     c523-silent  Identical to c523 with ZERO card writes (05.23.01).
     c524-cap     C 5.24: read-only NPD1 v2 universal multi-lens live-encoder

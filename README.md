@@ -1,8 +1,8 @@
 # Nikon Z 8 Neural AF & Active Neural PDAF (`C 4.52` → `C 5.24`)
 
-> **基于 Nikon Z 8 EXPEED 7 硬件的双骨架 NeuPro-S NPU 60 Hz 真并行主体识别 + 120 Hz 全主动 16 窗（`4×4`）Batch-8 ARM64 NEON 多镜头神经相位对焦（`Z8-NPDNet-v3`）+ Hook #15 副厂 SSVCM 四区伺服护栏与通用 `NPD1 v2` 编码器真值采集系统**
+> **基于 Nikon Z 8 EXPEED 7 硬件的双骨架 NeuPro-S NPU 60 Hz 真并行主体识别 + 120 Hz 全主动 16 窗（`4×4`）Batch-8 ARM64 NEON 多镜头神经相位对焦（`Z8-NPDNet-v3`）+ Hook #15 副厂 HyperVCM 四区伺服护栏与通用 `NPD1 v2` 编码器真值采集系统**
 >
-> **Hardware-Native Dual-Skeleton NeuPro-S NPU (60 Hz Parallel) + Full Active 16-Window (`4×4`) Batch-8 ARM64 NEON Multi-Lens Encoder-Truth Neural PDAF (`Z8-NPDNet-v3`, 120 Hz) + Hook #15 SSVCM 4-Zone Servo Guard & Universal `NPD1 v2` Capture for Nikon Z 8 (EXPEED 7)**
+> **Hardware-Native Dual-Skeleton NeuPro-S NPU (60 Hz Parallel) + Full Active 16-Window (`4×4`) Batch-8 ARM64 NEON Multi-Lens Encoder-Truth Neural PDAF (`Z8-NPDNet-v3`, 120 Hz) + Hook #15 HyperVCM 4-Zone Servo Guard & Universal `NPD1 v2` Capture for Nikon Z 8 (EXPEED 7)**
 
 [![Target](https://img.shields.io/badge/Target-Nikon%20Z%208%20(EXPEED%207)-FFCC00?style=flat-square&logoColor=black)](#)
 [![Lineage](https://img.shields.io/badge/Lineage-C%204.52%20%E2%86%92%20C%205.24-0078D4?style=flat-square)](#从-c-452-到-c-524-逐版本完整演进--complete-chronological-changelog)
@@ -22,7 +22,7 @@
   - [阶段二：`C 4.66` → `C 4.76`（硬件 NeuPro-S NPU 编译器、双骨架 60 Hz 真并行与零 CPU 视觉负载）](#阶段二c-466--c-476硬件-neupro-s-npu-编译器双骨架-60-hz-真并行与零-cpu-视觉负载)
   - [阶段三：`C 4.77` → `C 4.83`（H20 20fps 高压连拍自稳态、清障去阻尼与纯 NPU 静默日常版）](#阶段三c-477--c-483h20-20fps-高压连拍自稳态清障去阻尼与纯-npu-静默日常版)
   - [阶段四：`C 4.84` → `C 5.13`（16 窗 Batch-8 NEON Neural PDAF、多镜头自动标定与 `D == 1` 全速红框救援）](#阶段四c-484--c-51316-窗-batch-8-neon-neural-pdaf多镜头自动标定与-d--1-全速红框救援)
-  - [阶段五：`C 5.14` → `C 5.24`（Hook #15 副厂 SSVCM 四区伺服护栏、`NPD1 v2` 物理编码器真值采集与 `Z8-NPDNet-v3`）](#阶段五c-514--c-524hook-15-副厂-ssvcm-四区伺服护栏npd1-v2-物理编码器真值采集与-z8-npdnet-v3)
+  - [阶段五：`C 5.14` → `C 5.24`（Hook #15 副厂 HyperVCM 四区伺服护栏、`NPD1 v2` 物理编码器真值采集与 `Z8-NPDNet-v3`）](#阶段五c-514--c-524hook-15-副厂-hypervcm-四区伺服护栏npd1-v2-物理编码器真值采集与-z8-npdnet-v3)
 - [核心技术专题深度解析 / Key Engineering Deep Dives](#核心技术专题深度解析--key-engineering-deep-dives)
 - [实机测试基准数据 / Real Z 8 Hardware Benchmarks](#实机测试基准数据--real-z-8-hardware-benchmarks)
 - [仓库目录结构 / Repository Layout](#仓库目录结构--repository-layout)
@@ -32,9 +32,9 @@
 
 ## 概览与版本对比 / Overview & Highlights
 
-本项目完整记录并开源了围绕 **Nikon Z 8（EXPEED 7：4× Cortex-A57 + 专用 NeuPro-S NPU + IPU）** 从官方 `C 3.11` 固件基线出发，自 **`C 4.52`** 起步、历经 **45 个实机验证** 持续演进至 **`C 5.24` (`05.24.00`)** 的全栈工程成果——涵盖裸机 EL1 C/ARM64 汇编探针源码、EXPEED 7 NeuPro-S `qdata` 编译器、自训双骨架 NPU 与纯整数 INT8 多镜头编码器真值 Neural PDAF（`Z8-NPDNet-v3`）训练量化管线、Hook #15 副厂 SSVCM 马达伺服护栏、静态与指令级审计套件、真实 RTOS QEMU Part C 验收框架，以及各代遥测/波形解析工具。
+本项目完整记录并开源了围绕 **Nikon Z 8（EXPEED 7：4× Cortex-A57 + 专用 NeuPro-S NPU + IPU）** 从官方 `C 3.11` 固件基线出发，自 **`C 4.52`** 起步、历经 **45 个实机验证** 持续演进至 **`C 5.24` (`05.24.00`)** 的全栈工程成果——涵盖裸机 EL1 C/ARM64 汇编探针源码、EXPEED 7 NeuPro-S `qdata` 编译器、自训双骨架 NPU 与纯整数 INT8 多镜头编码器真值 Neural PDAF（`Z8-NPDNet-v3`）训练量化管线、Hook #15 副厂 HyperVCM 马达伺服护栏、静态与指令级审计套件、真实 RTOS QEMU Part C 验收框架，以及各代遥测/波形解析工具。
 
-This repository documents and open-sources the complete engineering lineage on **Nikon Z 8 (EXPEED 7)** from **`C 4.52`** through **`C 5.24` (`05.24.00`)**, spanning bare-metal AArch64 EL1 hooks, the NeuPro-S NPU `qdata` codec/compiler, self-trained dual-skeleton NPU models, the pure-integer **16-window (`4×4`) Batch-8 ARM64 NEON Multi-Lens Encoder-Truth Neural PDAF (`Z8-NPDNet-v3`)** engine, **Hook #15** SSVCM 4-zone servo guard, **universal `NPD1 v2` physical encoder capture**, static/assembly/QEMU verification suites, and telemetry parsers.
+This repository documents and open-sources the complete engineering lineage on **Nikon Z 8 (EXPEED 7)** from **`C 4.52`** through **`C 5.24` (`05.24.00`)**, spanning bare-metal AArch64 EL1 hooks, the NeuPro-S NPU `qdata` codec/compiler, self-trained dual-skeleton NPU models, the pure-integer **16-window (`4×4`) Batch-8 ARM64 NEON Multi-Lens Encoder-Truth Neural PDAF (`Z8-NPDNet-v3`)** engine, **Hook #15** HyperVCM 4-zone servo guard, **universal `NPD1 v2` physical encoder capture**, static/assembly/QEMU verification suites, and telemetry parsers.
 
 ### 关键代际能力对比（Official `C 3.11` vs `C 4.83` vs `C 5.13` vs `C 5.23` vs `C 5.24`）
 
@@ -43,7 +43,7 @@ This repository documents and open-sources the complete engineering lineage on *
 | **主体识别架构** | 原厂 9 大网络 | 原厂 + `0x1F` 人像 + `0x20` 鸟类骨架 **60 Hz NPU 真并行**（`C 5.14` 实证原厂通用识别共存） | 同 `C 4.83` | 同 `C 4.83` | 同 `C 4.83` |
 | **5–7 Hz 呆鸟抽风 / 过冲** | 存在典型 5–7 Hz 微幅拉风箱 | Hook #4 光圈死区（`5.0×F μm`）+ Hook #9 反向制动；人像模式自动旁路 | 同 `C 4.83` | 同 `C 4.83` | 同 `C 4.83` |
 | **相位对焦（PDAF）引擎** | 原厂传统互相关 SAD | 原厂传统互相关 SAD | Hook #14 `Z8-NPDNet-v1`（`0.467 ms` / 120 Hz） | **Hook #14 `Z8-NPDNet-v3` 多镜头编码器真值模型（`1.16 KB` INT8，`max_abs_diff = 0`）** | 100% 只读采集（96 槽 `Z8NPD00..95.BIN` + 实时编码器/光圈） |
-| **副厂 SSVCM 伺服护栏** | 无（唯卓仕 135/1.8 反向幽灵 `op=3` 占比 `75%`） | 无 | 无 | **Hook #15（`0x40E0FCA0`）4 区间前馈 + 350 ms 换向冷却**（仅 `Profile 1`，NIKKOR `Profile 0` `0/0/0` 旁路） | 未启用（纯只读采集） |
+| **副厂 HyperVCM 伺服护栏** | 无（唯卓仕 135/1.8 反向幽灵 `op=3` 占比 `75%`） | 无 | 无 | **Hook #15（`0x40E0FCA0`）4 区间前馈 + 350 ms 换向冷却**（仅 `Profile 1`，NIKKOR `Profile 0` `0/0/0` 旁路） | 未启用（纯只读采集） |
 | **实机光学精度 / 动态追焦** | 唯卓仕动态滞后 `12.09 px` | — | 唯卓仕 `0.206 px` MAE | **NIKKOR 24-70/2.8 S：`0.1924 / 0.2006 px` MAE，`<0.5 px = 95.46%`**；**唯卓仕 135/1.8：`<1.0 px = 99.72%`，`<2.0 px = 99.99%`，动态滞后 `2.88 px`（`-37.3%`），`0` 反向 `op=3`** | 拟合编码器真值中位误差 `0.12–0.36 px` |
 | **重度 `f/1.8` 焦外抗误锁** | 原厂拒判 | — | 192 帧 `0` 误触发 | **远焦 `f/1.8` 虚化硬负样本误锁 `98.9% → 0.2%`（近距 `0.0%`）**；现场 `-30 px` 全红框平稳救回 | — |
 | **Hook 数量 / 128 KiB 主洞占用** | `0` / `0 B` | `13` / `60,807 B`（余 `70,265 B`） | `14` / `85,336 B`（余 `45,736 B`） | **`15` / `92,360 B`（余 `38,712 B`）** | `14` / `65,271 B`（余 `65,801 B`） |
@@ -81,7 +81,7 @@ flowchart LR
         RAW --> NORM --> NEON --> MASK --> LENS --> ACT
     end
 
-    subgraph SERVO["Nikon Z 8 120 Hz AF Servo + Hook #15 SSVCM Guard"]
+    subgraph SERVO["Nikon Z 8 120 Hz AF Servo + Hook #15 HyperVCM Guard"]
         AF["Nikon Main AF Voter (D < 2)\n+ H4 Static Deadband (5.0xF um)\n+ H7/H8 Spatial Vote & Coast\n+ H9 Overshoot Reverse Brake"]
         H15["Hook #15: Servo op=3 Guard (0x40E0FCA0)\nProfile 1 (Viltrox 135/1.8) 4-Zone + 350ms Cooldown\nProfile 0 (NIKKOR) 100% Bypass"]
         AF --> H15
@@ -125,7 +125,7 @@ flowchart LR
 | **12** | H1 Launch | `0x40FEBA20` | `0x00E8BA20` | `682a40b9` / `b` | `z8_probe_h1_trampoline` | `C 4.66` | 在 384×256 YUV420 注册后置位 `0x10`（人像）/`0x04`（鸟类），零 Nikon 函数调用原生拉起硬件 NPU 并行推理 |
 | **13** | S2 Eye | `0x40FEA1E0` | `0x00E8A1E0` | `04f3ff97` / `bl` | `z8_probe_s2_trampoline` | `C 4.74` | Stage-2 精眼协同、`d0_0` 同帧接力、跨帧隔离与极速回锁 |
 | **14** | Neural PDAF | `0x40E2C1A4` | `0x00CCC1A4` | `3005fc97` / `bl` | `z8_probe_npd_trampoline` | `C 4.84` | `4×4` 16 窗原始波形采集（`C 4.84 / 5.22 / 5.24`）→ Shadow（`C 4.85`）→ 120 Hz 全主动 NEON Neural PDAF 写回（`C 5.00..5.23`） |
-| **15** | Servo op=3 Guard | `0x40E0FCA0` | `0x00CAFCA0` | `0efdff97` / `bl` | `z8_probe_servo_op3_trampoline` | `C 5.20` | 拦截 `op=3` 连续速度前馈指令，仅对 `Profile 1`（唯卓仕 135/1.8 SSVCM）启用 4 区间前馈与 350 ms 换向冷却；原厂 NIKKOR `Profile 0` 100% 无损旁路 |
+| **15** | Servo op=3 Guard | `0x40E0FCA0` | `0x00CAFCA0` | `0efdff97` / `bl` | `z8_probe_servo_op3_trampoline` | `C 5.20` | 拦截 `op=3` 连续速度前馈指令，仅对 `Profile 1`（唯卓仕 135/1.8 HyperVCM）启用 4 区间前馈与 350 ms 换向冷却；原厂 NIKKOR `Profile 0` 100% 无损旁路 |
 
 ---
 
@@ -288,7 +288,7 @@ flowchart LR
 
 ---
 
-### 阶段五：`C 5.14` → `C 5.24`（Hook #15 副厂 SSVCM 四区伺服护栏、`NPD1 v2` 物理编码器真值采集与 `Z8-NPDNet-v3`）
+### 阶段五：`C 5.14` → `C 5.24`（Hook #15 副厂 HyperVCM 四区伺服护栏、`NPD1 v2` 物理编码器真值采集与 `Z8-NPDNet-v3`）
 
 #### `C 5.14` (`05.14.00`) — NeuPro-S 原厂通用主体识别共存实证探针（probe `90,184 B`）
 * 针对「替换 NeuPro-S 槽位是否影响原厂人/动物/鸟/车辆/飞机通用识别」的关键疑问，构建专用实机验证探针，在实机上直接证实 EXPEED 7 原厂 9 大主体识别网络与自训 `0x1F` / `0x20` 双骨架槽位**完整共存、零互斥、零退化**。
@@ -297,11 +297,11 @@ flowchart LR
 * 面向 `Profile 1`（唯卓仕 135/1.8）增加反散景红框共识闸门、2 帧同号确认与大光圈近距合焦微死区，进一步收紧近距大光圈单窗虚化抖动。
 
 #### `C 5.16`–`C 5.19` (`05.16.00`–`05.19.00`) — 机身侧黑盒阶跃响应测绘、实时编码器与伺服命令口根因捕猎
-* **`C 5.16`（机身侧黑盒阶跃响应测绘）**：在不解密第三方镜头加密固件的前提下，直接从 Z 8 机身侧对唯卓仕 135/1.8 Lab Z 的 SSVCM 音圈马达做黑盒阶跃响应测绘。
+* **`C 5.16`（机身侧黑盒阶跃响应测绘）**：在不解密第三方镜头加密固件的前提下，直接从 Z 8 机身侧对唯卓仕 135/1.8 Lab Z 的 HyperVCM 音圈马达做黑盒阶跃响应测绘。
 * **`C 5.17`（实时镜头编码器与伺服遥测）**：字节级定位并直读 Z 8 机身实时镜头物理编码器 **`0xA037D1F20`** 与伺服目标位置 **`0xA037DB944`**，首次实现毫秒级闭环跟踪真实镜组位置。
-* **`C 5.18`–`C 5.19`（AF-Service 与伺服命令口 `op=3/4` 根因捕猎）**：完整抓取尼康伺服命令分发路径，**彻底揪出唯卓仕 135/1.8 近距抽搐与过冲的真正元凶**——原厂伺服在近合焦或刚换向时频繁下发与真实相位离焦方向相反的 `op=3` 连续速度前馈指令（实机原厂固件中反向幽灵 `op=3` 占比高达 **`12 / 16 = 75.0%`**，直接引发 SSVCM 马达剧烈符号翻转猛砸）。
+* **`C 5.18`–`C 5.19`（AF-Service 与伺服命令口 `op=3/4` 根因捕猎）**：完整抓取尼康伺服命令分发路径，**彻底揪出唯卓仕 135/1.8 近距抽搐与过冲的真正元凶**——原厂伺服在近合焦或刚换向时频繁下发与真实相位离焦方向相反的 `op=3` 连续速度前馈指令（实机原厂固件中反向幽灵 `op=3` 占比高达 **`12 / 16 = 75.0%`**，直接引发 HyperVCM 马达剧烈符号翻转猛砸）。
 
-#### `C 5.20` (`05.20.00`) — 新增 Hook #15（`0x40E0FCA0`）SSVCM `op=3` 速度护栏（Hooks `14 → 15`，probe `92,200 B`）
+#### `C 5.20` (`05.20.00`) — 新增 Hook #15（`0x40E0FCA0`）HyperVCM `op=3` 速度护栏（Hooks `14 → 15`，probe `92,200 B`）
 * 在伺服指令分发点新增 **Hook #15（`z8_probe_servo_op3_trampoline`，VA `0x40E0FCA0` / EG `0x00CAFCA0`）**，仅在检测到 `Profile 1`（唯卓仕 135/1.8 Lab Z）时介入，拦截与 Neural PDAF 离焦方向相反或临近合焦的危险 `op=3` 速度前馈；**原厂 NIKKOR 镜头（`Profile 0`）100% 旁路不触碰**。
 * **实机对比原厂固件（详见 [docs/benchmarks/c520_vs_stock_135lab_report.md](docs/benchmarks/c520_vs_stock_135lab_report.md)）**：反向幽灵 `op=3` 从 `12/16 (75%)` 彻底清零至 **`0/5 (0%)`**，符号翻转猛砸从 `4` 次降至 **`0` 次**，动态追焦中位误差从 `12.09 px` 骤降至 **`4.59 px`**。
 
