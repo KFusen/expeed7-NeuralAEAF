@@ -218,6 +218,11 @@ int z8p_af_ptr_ok(uint64_t ptr)
  * real Cortex-A53 cores reading cntvct_el0 through different update paths.
  * The firmware build has none of this. */
 int32_t z8p_test_cv_skew_ns[4];
+/* 04.85.00 host-only: programmable synthetic cntvct advance per read.
+ * Defaults to the historical 3,000,000 ticks so every pre-4.85 host suite
+ * sees identical timing; the NPD shadow suite sets it to calibrate its
+ * inference / hook / AF-period latency histograms. */
+uint64_t z8p_test_auto_step = 3000000ull;
 static __thread int z8p_test_cv_skew_slot = -1;
 void z8p_test_set_cv_skew_slot(int slot)
 {
@@ -234,7 +239,9 @@ uint64_t z8p_read_cv(void)
     uint64_t v = __atomic_load_n(&z8p_test_cv, __ATOMIC_RELAXED);
     int slot = z8p_test_cv_skew_slot;
     if (__atomic_load_n(&z8p_test_auto_tick, __ATOMIC_RELAXED)) {
-        __atomic_fetch_add(&z8p_test_cv, 3000000ull, __ATOMIC_RELAXED);
+        uint64_t step = __atomic_load_n(&z8p_test_auto_step, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&z8p_test_cv, step ? step : 3000000ull,
+                           __ATOMIC_RELAXED);
     }
     if (slot >= 0 && slot < 4) {
         int64_t s = __atomic_load_n(&z8p_test_cv_skew_ns[slot],

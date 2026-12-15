@@ -1,7 +1,7 @@
-# v5.22 — rel_0522_npd_cap_v2
+# v5.23 — rel_0523_npdnet_v3
 
-C 5.22: NPD1 v2 raw 16-window live-encoder physical ground-truth capture firmware (96 slots)
+C 5.23: Z8-NPDNet-v3 multi-lens encoder-truth Neural PDAF + Hook #15 4-zone guard
 
-- Source files archived: 77 (strictly 0 firmware .bin / build artifacts)
-- To inspect diff vs another release: `git diff v5.21..v5.22`
+- Source files archived: 84 (strictly 0 firmware .bin / build artifacts)
+- To inspect diff vs another release: `git diff v5.22..v5.23`
 - For standalone one-command build on `main`, see `scripts/build_firmware.py`.
