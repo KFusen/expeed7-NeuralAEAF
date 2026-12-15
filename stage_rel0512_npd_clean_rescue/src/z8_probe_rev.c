@@ -72,7 +72,17 @@ void z8p_rev_brake_hook(z8p_servo_out_arg_t *arg)
 #if Z8P_NP2K_ENABLED && !defined(Z8P_REV_STANDALONE_TEST)
         {
             z8p_np2k_ipu_probe_t *ipp = z8p_np2k_ipu_probe();
-            if (ipp != 0) ipp->h9_drive_op = op;
+            if (ipp != 0) {
+                ipp->h9_drive_op = op;
+                ipp->h9_tgt_pos = arg->cmd[1];
+#ifndef Z8_PROBE_HOST_TEST
+                ipp->h9_cur_pos = *(volatile int32_t *)(uintptr_t)0xA037D1F20ull;
+#else
+                ipp->h9_cur_pos = RB_POS();
+#endif
+                ipp->h9_cur_ms = RB_CUR_MS;
+                ipp->h9_seq++;
+            }
         }
 #endif
         c->r16.static_af_damped_flag = 0u;

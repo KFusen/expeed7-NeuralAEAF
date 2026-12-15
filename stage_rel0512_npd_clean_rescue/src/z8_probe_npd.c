@@ -1810,6 +1810,7 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
 
     {
         uint32_t lp_u = 0u, lt_u = 0u;
+        uint64_t tptr = 0ull;
         const z8p_np2k_ipu_probe_t *ip = z8p_np2k_ipu_probe();
         if (ip != 0 && ip->h9_seq != 0u) {
             lens_pos = ip->h9_cur_pos;
@@ -1817,6 +1818,22 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
             lens_ok = 1;
             h9_seq_now = ip->h9_seq;
             h9_op_now = ip->h9_drive_op & 0x0Fu;
+#ifndef Z8_PROBE_HOST_TEST
+            {
+                uint32_t live_p = 0u;
+                if (npd_ld32(Z8P_NPD_LIVE_POS_VA, &live_p) != 0)
+                    lens_pos = (int32_t)live_p;
+            }
+#endif
+        } else if (npd_ld32(Z8P_NPD_LIVE_POS_VA, &lp_u) != 0) {
+            lens_pos = (int32_t)lp_u;
+            if (npd_ld64(Z8P_NPD_AF_LENS_INFO_VA + Z8P_NPD_AF_TGT_PTR_OFF,
+                         &tptr) != 0 &&
+                npd_ld32(tptr + 0x44ull, &lt_u) != 0)
+                lens_tgt = (int32_t)lt_u;
+            else
+                lens_tgt = lens_pos;
+            lens_ok = 1;
         } else if (npd_ld32(Z8P_NPD_LENS_POS_VA, &lp_u) != 0 &&
             npd_ld32(Z8P_NPD_LENS_TGT_VA, &lt_u) != 0) {
             lens_pos = (int32_t)lp_u;

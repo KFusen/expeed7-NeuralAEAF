@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack Nikon Z8 05.16.00 `C 4.85` NPD-Shadow dual-skeleton firmware.
+"""Pack Nikon Z8 05.17.00 `C 4.85` NPD-Shadow dual-skeleton firmware.
 
 Base: the real-Z8-proven `dist-probe-0464-np2k/Z_8_0464.bin` (99,051,117 B).
 The packer is fully pluggable: it validates and embeds two qdata skeletons,
@@ -22,7 +22,7 @@ Windows and WSL invocation are both supported:
     python selftrain/rel_0485_npd_shadow/stage_rel0512_npd_clean_rescue/pack_0512_npd_clean_rescue.py
     python3 .../pack_0512_npd_clean_rescue.py --people-qdata /mnt/e/.../people_skeleton_0x1f.bin
 
-Default output: ../../dist-probe-0516-real-stepresp/Z_8_0516.bin
+Default output: ../../dist-probe-0517-live-encoder/Z_8_0517.bin
 """
 from __future__ import annotations
 
@@ -54,8 +54,8 @@ import qdata_codec as qc  # noqa: E402
 # ---------------------------------------------------------------------------
 BASE_PACKAGE = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 BASE_EG_NAME = "eg2070_046400.bi"
-DEFAULT_OUT = ROOT / "dist-probe-0516-real-stepresp"
-OUT_NAME = "Z_8_0516.bin"
+DEFAULT_OUT = ROOT / "dist-probe-0517-live-encoder"
+OUT_NAME = "Z_8_0517.bin"
 
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
@@ -83,12 +83,12 @@ PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
 TRAILER_ID_OFF = EG_LEN - 11
 
-IDENTITY = "05.16.00"
+IDENTITY = "05.17.00"
 BASE_IDENTITY = "04.64.00"
-PUBLIC = "05.16"
+PUBLIC = "05.17"
 BASE_PUBLIC = "04.64"
-EG_NAME = "eg2070_051600.bi"
-TEMP_EG_NAME = "eg2070_0516r0.bi"
+EG_NAME = "eg2070_051700.bi"
+TEMP_EG_NAME = "eg2070_0517r0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
 
 PEOPLE_OFF = 0x1CAF7E0
@@ -1066,7 +1066,7 @@ internal checksum. Only the verified `.data.external` tables were patched:
 python selftrain/rel_0485_npd_shadow/stage_rel0512_npd_clean_rescue/pack_0512_npd_clean_rescue.py \\
   --people-qdata E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f.bin \\
   --bird-qdata E:\\z8_skeleton_train\\exports\\bird_skeleton_0x20.bin \\
-  --out-dir ../../dist-probe-0516-real-stepresp
+  --out-dir ../../dist-probe-0517-live-encoder
 ```
 """
     (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")

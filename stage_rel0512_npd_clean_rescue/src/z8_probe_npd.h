@@ -253,6 +253,8 @@
 #define Z8P_NPD_LIN_TBL_VA        0xA037D2FD0ull
 #define Z8P_NPD_LENS_POS_VA       0xA037D963Cull
 #define Z8P_NPD_LENS_TGT_VA       0xA037D9640ull
+#define Z8P_NPD_LIVE_POS_VA       0xA037D1F20ull /* s32 0x40DEE2B4 cached encoder pos */
+#define Z8P_NPD_AF_TGT_PTR_OFF    0x58ull        /* *(u64*)(0xA037DBA50+0x58)+0x44 = tgt */
 #define Z8P_NPD_EXIF_LENS_MAKE_VA  0xA0456AAD8ull
 #define Z8P_NPD_EXIF_LENS_MODEL_VA 0xA0456AADEull
 #define Z8P_NPD_AF_LENS_INFO_VA    0xA037DBA50ull

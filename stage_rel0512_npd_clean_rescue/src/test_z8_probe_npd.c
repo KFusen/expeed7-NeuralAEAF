@@ -2132,6 +2132,29 @@ static void test_clean_rescue_d1(void)
         }
     }
 
+    /* 10i: Z-mount predictive chase op==1 frame is recorded (pos/tgt/op/STEP). */
+    {
+        z8p_np2k_ipu_probe_t *ipp = z8p_np2k_ipu_probe();
+        const uint8_t *rec;
+        uint32_t fl;
+        mock_reset(24000000ull);
+        mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+        mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+        if (ipp != NULL) {
+            ipp->h9_cur_pos = -4000; ipp->h9_tgt_pos = -5000;
+            ipp->h9_drive_op = 1u; ipp->h9_seq = 2u;
+            z8p_test_cv = 2000000000ull;
+            z8p_npd_on_grid_done(NPD_CTX_VA_T);
+            rec = ring_slot_ptr(z8p_npd_staging(), 0u);
+            fl = r32(rec, Z8P_NPD_FR_FLAGS);
+            CHECK(rs32(rec, Z8P_NPD_FR_LENS_TGT) == -5000 &&
+                  ((fl >> Z8P_NPD_FR_FLAG_OP_SHIFT) & 0xFu) == 1u &&
+                  (fl & Z8P_NPD_FR_FLAG_STEP_MOVE) != 0u,
+                  "05.17 op1 tgt=%d flags=0x%x", rs32(rec, Z8P_NPD_FR_LENS_TGT), fl);
+            ipp->h9_seq = 0u;
+        }
+    }
+
     printf("NPD 05.12 clean 1.0x optical truth & D==1 full-speed rescue PASS\n");
     printf("NPD 05.15 anti-bokeh consensus & flip-veto & v6 step-resp PASS\n");
 }
