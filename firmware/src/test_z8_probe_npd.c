@@ -26,6 +26,7 @@
 #include "z8_probe.h"
 #include "z8_probe_np2k.h"
 #include "z8_probe_npd.h"
+#include "z8_probe_rev.h"
 #include "z8_npd_infer.h"
 
 extern uint64_t z8p_test_auto_step;
@@ -166,6 +167,7 @@ void z8p_host_sleep(uint32_t ms)
 #define NPD_AFX9_VA    0xA037DBD00ull
 #define NPD_AFROOT_VA  0xA03751398ull
 #define NPD_ROOTOBJ_VA 0xA03752000ull
+#define NPD_SERVO_VA   0xA037DB940ull
 #define MOCK_CTX_BYTES 0x8C000u
 
 _Alignas(64) static uint8_t g_ctx[MOCK_CTX_BYTES];
@@ -176,6 +178,8 @@ _Alignas(16) static uint8_t g_afx10[128];
 _Alignas(16) static uint8_t g_afx9[16];
 _Alignas(16) static uint8_t g_afroot[8];
 _Alignas(16) static uint8_t g_rootobj[32];
+_Alignas(16) static uint8_t g_servo[32];
+static int g_mock_servo_en;
 static int g_mock_lens_id_en;
 static uint64_t g_block_lo, g_block_hi;
 
@@ -190,6 +194,8 @@ const uint8_t *z8p_test_np2k_map(uint64_t va)
     if (va >= NPD_LENS_VA_T && va < NPD_LENS_VA_T + sizeof(g_lens)) {
         return g_lens + (size_t)(va - NPD_LENS_VA_T);
     }
+    if (g_mock_servo_en && va >= NPD_SERVO_VA && va < NPD_SERVO_VA + sizeof(g_servo))
+        return g_servo + (size_t)(va - NPD_SERVO_VA);
     if (g_mock_lens_id_en) {
         if (va >= NPD_EXIF_VA_T && va < NPD_EXIF_VA_T + sizeof(g_exif_lens))
             return g_exif_lens + (size_t)(va - NPD_EXIF_VA_T);
@@ -378,6 +384,8 @@ static void mock_reset(uint64_t cntfrq)
     memset(g_afroot, 0, sizeof(g_afroot));
     memset(g_rootobj, 0, sizeof(g_rootobj));
     g_mock_lens_id_en = 0;
+    g_mock_servo_en = 0;
+    memset(g_servo, 0, sizeof(g_servo));
     memset(z8p_test_control, 0, sizeof(z8p_test_control));
     memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
     g_block_lo = 0ull;
@@ -991,13 +999,13 @@ static void test_bimodal(void)
           st->bimodal_windows, st->bimodal_nn_tighter_spread);
     rec = ring_slot_ptr(img, 0u);
     CHECK((r32(rec, Z8P_NPD_FR_FLAGS) & Z8P_NPD_FR_FLAG_BIMODAL) != 0u &&
-          rs32(rec, Z8P_NPD_FR_NIKON_SPREAD) == 2000 &&
-          rs32(rec, Z8P_NPD_FR_NN_SPREAD) == 0 &&
+          r16(rec, Z8P_NPD_FR_NIKON_SPREAD) == 2000u &&
+          r16(rec, Z8P_NPD_FR_NN_SPREAD) == 0u &&
           rs32(rec, Z8P_NPD_FR_NIKON_MED) == 1000 &&
           rs32(rec, Z8P_NPD_FR_NN_MED) == nd,
-          "bimodal rec flags=%08x spreads=%d/%d med=%d/%d",
-          r32(rec, Z8P_NPD_FR_FLAGS), rs32(rec, Z8P_NPD_FR_NIKON_SPREAD),
-          rs32(rec, Z8P_NPD_FR_NN_SPREAD), rs32(rec, Z8P_NPD_FR_NIKON_MED),
+          "bimodal rec flags=%08x spreads=%u/%u med=%d/%d",
+          r32(rec, Z8P_NPD_FR_FLAGS), (unsigned)r16(rec, Z8P_NPD_FR_NIKON_SPREAD),
+          (unsigned)r16(rec, Z8P_NPD_FR_NN_SPREAD), rs32(rec, Z8P_NPD_FR_NIKON_MED),
           rs32(rec, Z8P_NPD_FR_NN_MED));
     printf("NPD shadow bimodal detection PASS\n");
 }
@@ -2003,7 +2011,303 @@ static void test_clean_rescue_d1(void)
               r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g3));
     }
 
+    /* 10e: 05.15.00 Anti-bokeh opposing-sign chaos frame MUST be vetoed
+     * (4 wins shifted +12 lag + 4 wins shifted -12 lag -> 0 red-box writeback). */
+    {
+        int32_t pos_L[65], pos_R[65], neg_L[65], neg_R[65];
+        for (i = 0u; i < 65u; i++) {
+            int32_t ip = (int32_t)i - 12;
+            int32_t in = (int32_t)i + 12;
+            if (ip < 0) ip = 0;
+            if (ip > 64) ip = 64;
+            if (in < 0) in = 0;
+            if (in > 64) in = 64;
+            pos_L[i] = g_good_L[ip];
+            pos_R[64u - i] = g_good_R[64 - ip];
+            neg_L[i] = g_good_L[in];
+            neg_R[64u - i] = g_good_R[64 - in];
+        }
+        mock_reset(24000000ull);
+        mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+        mock_setup_layout(NULL, NULL, 0x3E700, 3u);
+        for (i = 0u; i < 4u; i++) {
+            set_rec_curve(g_layout_k[i], pos_L, pos_R);
+            set_rec_curve(g_layout_k[4u + i], neg_L, neg_R);
+        }
+        for (i = 0u; i < 16u; i++) {
+            uint32_t gr = (g_cell_row[i] + 3u) * 29u + g_cell_col[i];
+            w32(rec_at(g_layout_k[i]), 0x004u, 0u);
+            w32(rec_at(g_layout_k[i]), 0x028u, 0u);
+            w16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * gr, 3u);
+            mock_grid_e(gr, 0x000Fu);
+        }
+        st = z8p_npd_state();
+        z8p_npd_on_grid_done(NPD_CTX_VA_T);
+        {
+            uint32_t g0 = (g_cell_row[0] + 3u) * 29u + g_cell_col[0];
+            CHECK(st->active_redbox_frames == 0u &&
+                  st->active_tierbc_redbox_frames == 0u &&
+                  r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0) == 3u,
+                  "05.15 bokeh opposing-sign frame not vetoed rb=%u tbc=%u D0=%u",
+                  st->active_redbox_frames, st->active_tierbc_redbox_frames,
+                  r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0));
+        }
+    }
+
+    /* 10f: 05.15.00 Temporal 80 ms sign-flip veto: frame 1 flipping sign is
+     * held off, frame 2 (8 ms later, same sign) rescues immediately to D==1. */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+    mock_setup_layout(NULL, NULL, 0x3E700, 3u);
+    set_rec_curve(g_layout_k[0], g_good_L, g_good_R);
+    set_rec_curve(g_layout_k[1], g_good_L, g_good_R);
+    set_rec_curve(g_layout_k[2], g_good_L, g_good_R);
+    for (i = 0u; i < 16u; i++) {
+        uint32_t gr = (g_cell_row[i] + 3u) * 29u + g_cell_col[i];
+        w32(rec_at(g_layout_k[i]), 0x004u, 0u);
+        w32(rec_at(g_layout_k[i]), 0x028u, 0u);
+        w16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * gr, 3u);
+        mock_grid_e(gr, 0x000Fu);
+    }
+    st = z8p_npd_state();
+    z8p_test_cv = 2000000000ull;
+    st->ll_have_prev = 1u;
+    st->ll_prev_ts = z8p_test_cv - 200000ull;
+    st->ll_prev_med_q8 = (cal_d >= 0) ? -2048 : 2048;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->active_redbox_frames == 0u,
+          "05.15 sign-flip frame 1 must be vetoed rb=%u",
+          st->active_redbox_frames);
+    z8p_test_cv += 200000ull;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    {
+        uint32_t g0 = (g_cell_row[0] + 3u) * 29u + g_cell_col[0];
+        CHECK(st->active_redbox_frames == 1u &&
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0) == 1u,
+              "05.15 same-sign frame 2 must rescue rb=%u D0=%u",
+              st->active_redbox_frames,
+              r16(g_ctx, Z8P_NPD_CTX_GRID_D + 2u * g0));
+    }
+
+    /* 10g: 05.15.00 NSH1 v6 120 Hz black-box lens_pos / lens_tgt recording */
+    {
+        uint8_t *img = z8p_npd_staging();
+        const uint8_t *rec;
+        mock_reset(24000000ull);
+        mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+        mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+        w32(g_lens, 0u, 12345u);
+        w32(g_lens, 4u, 12500u);
+        z8p_test_cv = 2000000000ull;
+        z8p_npd_on_grid_done(NPD_CTX_VA_T);
+        rec = ring_slot_ptr(img, 0u);
+        CHECK(rs32(rec, Z8P_NPD_FR_LENS_POS) == 12345 &&
+              rs32(rec, Z8P_NPD_FR_LENS_TGT) == 12500,
+              "05.15 NSH1 v6 lens pos/tgt mismatch pos=%d tgt=%d",
+              rs32(rec, Z8P_NPD_FR_LENS_POS), rs32(rec, Z8P_NPD_FR_LENS_TGT));
+    }
+
+    /* 10h: Hook #9 real encoder pos / target / drive_op supersede the VA. */
+    {
+        uint8_t *img = z8p_npd_staging();
+        const uint8_t *rec;
+        z8p_np2k_ipu_probe_t *ipp;
+        uint32_t fl;
+        mock_reset(24000000ull);
+        mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+        mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+        w32(g_lens, 0u, 12345u);
+        w32(g_lens, 4u, 12500u);
+        ipp = z8p_np2k_ipu_probe();
+        CHECK(ipp != NULL, "05.16 H9 ipu probe unavailable");
+        if (ipp != NULL) {
+            ipp->h9_cur_pos = -4120;
+            ipp->h9_tgt_pos = -3850;
+            ipp->h9_drive_op = 3u;
+            ipp->h9_seq = 1u;
+            z8p_test_cv = 2000000000ull;
+            z8p_npd_on_grid_done(NPD_CTX_VA_T);
+            rec = ring_slot_ptr(img, 0u);
+            fl = r32(rec, Z8P_NPD_FR_FLAGS);
+            CHECK(rs32(rec, Z8P_NPD_FR_LENS_POS) == -4120 &&
+                  rs32(rec, Z8P_NPD_FR_LENS_TGT) == -3850 &&
+                  ((fl >> Z8P_NPD_FR_FLAG_OP_SHIFT) & 0xFu) == 3u &&
+                  (fl & Z8P_NPD_FR_FLAG_STEP_MOVE) != 0u,
+                  "05.16 H9 pos=%d tgt=%d flags=0x%x",
+                  rs32(rec, Z8P_NPD_FR_LENS_POS),
+                  rs32(rec, Z8P_NPD_FR_LENS_TGT), fl);
+            ipp->h9_seq = 0u;
+        }
+    }
+
+    /* 10i: Z-mount predictive chase op==1 frame is recorded (pos/tgt/op/STEP). */
+    {
+        z8p_np2k_ipu_probe_t *ipp = z8p_np2k_ipu_probe();
+        const uint8_t *rec;
+        uint32_t fl;
+        mock_reset(24000000ull);
+        mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+        mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+        if (ipp != NULL) {
+            ipp->h9_cur_pos = -4000; ipp->h9_tgt_pos = -5000;
+            ipp->h9_drive_op = 1u; ipp->h9_seq = 2u;
+            z8p_test_cv = 2000000000ull;
+            z8p_npd_on_grid_done(NPD_CTX_VA_T);
+            rec = ring_slot_ptr(z8p_npd_staging(), 0u);
+            fl = r32(rec, Z8P_NPD_FR_FLAGS);
+            CHECK(rs32(rec, Z8P_NPD_FR_LENS_TGT) == -5000 &&
+                  ((fl >> Z8P_NPD_FR_FLAG_OP_SHIFT) & 0xFu) == 1u &&
+                  (fl & Z8P_NPD_FR_FLAG_STEP_MOVE) != 0u,
+                  "05.17 op1 tgt=%d flags=0x%x", rs32(rec, Z8P_NPD_FR_LENS_TGT), fl);
+            ipp->h9_seq = 0u;
+        }
+    }
+
+    /* 10j: AFSVC command cache (type/dir/amt/flag/spd) is recorded read-only. */
+    {
+        z8p_np2k_ipu_probe_t *ipp = z8p_np2k_ipu_probe();
+        const uint8_t *rec;
+        uint32_t fl;
+        mock_reset(24000000ull);
+        mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 1u, 135u);
+        mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+        mock_lens(12345, 12500);
+        if (ipp != NULL) ipp->h9_seq = 0u;
+        g_mock_servo_en = 1;
+        w32(g_servo, 0u, (uint32_t)(-123456));
+        w32(g_servo, 4u, 17420u);
+        w32(g_servo, 12u, 7u);
+        z8p_test_cv = 2000000000ull;
+        z8p_npd_on_grid_done(NPD_CTX_VA_T);
+        rec = ring_slot_ptr(z8p_npd_staging(), 0u);
+        fl = r32(rec, Z8P_NPD_FR_FLAGS);
+        CHECK(rs32(rec, Z8P_NPD_FR_LENS_TGT) == 17420 &&
+              ((fl >> Z8P_NPD_FR_FLAG_OP_SHIFT) & 0xFu) == 7u &&
+              (int32_t)((uint32_t)r16(rec, Z8P_NPD_FR_SERVO_VEL_LO) |
+                        (fl & 0xFFFF0000u)) == -123456,
+              "05.18 SERVO tgt=%d op=%u fl=0x%x",
+              rs32(rec, Z8P_NPD_FR_LENS_TGT),
+              (unsigned)((fl >> Z8P_NPD_FR_FLAG_OP_SHIFT) & 0xFu), fl);
+        g_mock_servo_en = 0;
+    }
+
+    /* 10k: Hook #15 main servo op==3 guard (third-party fast primes only). */
+    {
+        z8p_npd_shadow_state_t *st;
+        z8p_servo_out_arg_t arg;
+        int32_t cmd[16];
+        uint32_t op;
+        uint32_t k;
+        static const struct {
+            uint32_t prof; uint32_t op_in; int32_t vel; int32_t def;
+        } sc[7] = {
+            { 0u, 3u, -604, 422 },
+            { 2u, 3u, -604, 422 },
+            { 2u, 3u, 870, 545 },
+            { 2u, 3u, 800, 1536 },
+            { 2u, 3u, 800, 1536 },
+            { 2u, 3u, 800, 3840 },
+            { 2u, 4u, 0, 545 },
+        };
+        mock_reset(24000000ull);
+        st = z8p_npd_state();
+        CHECK(st != NULL && st->magic == Z8P_NPD_STATE_MAGIC, "10k state");
+        g_mock_servo_en = 1;
+        for (k = 0u; k < 7u; k++) {
+            uint32_t i;
+            z8p_test_cv = 2000000000ull;
+            st->op3_rev_ts = 0ull;
+            st->op3_last_dir_ts = 0ull;
+            st->op3_last_dir = 0;
+            if (k == 3u) {
+                st->op3_last_dir = 1;
+                st->op3_last_dir_ts = z8p_test_cv - 200000ull;
+            } else if (k == 4u) {
+                st->op3_last_dir = -1;
+                st->op3_last_dir_ts = z8p_test_cv - 200000ull;
+            }
+            st->lens_profile_id = sc[k].prof;
+            st->ll_have_prev = 1u;
+            st->ll_prev_ts = z8p_test_cv;
+            st->ll_prev_med_q8 = sc[k].def;
+            st->ll_brake_frames = 0u;
+            st->ll_damp_frames = 0u;
+            st->ll_lead_frames = 0u;
+            for (i = 0u; i < 16u; i++) cmd[i] = 0x7777;
+            cmd[0] = sc[k].vel;
+            cmd[3] = (int32_t)sc[k].op_in;
+            cmd[10] = sc[k].vel;
+            if (k == 6u) cmd[1] = 15658;
+            op = sc[k].op_in;
+            arg.cmd = cmd;
+            arg.drive_op = &op;
+            w32(g_servo, 0u, 0x55555555u);
+            w32(g_servo, 12u, 0x55555555u);
+            z8p_servo_op3_guard_hook(&arg);
+            if (k == 0u) {
+                CHECK(cmd[0] == -604 && op == 3u && st->ll_brake_frames == 0u &&
+                      st->ll_damp_frames == 0u && st->ll_lead_frames == 0u &&
+                      r32(g_servo, 0u) == 0x55555555u,
+                      "05.20 s1 nikkor bypass cmd0=%d op=%u", cmd[0], op);
+            } else if (k == 1u) {
+                CHECK(cmd[0] == 0 && cmd[3] == 4 && cmd[10] == 0 && op == 4u &&
+                      r32(g_servo, 0u) == 0u && r32(g_servo, 12u) == 4u &&
+                      st->ll_brake_frames == 1u && st->ll_damp_frames == 0u,
+                      "05.20 s2 brake cmd0=%d op=%u brake=%u", cmd[0], op,
+                      st->ll_brake_frames);
+            } else if (k == 2u) {
+                CHECK(cmd[0] == 0 && cmd[3] == 4 && cmd[10] == 0 && op == 4u &&
+                      r32(g_servo, 0u) == 0u && r32(g_servo, 12u) == 4u &&
+                      st->ll_damp_frames == 1u && st->ll_brake_frames == 0u,
+                      "05.20 s3 damp cmd0=%d op=%u damp=%u", cmd[0], op,
+                      st->ll_damp_frames);
+            } else if (k == 3u) {
+                CHECK(cmd[0] == 300 && cmd[10] == 300 && op == 3u &&
+                      r32(g_servo, 0u) == 300u &&
+                      st->ll_lead_frames == 1u && st->ll_brake_frames == 0u &&
+                      st->ll_damp_frames == 0u,
+                      "05.21 s3 3/8 lead cmd0=%d op=%u lead=%u", cmd[0], op,
+                      st->ll_lead_frames);
+            } else if (k == 4u) {
+                CHECK(cmd[0] == 0 && cmd[3] == 4 && cmd[10] == 0 && op == 4u &&
+                      st->ll_damp_frames == 1u && st->ll_lead_frames == 0u,
+                      "05.21 s4 rev cooldown cmd0=%d op=%u damp=%u", cmd[0],
+                      op, st->ll_damp_frames);
+                z8p_test_cv += 400ull * 24000ull;
+                st->ll_prev_ts = z8p_test_cv;
+                cmd[0] = 800;
+                cmd[10] = 800;
+                cmd[3] = 3;
+                op = 3u;
+                st->ll_lead_frames = 0u;
+                st->ll_damp_frames = 0u;
+                z8p_servo_op3_guard_hook(&arg);
+                CHECK(cmd[0] == 300 && cmd[10] == 300 && op == 3u &&
+                      r32(g_servo, 0u) == 300u &&
+                      st->ll_lead_frames == 1u && st->ll_damp_frames == 0u,
+                      "05.21 s4b cooldown expired cmd0=%d op=%u lead=%u",
+                      cmd[0], op, st->ll_lead_frames);
+            } else if (k == 5u) {
+                CHECK(cmd[0] == 400 && cmd[10] == 400 && op == 3u &&
+                      r32(g_servo, 0u) == 400u &&
+                      st->ll_lead_frames == 1u && st->ll_brake_frames == 0u &&
+                      st->ll_damp_frames == 0u,
+                      "05.21 s5 far lead cmd0=%d op=%u lead=%u", cmd[0], op,
+                      st->ll_lead_frames);
+            } else {
+                CHECK(cmd[0] == 0 && cmd[1] == 15658 && cmd[3] == 4 &&
+                      cmd[10] == 0 && op == 4u &&
+                      r32(g_servo, 0u) == 0x55555555u &&
+                      st->ll_brake_frames == 0u && st->ll_damp_frames == 0u &&
+                      st->ll_lead_frames == 0u,
+                      "05.20 s5 op4 passthrough cmd0=%d op=%u", cmd[0], op);
+            }
+        }
+        g_mock_servo_en = 0;
+    }
+
     printf("NPD 05.12 clean 1.0x optical truth & D==1 full-speed rescue PASS\n");
+    printf("NPD 05.15 anti-bokeh consensus & flip-veto & v6 step-resp PASS\n");
 }
 
 int main(int argc, char **argv)

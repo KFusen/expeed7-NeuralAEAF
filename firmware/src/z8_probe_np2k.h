@@ -61,6 +61,8 @@
 #define Z8P_NP2K_IMAGE_OFF    0x7000u  /* 2,048 B image inside Z8P_DMA */
 #define Z8P_NP2K_STATE_OFF    0x7800u  /* 256 B persistent writer state */
 #define Z8P_NP2K_STATE_BYTES  0x0100u
+#define Z8P_NP2K_IPU_PROBE_OFF   0x78C0u  /* 64 B IPU vs NeuPro-S probe in state tail */
+#define Z8P_NP2K_IPU_PROBE_BYTES 0x0040u
 /* 04.68: live fresh-frame dual-skeleton buffer in the free DMA tail.  The
  * richest-frame diagnostic latch (`np2k_dual.last_1f_boxes`) deliberately
  * stays separate from this live AF fusion state. */
@@ -435,6 +437,28 @@ typedef struct z8p_np2k_live {
     uint32_t up_d0_relays;       /* deferred d0_0 frames injected at H13     */
 } z8p_np2k_live_t;
 
+/* 05.14 IPU vs NeuPro-S hardware routing & H2/H3 guard probe
+ * (DMA + Z8P_NP2K_IPU_PROBE_OFF). */
+typedef struct z8p_np2k_ipu_probe {
+    uint32_t h2_ipu_pass;        /* H2 is_np2k==0 (stock IPU Animal/Bird) passed untouched */
+    uint32_t h2_np2k_skip;       /* H2 is_np2k==1 (our 0x1F) skip[2]=1 written */
+    uint32_t h3_ipu_pass;        /* H3 is_np2k==0 (stock IPU Veh/Plane) passed untouched */
+    uint32_t h3_np2k_skip;       /* H3 is_np2k==1 (our 0x20) skip[3]=1 written */
+    uint32_t h2_ipu_mode_mask;   /* mode_2c94 bitmask where H2 passed stock IPU */
+    uint32_t h3_ipu_mode_mask;   /* mode_2c94 bitmask where H3 passed stock IPU */
+    uint32_t h1_stock_1f_hits;   /* H1 frames where stock mask already had bit 0x10 */
+    uint32_t h1_stock_20_hits;   /* H1 frames where stock mask already had bit 0x04 */
+    uint32_t h1_stock_np2k_mask; /* mode_2c94 bitmask where stock mask had 0x14 != 0 */
+    int32_t  h9_cur_pos;         /* real RB_POS() (0x40DB3F90) from Hook #9 */
+    int32_t  h9_tgt_pos;         /* real arg->cmd[1] target from Hook #9    */
+    uint32_t h9_drive_op;        /* *arg->drive_op (2/3/4 drive, else hold) */
+    uint32_t h9_cur_ms;          /* RB_CUR_MS at last Hook #9 sample        */
+    uint32_t h9_seq;             /* monotonic Hook #9 motor-sample counter  */
+} z8p_np2k_ipu_probe_t;
+
+_Static_assert(sizeof(z8p_np2k_ipu_probe_t) <= Z8P_NP2K_IPU_PROBE_BYTES,
+               "NP2K IPU probe fits 64 B tail");
+
 _Static_assert(sizeof(z8p_np2k_live_t) <= Z8P_NP2K_LIVE_BYTES,
                "NP2K live state must fit the DMA tail");
 _Static_assert(__builtin_offsetof(z8p_np2k_live_t, boxes_1f) == 0x01Cu,
@@ -548,6 +572,8 @@ _Static_assert(sizeof(z8p_np2k_file_t) == Z8P_NP2K_FILE_BYTES,
                "NP2K v2 file block");
 _Static_assert(sizeof(z8p_np2k_state_t) <= Z8P_NP2K_STATE_BYTES,
                "NP2K v2 state block");
+_Static_assert(Z8P_NP2K_STATE_OFF + sizeof(z8p_np2k_state_t) <= Z8P_NP2K_IPU_PROBE_OFF,
+               "NP2K state and IPU probe must not overlap");
 _Static_assert(__builtin_offsetof(z8p_np2k_file_t, h1_hits) == 0x040u,
                "NP2K v2 H1 offset");
 _Static_assert(__builtin_offsetof(z8p_np2k_file_t, h2_hits) == 0x060u,
@@ -625,6 +651,7 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state);
 void z8p_np2k_poll(struct z8p_control *c);
 void z8p_np2k_reset(struct z8p_control *c);
 z8p_np2k_live_t *z8p_np2k_live(void);
+z8p_np2k_ipu_probe_t *z8p_np2k_ipu_probe(void);
 uint32_t z8p_s2_should_skip(uint64_t frame_ctx);
 uint32_t z8p_np2k_map_x(uint32_t x);
 uint32_t z8p_np2k_map_y(uint32_t y);
@@ -643,6 +670,7 @@ static inline uint32_t z8p_np2k_build(uint8_t *d, uint8_t *s)
 static inline void z8p_np2k_poll(struct z8p_control *c) { (void)c; }
 static inline void z8p_np2k_reset(struct z8p_control *c) { (void)c; }
 static inline z8p_np2k_live_t *z8p_np2k_live(void) { return 0; }
+static inline z8p_np2k_ipu_probe_t *z8p_np2k_ipu_probe(void) { return 0; }
 static inline uint32_t z8p_s2_should_skip(uint64_t frame_ctx)
 { (void)frame_ctx; return 0u; }
 static inline uint32_t z8p_np2k_map_x(uint32_t x) { (void)x; return 0u; }

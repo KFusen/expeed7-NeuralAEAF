@@ -58,7 +58,8 @@ TRAMPOLINES = ("z8_probe_result_trampoline",
                "z8_probe_h2_trampoline",
                "z8_probe_h3_trampoline",
                "z8_probe_s2_trampoline",
-               "z8_probe_npd_trampoline")
+               "z8_probe_npd_trampoline",
+               "z8_probe_servo_op3_trampoline")
 RETIRED = ("z8_probe_gui_theme_trampoline", "fw_gui_theme_resume",
            "z8p_r7_palette_tick", "z8p_r7_palette_sync",
            "z8_probe_theme_color_trampoline",

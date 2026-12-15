@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 05.12.00 NPD-Shadow: C 4.83 clean-daily + live 4x4 16-window Batch-8 NEON
+# 05.23.00 NPD-Shadow: C 4.83 clean-daily + live 4x4 16-window Batch-8 NEON
 # Neural PDAF Shadow Mode (read-only Hook #14, Z8NPDSHD.BIN).
 #
 # Built cleanly on top of C 4.83 / C 4.84:
@@ -23,7 +23,7 @@ cd "$(dirname "$0")/.." || exit 1
 SRC=stage_rel0512_npd_clean_rescue/src
 OUT=build_rel0512_npd_clean_rescue
 STAGE=stage_rel0512_npd_clean_rescue
-DIST=../../dist-probe-0512-npd-clean-rescue
+DIST=../../dist-probe-0523-npdnet-v3
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -187,7 +187,7 @@ aarch64-linux-gnu-ld -r --gc-sections -u z8_probe_entry \
   -u z8_probe_r19_vote_trampoline -u z8_probe_r19_err_trampoline \
   -u z8_probe_h1_trampoline -u z8_probe_h2_trampoline \
   -u z8_probe_h3_trampoline -u z8_probe_s2_trampoline \
-  -u z8_probe_npd_trampoline \
+  -u z8_probe_npd_trampoline -u z8_probe_servo_op3_trampoline \
   -u z8_npd_infer_q7_neon -u z8_npd_normalize_window_into -u z8_npd_nikon_linearize \
   -o "$OUT/z8_probe_combined.o" \
   "$OUT/z8_probe.o" "$OUT/z8_probe_crop.o" "$OUT/z8_probe_af.o" \
@@ -417,7 +417,7 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 05.12.00 NPD-Shadow firmware (dist-probe-0512-npd-clean-rescue) =="
+echo "== pack 05.23.00 NPD-Shadow firmware (dist-probe-0523-npdnet-v3) =="
 mkdir -p "$DIST"
 python3 "$STAGE/pack_0512_npd_clean_rescue.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }

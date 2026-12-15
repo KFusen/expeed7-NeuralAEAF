@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Decode Nikon Z8 C 4.84 `Z8NPDxx.BIN` (NPD1) 4x4 16-window 2x65 recorder files.
+"""Decode Nikon Z8 `Z8NPDxx.BIN` (NPD1 v1 / v2) 4x4 16-window 2x65 recorder files.
+
+  NPD1 v1 (C 4.84): up to 24 files (Z8NPD00..23), header bytes 56..63 zero.
+  NPD1 v2 (C 5.22 / 5.24): up to 96 files (Z8NPD00..95); header bytes 56..59 =
+    f_num_q8 (low16) | cap_flags (high16), bytes 60..63 = mount_prop
+    (mount2c | prop44 << 16); frame-header lens_pos / lens_tgt (offsets 48/52)
+    are the live lens encoder (0xA037D1F20) and live servo target (0xA037DB944).
+  The 74,824 B file/frame/window geometry is identical for both versions.
 
 File layout (little endian, 74,824 bytes):
   64 B file header
@@ -35,7 +42,17 @@ WIN_META_BYTES = 60
 FOOTER_OFF = 74816
 CRC_OFF = 74820
 CRC_LEN = 74820
-MAX_FILES = 24
+MAX_FILES_V1 = 24   # NPD1 v1 (C 4.84): Z8NPD00..23.BIN
+MAX_FILES_V2 = 96   # NPD1 v2 (C 5.22 / 5.24): Z8NPD00..95.BIN
+MAX_FILES = MAX_FILES_V1  # legacy alias
+VALID_VERSIONS = (1, 2)
+# v2 header bytes 56..59: low16 = f_num_q8, high16 = cap_flags
+CAP_FLAG_NAMES = (
+    (0x0001, "LIVE_POS"),   # frame lens_pos = live encoder 0xA037D1F20
+    (0x0002, "LIVE_TGT"),   # frame lens_tgt = live servo target 0xA037DB944
+    (0x0004, "FNUM"),       # f_num_q8 valid
+    (0x0008, "MOUNT"),      # mount_prop valid
+)
 INT32_MAX = 0x7FFFFFFF
 INVALID_DISPARITY = 0x3E700
 
@@ -108,15 +125,32 @@ def decode_file(data: bytes) -> dict:
     }
     if magic != b"NPD1":
         errors.append(f"file magic {magic!r} != b'NPD1'")
-    if version != 1:
-        errors.append(f"version {version} != 1")
+    if version not in VALID_VERSIONS:
+        errors.append(f"version {version} not in {VALID_VERSIONS}")
+    max_files = MAX_FILES_V2 if version >= 2 else MAX_FILES_V1
+    header["max_files"] = max_files
     if frame_bytes != FRAME_BYTES or win_bytes != WIN_BYTES:
         errors.append(f"frame/win bytes {frame_bytes}/{win_bytes}")
     if not (1 <= n_frames <= FRAMES):
         errors.append(f"n_frames {n_frames} not in 1..{FRAMES}")
-    if file_idx >= MAX_FILES:
-        errors.append(f"file_idx {file_idx} >= {MAX_FILES}")
-    if r0 != 0 or r1 != 0:
+    if file_idx >= max_files:
+        errors.append(f"file_idx {file_idx} >= {max_files}")
+    if version >= 2:
+        # v2: header bytes 56..63 carry lens identity instead of reserved zeros.
+        f_num_q8 = r0 & 0xFFFF
+        cap_flags = (r0 >> 16) & 0xFFFF
+        header["f_num_q8"] = f_num_q8
+        header["f_num"] = f_num_q8 / 256.0
+        header["cap_flags"] = cap_flags
+        header["cap_flag_names"] = [
+            name for bit, name in CAP_FLAG_NAMES if cap_flags & bit]
+        header["mount_prop"] = r1
+        header["mount2c"] = r1 & 0xFFFF
+        header["prop44"] = (r1 >> 16) & 0xFFFF
+        header["reserved"] = []
+        if cap_flags & ~0x000F:
+            errors.append(f"unknown cap_flags 0x{cap_flags:04x}")
+    elif r0 != 0 or r1 != 0:
         errors.append(f"reserved nonzero {r0}/{r1}")
 
     # Footer + CRC32 over [0:74044] (includes "END4" magic).
@@ -308,6 +342,16 @@ def main(argv: list[str]) -> int:
           f"frames={hdr['n_frames']} cntfrq={hdr['cntfrq']} "
           f"h14_hits={hdr['total_h14_hits']} "
           f"captured={hdr['total_captured']} busy={hdr['dropped_busy']}")
+    if hdr["version"] >= 2:
+        print(f"NPD1 v2 lens: f_num_q8={hdr['f_num_q8']} "
+              f"(f/{hdr['f_num']:.2f}) mount_prop=0x{hdr['mount_prop']:08x} "
+              f"(mount2c=0x{hdr['mount2c']:04x} prop44=0x{hdr['prop44']:04x}) "
+              f"cap_flags=0x{hdr['cap_flags']:04x} "
+              f"[{','.join(hdr['cap_flag_names'])}]")
+        f0 = rep["frames"][0]["header"] if rep["frames"] else None
+        if f0:
+            print(f"  frame0 live_encoder={f0['lens_pos']} "
+                  f"live_target={f0['lens_tgt']}")
     print(f"CRC32 {'OK' if rep['crc32']['ok'] else 'FAIL'} "
           f"stored=0x{rep['crc32']['footer_crc']:08x} "
           f"calc=0x{rep['crc32']['calc_crc']:08x}")

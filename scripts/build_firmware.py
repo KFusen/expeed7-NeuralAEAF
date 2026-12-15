@@ -25,6 +25,13 @@ Available profiles:
                  full-speed red-box rescue + Z8NPDSHD.BIN (NSH1 v4) telemetry.
     c513-silent  Identical to c512 real-time AF & Active Neural PDAF, with
                  ZERO card writes (z8p_card_emit & Z8NPDSHD.BIN compiled out).
+    c523         C 5.23: Z8-NPDNet-v3 multi-lens encoder-truth Neural PDAF +
+                 Hook #15 (0x40E0FCA0) 4-zone Viltrox 135/1.8 SSVCM op=3 servo
+                 guard, 15 hooks, Z8NPDSHD.BIN telemetry (05.23.00).
+    c523-silent  Identical to c523 with ZERO card writes (05.23.01).
+    c524-cap     C 5.24: read-only NPD1 v2 universal multi-lens live-encoder
+                 capture (firmware/capture_0524), 14 hooks, no Hook #15
+                 (05.24.00).
 """
 from __future__ import annotations
 
@@ -42,6 +49,7 @@ import numpy as np
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 FW_SRC = REPO_ROOT / "firmware" / "src"
 FW_CAP0484 = REPO_ROOT / "firmware" / "capture_0484"
+FW_CAP0524 = REPO_ROOT / "firmware" / "capture_0524"
 FW_SCRIPTS = REPO_ROOT / "firmware" / "scripts"
 Z8_FW_MOD = REPO_ROOT / "research" / "z8_fw_module"
 C_ENGINE = REPO_ROOT / "training" / "c_engine_legacy"
@@ -78,6 +86,7 @@ HOOKS_13 = (
     (0x00E8A1E0, 0x40FEA1E0, "04f3ff97", "bl", "z8_probe_s2_trampoline"),
 )
 HOOK_14 = (0x00CCC1A4, 0x40E2C1A4, "3005fc97", "bl", "z8_probe_npd_trampoline")
+HOOK_15 = (0x00CAFCA0, 0x40E0FCA0, "0efdff97", "bl", "z8_probe_servo_op3_trampoline")
 
 PROFILES = {
     "c483": {
@@ -104,6 +113,24 @@ PROFILES = {
         "identity": "05.13.00", "public": "05.13", "eg_name": "eg2070_051300.bi",
         "out_name": "Z_8_0513.bin", "hooks": HOOKS_13 + (HOOK_14,), "npd_cap": 1,
         "npd_active": 1, "npd_card_log": 0, "use_cap0484": False,
+    },
+    "c523": {
+        "identity": "05.23.00", "public": "05.23", "eg_name": "eg2070_052300.bi",
+        "out_name": "Z_8_0523.bin", "hooks": HOOKS_13 + (HOOK_14, HOOK_15),
+        "npd_cap": 1, "npd_active": 1, "npd_card_log": 1,
+        "use_cap0484": False, "use_cap0524": False,
+    },
+    "c523-silent": {
+        "identity": "05.23.01", "public": "05.23", "eg_name": "eg2070_052301.bi",
+        "out_name": "Z_8_0523_silent.bin", "hooks": HOOKS_13 + (HOOK_14, HOOK_15),
+        "npd_cap": 1, "npd_active": 1, "npd_card_log": 0,
+        "use_cap0484": False, "use_cap0524": False,
+    },
+    "c524-cap": {
+        "identity": "05.24.00", "public": "05.24", "eg_name": "eg2070_052400.bi",
+        "out_name": "Z_8_0524.bin", "hooks": HOOKS_13 + (HOOK_14,),
+        "npd_cap": 1, "npd_active": 0, "npd_card_log": 1,
+        "use_cap0484": False, "use_cap0524": True,
     },
 }
 
@@ -203,10 +230,16 @@ def build_probe(prof: dict, build_dir: pathlib.Path,
         src / "z8_probe_static_af.c", src / "z8_probe_rev.c",
         src / "z8_probe_np2k.c",
     ]
+    use_cap0524 = bool(prof.get("use_cap0524", False))
+    use_cap = prof["use_cap0484"] or use_cap0524  # standalone read-only capture, no NEON
     if prof["use_cap0484"]:
         (build_dir / "z8_probe_npd.h").write_bytes(
             (FW_CAP0484 / "z8_probe_npd_cap.h").read_bytes())
         c_files.append(FW_CAP0484 / "z8_probe_npd_cap.c")
+    elif use_cap0524:
+        (build_dir / "z8_probe_npd.h").write_bytes(
+            (FW_CAP0524 / "z8_probe_npd.h").read_bytes())
+        c_files.append(FW_CAP0524 / "z8_probe_npd.c")
     else:
         c_files.append(src / "z8_probe_npd.c")
 
@@ -214,12 +247,29 @@ def build_probe(prof: dict, build_dir: pathlib.Path,
     for c_src in c_files:
         obj = build_dir / (c_src.stem + ".o")
         extra = []
+        if use_cap0524 and c_src.parent == FW_CAP0524:
+            # capture_0524 headers take precedence over firmware/src
+            extra += ["-I", str(FW_CAP0524)]
+            cmd_cf = []
+            skip = False
+            for i, a in enumerate(cf):
+                if skip:
+                    skip = False
+                    continue
+                if a == "-I" and cf[i + 1] == str(src):
+                    cmd_cf += ["-I", str(FW_CAP0524), "-I", str(src)]
+                    skip = True
+                    continue
+                cmd_cf.append(a)
+            run(["aarch64-linux-gnu-gcc"] + cmd_cf + ["-c", str(c_src), "-o", str(obj)])
+            objs.append(obj)
+            continue
         if c_src.name == "z8_probe_b2p.c":
             extra += ["-fno-tree-forwprop", "-fno-ipa-modref"]
         run(["aarch64-linux-gnu-gcc"] + cf + extra + ["-c", str(c_src), "-o", str(obj)])
         objs.append(obj)
 
-    if prof["npd_cap"] and not prof["use_cap0484"]:
+    if prof["npd_cap"] and not use_cap:
         neon_obj = build_dir / "z8_npd_infer_neon.o"
         ncf = [
             "-O2", "-std=c11", "-ffreestanding", "-fno-builtin",
@@ -259,12 +309,14 @@ def build_probe(prof: dict, build_dir: pathlib.Path,
     ]
     if prof["npd_cap"]:
         undefs += ["-u", "z8_probe_npd_trampoline"]
-        if not prof["use_cap0484"]:
+        if not use_cap:
             undefs += [
                 "-u", "z8_npd_infer_q7_neon",
                 "-u", "z8_npd_normalize_window_into",
                 "-u", "z8_npd_nikon_linearize",
             ]
+    if HOOK_15 in prof["hooks"]:
+        undefs += ["-u", "z8_probe_servo_op3_trampoline"]
 
     combined = build_dir / "z8_probe_combined.o"
     run(["aarch64-linux-gnu-ld", "-r", "--gc-sections"] + undefs +

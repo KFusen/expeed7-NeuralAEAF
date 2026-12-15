@@ -41,9 +41,6 @@
 #ifndef Z8P_NPD_ACTIVE_ENABLED
 #define Z8P_NPD_ACTIVE_ENABLED 1
 #endif
-#ifndef Z8P_NPD_CARD_LOG_ENABLED
-#define Z8P_NPD_CARD_LOG_ENABLED 1
-#endif
 
 /* File / ring geometry. */
 #define Z8P_NPD_SHADOW_FILE_BYTES        62472u
@@ -69,7 +66,7 @@
 #define Z8P_NPD_SHADOW_MAGIC             0x3148534Eu /* "NSH1" */
 #define Z8P_NPD_SHADOW_END_MAGIC         0x35444E45u /* "END5" */
 #define Z8P_NPD_SHADOW_FRAME_MAGIC       0x35384853u /* "SH85" */
-#define Z8P_NPD_SHADOW_VERSION           4u
+#define Z8P_NPD_SHADOW_VERSION           6u
 
 /* Private 80 KiB RW window offsets. */
 #define Z8P_NPD_WS_OFF                   0x00000u
@@ -160,7 +157,23 @@
 #define Z8P_NPD_H_LL_BRAKE_FRAMES        0x2A4u /* u32 approach braking   */
 #define Z8P_NPD_H_LL_DAMP_FRAMES         0x2A8u /* u32 overshoot damping  */
 #define Z8P_NPD_H_ACTIVE_TIERBC_REDBOX   0x2ACu /* u32 Tier B/C rescues   */
-#define Z8P_NPD_H_RESERVED               0x2B0u /* ..0x3FF zero           */
+/* 05.14.00 IPU vs NeuPro-S hardware routing & H2/H3 guard probe */
+#define Z8P_NPD_H_NP2K_MAGIC             0x2B0u /* u32 "IPU1" (0x31555049) */
+#define Z8P_NPD_H_NP2K_MODE_SEEN         0x2B4u /* u32 d->mode_seen_mask   */
+#define Z8P_NPD_H_NP2K_LAST_MODE         0x2B8u /* u32 d->mode_2c94        */
+#define Z8P_NPD_H_NP2K_H2_IPU_PASS       0x2BCu /* u32 live->h2_ipu_pass   */
+#define Z8P_NPD_H_NP2K_H2_NP2K_SKIP      0x2C0u /* u32 live->h2_np2k_skip  */
+#define Z8P_NPD_H_NP2K_H3_IPU_PASS       0x2C4u /* u32 live->h3_ipu_pass   */
+#define Z8P_NPD_H_NP2K_H3_NP2K_SKIP      0x2C8u /* u32 live->h3_np2k_skip  */
+#define Z8P_NPD_H_NP2K_H2_IPU_MODES      0x2CCu /* u32 live->h2_ipu_mode_mask */
+#define Z8P_NPD_H_NP2K_H3_IPU_MODES      0x2D0u /* u32 live->h3_ipu_mode_mask */
+#define Z8P_NPD_H_NP2K_STK_1F_HITS       0x2D4u /* u32 live->h1_stock_1f_hits */
+#define Z8P_NPD_H_NP2K_STK_20_HITS       0x2D8u /* u32 live->h1_stock_20_hits */
+#define Z8P_NPD_H_NP2K_STK_MODES         0x2DCu /* u32 live->h1_stock_np2k_mask */
+#define Z8P_NPD_H_NP2K_OUR_1F            0x2E0u /* u32 d->h1_launch_1f     */
+#define Z8P_NPD_H_NP2K_OUR_20            0x2E4u /* u32 d->h1_launch_20     */
+#define Z8P_NPD_H_RESERVED               0x2E8u /* ..0x3FF zero            */
+#define Z8P_NPD_IPU1_MAGIC               0x31555049u /* "IPU1" */
 
 #define Z8P_NPD_LENS_PROF_NIKKOR         0u
 #define Z8P_NPD_LENS_PROF_VILTROX_135    1u
@@ -176,8 +189,9 @@
 #define Z8P_NPD_FR_MAGIC                 0x00u
 #define Z8P_NPD_FR_SEQ                   0x04u
 #define Z8P_NPD_FR_TS                    0x08u
-#define Z8P_NPD_FR_INFER_US              0x10u
-#define Z8P_NPD_FR_HOOK_US               0x14u
+#define Z8P_NPD_FR_INFER_US              0x10u /* u16 clamped 0..65535 */
+#define Z8P_NPD_FR_HOOK_US               0x12u /* u16 clamped 0..65535 */
+#define Z8P_NPD_FR_LENS_POS              0x14u /* s32 live 0xA037D963C */
 #define Z8P_NPD_FR_AF_PERIOD_US          0x18u
 #define Z8P_NPD_FR_SHOOT_MODE            0x1Cu
 #define Z8P_NPD_FR_AF_SUBJ_MODE          0x1Eu
@@ -187,10 +201,13 @@
 #define Z8P_NPD_FR_N_VALID_NIKON         0x27u
 #define Z8P_NPD_FR_N_HIGHCONF_NN         0x28u
 #define Z8P_NPD_FR_N_GATED_EMPTY         0x29u
+#define Z8P_NPD_FR_SERVO_VEL_LO          0x2Au /* u16 low 16 bits of 0xA037DB940 */
 #define Z8P_NPD_FR_NIKON_MED             0x2Cu
 #define Z8P_NPD_FR_NN_MED                0x30u
-#define Z8P_NPD_FR_NIKON_SPREAD          0x34u
-#define Z8P_NPD_FR_NN_SPREAD             0x38u
+#define Z8P_NPD_FR_NIKON_SPREAD          0x34u /* u16 clamped 0..65535 */
+#define Z8P_NPD_FR_NN_SPREAD             0x36u /* u16 clamped 0..65535 */
+#define Z8P_NPD_FR_LENS_TGT              0x38u /* s32 live 0xA037D9640 */
+#define Z8P_NPD_FR_INVALID_LENS          0x7FFFFFFF
 #define Z8P_NPD_FR_FLAGS                 0x3Cu
 
 #define Z8P_NPD_FR_FLAG_BIMODAL          0x01u
@@ -201,6 +218,10 @@
 #define Z8P_NPD_FR_FLAG_LL_LEAD          0x20u
 #define Z8P_NPD_FR_FLAG_LL_BRAKE         0x40u
 #define Z8P_NPD_FR_FLAG_LL_DAMP          0x80u
+#define Z8P_NPD_FR_FLAG_STEP_MOVE        0x0100u
+#define Z8P_NPD_FR_FLAG_OP_SHIFT         12u /* bits[15:12] = Hook #9 drive_op */
+#define Z8P_NPD_FR_FLAG_OP_MASK          0xF000u
+#define Z8P_NPD_FR_FLAG_VEL_HI_SHIFT     16u /* bits[31:16] = hi 16 bits of 0xA037DB940 */
 
 /* 8 B per-window tuple offsets. */
 #define Z8P_NPD_WT_MODE_D                0u /* u8 (mode<<4)|(state_D&0xF) */
@@ -234,6 +255,12 @@
 #define Z8P_NPD_LIN_TBL_VA        0xA037D2FD0ull
 #define Z8P_NPD_LENS_POS_VA       0xA037D963Cull
 #define Z8P_NPD_LENS_TGT_VA       0xA037D9640ull
+#define Z8P_NPD_LIVE_POS_VA       0xA037D1F20ull /* s32 0x40DEE2B4 cached encoder pos */
+#define Z8P_NPD_AF_TGT_PTR_OFF    0x58ull        /* *(u64*)(0xA037DBA50+0x58)+0x44 = tgt */
+#define Z8P_NPD_SERVO_CMD_BASE_VA        0xA037DB940ull /* s32[4]: vel, tgt, ts, op */
+#define Z8P_NPD_SERVO_VEL_VA             0xA037DB940ull /* s32 commanded velocity */
+#define Z8P_NPD_SERVO_TGT_VA             0xA037DB944ull /* s32 final target pos */
+#define Z8P_NPD_SERVO_OP_VA              0xA037DB94Cull /* u32 final drive_op */
 #define Z8P_NPD_EXIF_LENS_MAKE_VA  0xA0456AAD8ull
 #define Z8P_NPD_EXIF_LENS_MODEL_VA 0xA0456AADEull
 #define Z8P_NPD_AF_LENS_INFO_VA    0xA037DBA50ull
@@ -336,6 +363,14 @@ typedef struct z8p_npd_shadow_state {
     uint32_t ll_brake_frames;
     uint32_t ll_damp_frames;
     uint32_t active_tierbc_redbox_frames;
+    int32_t  last_lens_pos;
+    int32_t  last_lens_tgt;
+    uint32_t have_last_lens_pos;
+    uint32_t last_h9_seq;
+    uint64_t op3_rev_ts;
+    uint64_t op3_last_dir_ts;
+    int32_t  op3_last_dir;
+    uint32_t op3_pad;
 } z8p_npd_shadow_state_t;
 
 _Static_assert(sizeof(z8p_npd_shadow_state_t) <= 1024u,
@@ -357,10 +392,12 @@ _Static_assert(Z8P_NPD_WS_OFF + sizeof(z8_npd_workspace_t) <=
                Z8P_NPD_SHADOW_OFF, "workspace fits 16 KiB slot");
 
 struct z8p_control;
+struct z8p_servo_out_arg;
 
 #if Z8P_NPD_CAP_ENABLED
 void z8p_npd_init(struct z8p_control *c);
 void z8p_npd_on_grid_done(uint64_t ctx_va);
+void z8p_servo_op3_guard_hook(struct z8p_servo_out_arg *arg);
 void z8p_npd_poll(struct z8p_control *c);
 uint8_t *z8p_npd_staging(void);
 z8p_npd_shadow_state_t *z8p_npd_state(void);
@@ -368,6 +405,7 @@ z8_npd_workspace_t *z8p_npd_workspace(void);
 #else
 static inline void z8p_npd_init(struct z8p_control *c) { (void)c; }
 static inline void z8p_npd_on_grid_done(uint64_t ctx_va) { (void)ctx_va; }
+static inline void z8p_servo_op3_guard_hook(struct z8p_servo_out_arg *arg) { (void)arg; }
 static inline void z8p_npd_poll(struct z8p_control *c) { (void)c; }
 static inline uint8_t *z8p_npd_staging(void) { return 0; }
 static inline z8p_npd_shadow_state_t *z8p_npd_state(void) { return 0; }

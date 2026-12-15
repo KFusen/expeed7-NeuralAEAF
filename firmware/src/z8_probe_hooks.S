@@ -270,6 +270,20 @@ z8_probe_rev_brake_trampoline:
         b       fw_soft_limit_clamp     /* 0x40E0F0D8 */
         .size   z8_probe_rev_brake_trampoline, .-z8_probe_rev_brake_trampoline
 
+/* 05.20.00 fifteenth hook: main AF-C servo (0x40E0F660) op==3 guard.
+ * Site 0x40E0FCA0 is stock `bl 0x40E0F0D8` (0x97FFFD0E). */
+        .balign 16
+        .global z8_probe_servo_op3_trampoline
+        .type   z8_probe_servo_op3_trampoline,%function
+z8_probe_servo_op3_trampoline:
+        stp     x29, x30, [sp, #-0x20]!
+        str     x0, [sp, #0x10]
+        bl      z8p_servo_op3_guard_hook
+        ldr     x0, [sp, #0x10]
+        ldp     x29, x30, [sp], #0x20
+        b       fw_soft_limit_clamp     /* 0x40E0F0D8 */
+        .size   z8_probe_servo_op3_trampoline, .-z8_probe_servo_op3_trampoline
+
 /* Stage B2-2 fifth hook: People/Animal mode tap.
  *
  * Stock 0x40DFF66C is "ldr w8, [x20]" (0x880240B9) followed by
@@ -595,7 +609,6 @@ z8_probe_s2_trampoline:
  * and fpsr/fpcr, then tail-branches the displaced stock function 0x40d2d664
  * with x30 still 0x40E2C1A8, so w0 returns directly to 0x40E2C1A8 exactly as
  * the stock BL would.  Zero Nikon function calls, zero AF writes. */
-#if !defined(Z8P_NPD_CAP_ENABLED) || Z8P_NPD_CAP_ENABLED
         .balign 16
         .type   z8_probe_npd_trampoline,%function
 z8_probe_npd_trampoline:
@@ -655,7 +668,6 @@ z8_probe_npd_trampoline:
         add     sp, sp, #0x260
         b       fw_npd_stock            /* 0x40D2D664 with x30 = 0x40E2C1A8 */
         .size   z8_probe_npd_trampoline, .-z8_probe_npd_trampoline
-#endif
 
 
 /* ABS values are defined after their uses so GAS emits R_AARCH64_JUMP26

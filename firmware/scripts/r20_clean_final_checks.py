@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""05.12.00 NPD-Shadow final independent checks.
+"""05.23.00 NPD-Shadow final independent checks.
 
 Reads the packed image, linked probe, audits, host logs and optional QEMU
 Part C report and asserts every acceptance gate.  The deterministic re-pack is
@@ -21,8 +21,8 @@ ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 from r20_clean_pkg import open_package  # noqa: E402
 
-DIST = ROOT / "dist-probe-0512-npd-clean-rescue"
-PKG = DIST / "Z_8_0512.bin"
+DIST = ROOT / "dist-probe-0523-npdnet-v3"
+PKG = DIST / "Z_8_0523.bin"
 MANIFEST = DIST / "MANIFEST.json"
 AUDIT = DIST / "packer_audit.json"
 SUMS = DIST / "SHA256SUMS.txt"
@@ -31,13 +31,13 @@ BUILD = HERE.parent / "build_rel0512_npd_clean_rescue"
 
 EG_LEN = 81_807_711
 PACKAGE_BYTES = 99_051_117
-EG_NAME = "eg2070_051200.bi"
-IDENTITY = "05.12.00"
-PUBLIC = "05.12"
+EG_NAME = "eg2070_052300.bi"
+IDENTITY = "05.23.00"
+PUBLIC = "05.17"
 RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
-HOOK_COUNT = 14
+HOOK_COUNT = 15
 HOOK14_SITE = 0x40E2C1A4
 HOOK14_STOCK = 0x97FC0530
 NPDSHD_FILE_BYTES = 62_472
@@ -81,7 +81,7 @@ def main() -> int:
     ck("package_bytes", len(raw) == PACKAGE_BYTES)
     pkg_sha = sha(raw)
     ck("package_sha256_manifest",
-       man.get("outputs", {}).get("Z_8_0512.bin", {}).get("sha256") == pkg_sha)
+       man.get("outputs", {}).get("Z_8_0523.bin", {}).get("sha256") == pkg_sha)
     ck("package_sums", pkg_sha in SUMS.read_text(encoding="utf-8"))
     ck("eg_bytes", len(eg) == EG_LEN)
     ck("eg_name", pkg.modules[2]["name"] == EG_NAME)
@@ -95,10 +95,10 @@ def main() -> int:
     ck("manifest_identity", man.get("identity") == IDENTITY)
     ck("manifest_eg_name",
        man.get("eg_module", {}).get("name") == EG_NAME)
-    ck("manifest_output", "Z_8_0512.bin" in (man.get("outputs") or {}))
+    ck("manifest_output", "Z_8_0523.bin" in (man.get("outputs") or {}))
     ck("packer_audit_pass", aud.get("package_sha256") == pkg_sha)
     ck("notes_identity", IDENTITY in NOTES.read_text(encoding="utf-8"))
-    ck("notes_public_5_12", "C 5.12" in NOTES.read_text(encoding="utf-8"))
+    ck("notes_public_5_23", "05.23" in NOTES.read_text(encoding="utf-8"))
 
     # ---- probe / cave / control --------------------------------------
     probe = (BUILD / "z8_probe_linked.bin").read_bytes()
@@ -295,7 +295,8 @@ def main() -> int:
            nd.get("file_bytes") == NPDSHD_FILE_BYTES and
            nd.get("footer", {}).get("crc_ok") is True and
            hdr.get("magic") == "NSH1" and
-           hdr.get("version") == 4 and
+           hdr.get("version") == 6 and
+           hdr.get("np2k_ipu") is not None and
            hdr.get("writes", 0) >= 1 and
            hdr.get("cntfrq") == 24000000 and
            hdr.get("total_h14_frames", 0) >= 8 and
@@ -333,14 +334,14 @@ def main() -> int:
     repack_root = BUILD / "repack_check"
     if repack_root.exists():
         shutil.rmtree(repack_root)
-    tgt = repack_root / "dist-probe-0512-npd-clean-rescue"
+    tgt = repack_root / "dist-probe-0523-npdnet-v3"
     tgt.mkdir(parents=True)
     r = subprocess.run([sys.executable, str(HERE / "pack_0512_npd_clean_rescue.py"),
                         "--out-dir", str(tgt)],
                        capture_output=True, text=True)
     ck("repack_rc", r.returncode == 0)
-    ck("repack_byte_identical", (tgt / "Z_8_0512.bin").is_file() and
-       (tgt / "Z_8_0512.bin").read_bytes() == raw)
+    ck("repack_byte_identical", (tgt / "Z_8_0523.bin").is_file() and
+       (tgt / "Z_8_0523.bin").read_bytes() == raw)
     shutil.rmtree(repack_root, ignore_errors=True)
 
     failed = sorted(k for k, v in checks.items() if not v)

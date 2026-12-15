@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack Nikon Z8 05.12.00 `C 4.85` NPD-Shadow dual-skeleton firmware.
+"""Pack Nikon Z8 05.23.00 `C 4.85` NPD-Shadow dual-skeleton firmware.
 
 Base: the real-Z8-proven `dist-probe-0464-np2k/Z_8_0464.bin` (99,051,117 B).
 The packer is fully pluggable: it validates and embeds two qdata skeletons,
@@ -22,7 +22,7 @@ Windows and WSL invocation are both supported:
     python selftrain/rel_0485_npd_shadow/stage_rel0512_npd_clean_rescue/pack_0512_npd_clean_rescue.py
     python3 .../pack_0512_npd_clean_rescue.py --people-qdata /mnt/e/.../people_skeleton_0x1f.bin
 
-Default output: ../../dist-probe-0512-npd-clean-rescue/Z_8_0512.bin
+Default output: ../../dist-probe-0523-npdnet-v3/Z_8_0523.bin
 """
 from __future__ import annotations
 
@@ -54,8 +54,8 @@ import qdata_codec as qc  # noqa: E402
 # ---------------------------------------------------------------------------
 BASE_PACKAGE = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 BASE_EG_NAME = "eg2070_046400.bi"
-DEFAULT_OUT = ROOT / "dist-probe-0512-npd-clean-rescue"
-OUT_NAME = "Z_8_0512.bin"
+DEFAULT_OUT = ROOT / "dist-probe-0523-npdnet-v3"
+OUT_NAME = "Z_8_0523.bin"
 
 OFFICIAL = pathlib.Path("/mnt/e/3059/Z_8_0311.bin")
 if not OFFICIAL.exists():
@@ -83,12 +83,12 @@ PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
 TRAILER_ID_OFF = EG_LEN - 11
 
-IDENTITY = "05.12.00"
+IDENTITY = "05.23.00"
 BASE_IDENTITY = "04.64.00"
-PUBLIC = "05.12"
+PUBLIC = "05.17"
 BASE_PUBLIC = "04.64"
-EG_NAME = "eg2070_051200.bi"
-TEMP_EG_NAME = "eg2070_0512r0.bi"
+EG_NAME = "eg2070_052300.bi"
+TEMP_EG_NAME = "eg2070_0523r0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
 
 PEOPLE_OFF = 0x1CAF7E0
@@ -202,6 +202,8 @@ HOOKS = (
      "z8_probe_s2_trampoline"),
     (0x00CCC1A4, 0x40E2C1A4, "3005fc97", "bl",
      "z8_probe_npd_trampoline"),
+    (0x00CAFCA0, 0x40E0FCA0, "0efdff97", "bl",
+     "z8_probe_servo_op3_trampoline"),
 )
 
 CHECKS: list[dict] = []
@@ -883,7 +885,7 @@ def main(argv: list[str]) -> int:
             "probe_spare": PROBE_LIMIT - len(probe),
             "hooks": hook_records,
             "hook_count": len(HOOKS),
-            "hook_count_exact": len(HOOKS) == 14,
+            "hook_count_exact": len(HOOKS) == 15,
             "npd_shadow_enabled": True,
             "npd_cap_enabled": True,
             "np2k_card_log_enabled": 0,
@@ -933,7 +935,7 @@ def main(argv: list[str]) -> int:
 | EG module | `{EG_NAME}` |
 | public display | `C {pub_short}` |
 | boot_edits | 0 |
-| hooks | 14 (9 inherited + H1/H2/H3 + H13 Stage-2 + H14 NPD Shadow) |
+| hooks | 15 (9 inherited + H1/H2/H3 + H13 Stage-2 + H14 NPD Shadow + H15 Viltrox OP3 guard) |
 | probe | {len(probe):,} B / {PROBE_LIMIT:,} B (spare {PROBE_LIMIT - len(probe):,} B) |
 | second cave | 0 B written |
 
@@ -1066,7 +1068,7 @@ internal checksum. Only the verified `.data.external` tables were patched:
 python selftrain/rel_0485_npd_shadow/stage_rel0512_npd_clean_rescue/pack_0512_npd_clean_rescue.py \\
   --people-qdata E:\\z8_skeleton_train\\exports\\people_skeleton_0x1f.bin \\
   --bird-qdata E:\\z8_skeleton_train\\exports\\bird_skeleton_0x20.bin \\
-  --out-dir ../../dist-probe-0512-npd-clean-rescue
+  --out-dir ../../dist-probe-0523-npdnet-v3
 ```
 """
     (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
