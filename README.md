@@ -463,6 +463,7 @@ expeed7-NeuralAEAF/
 │   └── scripts/                      # 编译、ASM/Link 审计、qdata_codec、z8prores 与 QEMU Part C
 ├── scripts/
 │   └── build_firmware.py             # 多档位独立编排脚本
+├── models/                           # 全版本自训模型归档（Z8-NPDNet v1..v4、0x1F v1/v2 & 0x20 骨架、初代 Z8AI）
 ├── npu_compiler/                     # EXPEED 7 NeuPro-S qdata 编译器、纯自训权重重建脚本与闭环单测
 ├── training/
 │   ├── skeleton_npu/                 # 0x1F v1/v2 人像 & 0x20 鸟类骨架 PyTorch 训练、INT16 评测与纯自训 .npz 权重

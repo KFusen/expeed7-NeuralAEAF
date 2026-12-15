@@ -31,6 +31,8 @@ __pycache__/
 *.npy
 *.npz
 !training/skeleton_npu/weights/*.npz
+!models/**/*.pt
+!models/**/*.npz
 captures/
 
 # Logs & temp files
