@@ -1,8 +1,8 @@
-# Trained Models Archive (`C 4.52` → `C 5.28`)
+# Trained Models Archive (`C 4.52` → `C 5.29 / C 5.30`)
 
-本目录按模型系列与固件版本归档全部从零自训的模型权重（PyTorch FP32 / QAT 检查点、纯权重 `.npz`、嵌入式 INT8 C 头文件及 `Z8AI` 二进制格式）。所有文件均为自主训练产出，不包含任何尼康固件容器或第三方厂商权重。
+本目录按模型系列与固件版本归档全部从零自训的模型权重（PyTorch FP32 / RepVGG / QAT 检查点、纯权重 `.npz`、嵌入式 INT8 C 头文件及 `Z8AI` 二进制格式）。所有文件均为自主训练产出，不包含任何尼康固件容器或第三方厂商权重。
 
-This directory archives all from-scratch self-trained models across firmware generations (`C 4.52` through `C 5.28`), including PyTorch FP32/QAT checkpoints, pure tensor `.npz` exports, INT8 C headers, and `Z8AI` binaries. No proprietary vendor firmware containers or third-party vendor weights are included.
+This directory archives all from-scratch self-trained models across firmware generations (`C 4.52` through `C 5.29 / C 5.30`), including PyTorch FP32/RepVGG/QAT checkpoints, pure tensor `.npz` exports, INT8 C headers, and `Z8AI` binaries. No proprietary vendor firmware containers or third-party vendor weights are included.
 
 ---
 
@@ -15,7 +15,7 @@ This directory archives all from-scratch self-trained models across firmware gen
 | `v1_c485_c521/` | `C 4.85` – `C 5.21` | 初代 `Z8-NPDNet-v1`（`1.2 KB` INT8 权重），用于 Shadow Mode 与 `C 5.00..C 5.21` 主动写回 | `z8_npd_fp32_state.pt`、`z8_npd_qat_state.pt`、`z8_npd_weights_int8.npz`、`z8_npd_weights_int8.h` |
 | `v2_pre_c523/` | 过渡实验版 | 早期多镜头编码器真值联合训练版本 | `z8_npd_fp32_state.pt`、`z8_npd_qat_state.pt`、`z8_npd_weights_int8.npz`、`z8_npd_weights_int8.h` |
 | `v3_c523/` | `C 5.23` | `Z8-NPDNet-v3`（`1,159 B` INT8），多镜头物理编码器真值与 `f/1.8` 焦外负样本联合训练 | `z8_npd_fp32_state.pt`、`z8_npd_qat_state.pt`、`z8_npd_weights_int8.npz`、`z8_npd_weights_int8.h` |
-| `v4_c525_c528/` | `C 5.25` – `C 5.28` | `Z8-NPDNet-v4`（`691` INT8 参数 / `821 B`），新增 Stage B-v4 4×4 跨窗自注意力与质量保护残差闸门，22 组 5 镜头家族编码器真值训练 | `z8_npd_fp32_state.pt`、`z8_npd_qat_state.pt`、`z8_npd_weights_int8.npz`、`z8_npd_weights_int8.h` |
+| `v4_c525_c528/` | `C 5.25` – `C 5.30` | `Z8-NPDNet-v4 / v4.1`（`691` INT8 参数 / `821 B`），Stage B-v4 4×4 跨窗自注意力与质量保护残差闸门，22 组 5 镜头家族编码器真值训练；`C 5.29` 起叠加 `v4.1` 眼部引导加权与时间先验 | `z8_npd_fp32_state.pt`、`z8_npd_qat_state.pt`、`z8_npd_weights_int8.npz`、`z8_npd_weights_int8.h` |
 
 ---
 
@@ -27,7 +27,12 @@ This directory archives all from-scratch self-trained models across firmware gen
 |---|---|---|---|
 | `people_0x1f_v1_c466_c526/` | `C 4.66` – `C 5.26` | `0x1F` 人像 10 点骨架 v1（16 层卷积） | `people_0x1f_v1_fp32.pt`、`people_0x1f_v1_qat.pt`、`people_0x1f_v1_weights.npz` |
 | `people_0x1f_v2_c527_c528/` | `C 5.27` – `C 5.28` | `0x1F` 人像 10 点骨架 v2（16 层卷积，加入净化 COCO/树影困难负样本、`p_joint` OHEM 与背影/侧脸 2× 过采样） | `people_0x1f_v2_fp32.pt`、`people_0x1f_v2_qat.pt`、`people_0x1f_v2_weights.npz` |
+| `people_0x1f_v3_c529/` | `C 5.29` (早期) | `0x1F` 人像骨架 v3（RepVGG 重参数化 + 教师蒸馏 + YUV420 增强，16 层卷积） | `people_0x1f_v3_rep.pt`、`people_0x1f_v3_qat.pt`、`people_0x1f_v3_weights.npz` |
+| `people_0x1f_v4_c529/` | **`C 5.29` – `C 5.30`** | **`0x1F` 人像 10 类刚性脊柱中线骨架 v4**（`eye/nose/ear/head_box/neck/chest/pelvis/shoulder/elbow/body_box`，侧脸眼召回 `+12.05 pp`、树干误眼 `0.00%`，`wraps = 0`） | `people_0x1f_v4_rep.pt`、`people_0x1f_v4_qat.pt`、`people_0x1f_v4_weights.npz` |
 | `bird_0x20_v1_c466_c528/` | `C 4.66` – `C 5.28` | `0x20` 鸟类 7 点骨架 v1（15 层卷积） | `bird_0x20_v1_fp32.pt`、`bird_0x20_v1_qat.pt`、`bird_0x20_v1_weights.npz` |
+| `bird_0x20_v2_c529/` | `C 5.29` (早期) | `0x20` 鸟类骨架 v2（RepVGG 重参数化 + 教师蒸馏，15 层卷积） | `bird_0x20_v2_rep.pt`、`bird_0x20_v2_qat.pt`、`bird_0x20_v2_weights.npz` |
+| `bird_0x20_v3_c529/` | `C 5.29` (中期) | `0x20` 鸟类骨架 v3（加入 Z8 实拍高难鸟图精调，15 层卷积） | `bird_0x20_v3_rep.pt`、`bird_0x20_v3_qat.pt`、`bird_0x20_v3_weights.npz` |
+| `bird_0x20_v4_acro_c529/` | **`C 5.29` – `C 5.30`** | **`0x20` 鸟类 8 类全身解剖 + 倒挂/特化精调骨架 v4**（`eye/head_box/beak/crown/wing/legs/tail/body`，倒挂鸟眼召回 `18.13% → 75.13%`，Z8 实拍 240 图 `76.81%`，`wraps = 0`） | `bird_0x20_v4_acro_rep.pt`、`bird_0x20_v4_acro_qat.pt`、`bird_0x20_v4_acro_weights.npz` |
 
 ---
 
