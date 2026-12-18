@@ -79,6 +79,60 @@ static void print_stat(const char *label, const diff_stat_t *st)
            (int)stat_overall(st), st->mismatches);
 }
 
+/* v4.1: run scalar (and NEON on ARM64) with the same one-shot prior and
+ * require bit-exact agreement.  Returns the number of failed conditions. */
+static long run_prior_case(const char *label, const uint8_t q7[16][4][65],
+                           const z8_npd_prior_t *pr, int want_bypass)
+{
+    static z8_npd_workspace_t ws_s;
+    static z8_npd_frame_out_t out_s, plain;
+    long bad = 0;
+
+    memcpy(ws_s.q7, q7, sizeof(ws_s.q7));
+    memset(&plain, 0, sizeof(plain));
+    memset(&ws_s.prior, 0, sizeof(ws_s.prior));
+    z8_npd_infer_q7_scalar(ws_s.q7, &plain, &ws_s);
+
+    ws_s.prior = *pr;
+    memset(&out_s, 0, sizeof(out_s));
+    z8_npd_infer_q7_scalar(ws_s.q7, &out_s, &ws_s);
+    if (ws_s.prior.magic != 0u) bad++;
+    if (ws_s.prior.temp_bypassed != (uint8_t)want_bypass) bad++;
+    /* guidance must never touch quality or the single-window scores */
+    if (memcmp(out_s.quality, plain.quality, sizeof(plain.quality)) != 0) bad++;
+    if (memcmp(out_s.score_single, plain.score_single,
+               sizeof(plain.score_single)) != 0) bad++;
+
+#if defined(__aarch64__)
+    {
+        static z8_npd_workspace_t ws_n;
+        static z8_npd_frame_out_t out_n;
+        diff_stat_t st = {0};
+
+        memcpy(ws_n.q7, q7, sizeof(ws_n.q7));
+        ws_n.prior = *pr;
+        memset(&out_n, 0, sizeof(out_n));
+        z8_npd_infer_q7_neon(ws_n.q7, &out_n, &ws_n);
+        compare_out(&out_n, &out_s, &st);
+        print_stat(label, &st);
+        bad += st.mismatches;
+        if (ws_n.prior.magic != 0u) bad++;
+        if (ws_n.prior.temp_bypassed != (uint8_t)want_bypass) bad++;
+    }
+#endif
+
+    /* no leak into the following unguided call */
+    memset(&out_s, 0, sizeof(out_s));
+    z8_npd_infer_q7_scalar(ws_s.q7, &out_s, &ws_s);
+    {
+        diff_stat_t st = {0};
+        compare_out(&out_s, &plain, &st);
+        bad += st.mismatches;
+    }
+    printf("%s: %s\n", label, (bad == 0) ? "PASS" : "FAIL");
+    return bad;
+}
+
 int main(int argc, char **argv)
 {
     const char *path = (argc > 1) ? argv[1] : "parity_vectors.bin";
@@ -119,6 +173,10 @@ int main(int argc, char **argv)
     int32_t max_norm_diff = 0;
     long norm_mismatches = 0;
     long gated_windows = 0;
+    static uint8_t first_q7[16][4][65];
+    static uint8_t peak_q7[16][4][65]; /* one sharp window replicated x16 */
+    static uint8_t peak_score[65];
+    int have_peak = 0;
 
     for (uint32_t fi = 0; fi < n_frames; fi++) {
         uint32_t meta[4];
@@ -199,6 +257,18 @@ int main(int argc, char **argv)
         z8_npd_infer_q7_scalar(ws_scalar.q7, &out_s, &ws_scalar);
         compare_out(&out_s, &ref, &st_scalar);
 
+        if (fi == 0) memcpy(first_q7, ws_scalar.q7, sizeof(first_q7));
+        for (int w = 0; w < 16 && !have_peak; w++) {
+            int mx = 0;
+            for (int l = 0; l < 65; l++)
+                if (out_s.score_single[w][l] > mx) mx = out_s.score_single[w][l];
+            if (mx < 200 || out_s.quality[w] == 0) continue;
+            for (int k = 0; k < 16; k++)
+                memcpy(peak_q7[k], ws_scalar.q7[w], sizeof(peak_q7[k]));
+            memcpy(peak_score, out_s.score_single[w], sizeof(peak_score));
+            have_peak = 1;
+        }
+
 #if defined(__aarch64__)
         for (int w = 0; w < 16; w++) {
             z8_npd_normalize_window(L[w], R[w], ws_neon.q7[w]);
@@ -234,8 +304,56 @@ int main(int argc, char **argv)
 #if defined(__aarch64__)
     total_mis += st_neon.mismatches + st_neon_vs_scalar.mismatches;
 #endif
+    /* v4.1 guided cases */
+    {
+        z8_npd_prior_t pr;
+        int arg = 0, far_lag = -1;
+
+        memset(&pr, 0, sizeof(pr));
+        pr.magic = Z8_NPD_PRIOR_MAGIC;
+        pr.use_win_weight = 1u;
+        for (int w = 0; w < 16; w++)
+            pr.win_weight_q7[w] = (uint8_t)((w < 4) ? 224 - 32 * w
+                                                    : ((w == 15) ? 0 : 80));
+        total_mis += run_prior_case("v4.1 #2 eye weights", first_q7, &pr, 0);
+
+        if (!have_peak) {
+            printf("v4.1 #3: no window with score >= 200: FAIL\n");
+            total_mis++;
+        } else {
+            for (int l = 1; l < 65; l++)
+                if (peak_score[l] > peak_score[arg]) arg = l;
+            for (int c = 0; c < 65 && far_lag < 0; c++) {
+                int ok = (c > arg + 8 || c < arg - 8);
+                int lmax = 0;
+                for (int l = c - 2; l <= c + 2; l++)
+                    if (l >= 0 && l < 65 && peak_score[l] > lmax) lmax = peak_score[l];
+                if (ok && lmax <= Z8_NPD_ATT_BASE + 24 &&
+                    ((int)peak_score[arg] - lmax) >= 64)
+                    far_lag = c;
+            }
+
+            memset(&pr, 0, sizeof(pr));
+            pr.magic = Z8_NPD_PRIOR_MAGIC;
+            pr.use_temp_prior = 1u;
+            pr.temp_lag_idx = (uint8_t)arg;
+            pr.temp_strength = 24u;
+            pr.temp_halfwidth = 6u;
+            total_mis += run_prior_case("v4.1 #3 temporal prior", peak_q7,
+                                        &pr, 0);
+
+            if (far_lag < 0) {
+                printf("v4.1 #3 bypass: no quiet far lag: FAIL\n");
+                total_mis++;
+            } else {
+                pr.temp_lag_idx = (uint8_t)far_lag;
+                total_mis += run_prior_case("v4.1 #3 unanimous bypass",
+                                            peak_q7, &pr, 1);
+            }
+        }
+    }
+
     printf("RESULT: %s  max_abs_diff = %d  total_mismatches = %ld\n",
            (overall == 0 && total_mis == 0) ? "PASS" : "FAIL",
            (int)overall, total_mis);
-    return (overall == 0 && total_mis == 0) ? 0 : 1;
-}
+    return (overall == 0 && total_mis == 0) ? 0 : 1;}

@@ -27,6 +27,7 @@
 #include "z8_probe_np2k.h"
 #include "z8_probe_npd.h"
 #include "z8_probe_rev.h"
+#include "z8_probe_s1.h"
 #include "z8_npd_infer.h"
 
 extern uint64_t z8p_test_auto_step;
@@ -168,7 +169,14 @@ void z8p_host_sleep(uint32_t ms)
 #define NPD_AFROOT_VA  0xA03751398ull
 #define NPD_ROOTOBJ_VA 0xA03752000ull
 #define NPD_SERVO_VA   0xA037DB940ull
+#define NPD_ZGEN_VA_T  0xA045C5704ull
+#define NPD_ZIDX_VA_T  0xA045B70C4ull
+#define NPD_ZBANK_VA_T 0xA045BB100ull
 #define MOCK_CTX_BYTES 0x8C000u
+
+_Alignas(16) static uint8_t g_zgen[4];
+_Alignas(16) static uint8_t g_zidx[4];
+_Alignas(16) static uint8_t g_zbank[0xA400];
 
 _Alignas(64) static uint8_t g_ctx[MOCK_CTX_BYTES];
 _Alignas(16) static uint8_t g_lens[8];
@@ -197,6 +205,12 @@ const uint8_t *z8p_test_np2k_map(uint64_t va)
     if (g_mock_servo_en && va >= NPD_SERVO_VA && va < NPD_SERVO_VA + sizeof(g_servo))
         return g_servo + (size_t)(va - NPD_SERVO_VA);
     if (g_mock_lens_id_en) {
+        if (va >= NPD_ZGEN_VA_T && va < NPD_ZGEN_VA_T + sizeof(g_zgen))
+            return g_zgen + (size_t)(va - NPD_ZGEN_VA_T);
+        if (va >= NPD_ZIDX_VA_T && va < NPD_ZIDX_VA_T + sizeof(g_zidx))
+            return g_zidx + (size_t)(va - NPD_ZIDX_VA_T);
+        if (va >= NPD_ZBANK_VA_T && va < NPD_ZBANK_VA_T + sizeof(g_zbank))
+            return g_zbank + (size_t)(va - NPD_ZBANK_VA_T);
         if (va >= NPD_EXIF_VA_T && va < NPD_EXIF_VA_T + sizeof(g_exif_lens))
             return g_exif_lens + (size_t)(va - NPD_EXIF_VA_T);
         if (va >= NPD_AFINFO_VA && va < NPD_AFINFO_VA + sizeof(g_afinfo))
@@ -383,6 +397,9 @@ static void mock_reset(uint64_t cntfrq)
     memset(g_afx9, 0, sizeof(g_afx9));
     memset(g_afroot, 0, sizeof(g_afroot));
     memset(g_rootobj, 0, sizeof(g_rootobj));
+    memset(g_zgen, 0, sizeof(g_zgen));
+    memset(g_zidx, 0, sizeof(g_zidx));
+    memset(g_zbank, 0, sizeof(g_zbank));
     g_mock_lens_id_en = 0;
     g_mock_servo_en = 0;
     memset(g_servo, 0, sizeof(g_servo));
@@ -1209,6 +1226,46 @@ static void check_header_matches_state(const uint8_t *file,
           r32(file, Z8P_NPD_H_ACTIVE_TIERBC_REDBOX) ==
               st->active_tierbc_redbox_frames,
           "hdr v4 leadlag/tierbc telemetry mismatch");
+    CHECK(r32(file, Z8P_NPD_H_S1_F_OPEN_Q8) == st->s1_f_open_q8,
+          "hdr s1 f_open mismatch");
+    CHECK(r32(file, Z8P_NPD_H_P23_MAGIC) == Z8_NPD_PRIOR_MAGIC &&
+          r32(file, Z8P_NPD_H_P23_EYE_GUIDED) == st->npd_eye_guided_frames &&
+          r32(file, Z8P_NPD_H_P23_TEMP_PRIOR) == st->npd_temp_prior_frames &&
+          r32(file, Z8P_NPD_H_P23_TEMP_RESET) == st->npd_temp_reset_frames,
+          "hdr p23 telemetry mismatch");
+    for (i = 0x340u; i < 0x368u; i += 4u) {
+        if (r32(file, i) != 0u) {
+            CHECK(0, "hdr reserved word %#x non-zero", i);
+            break;
+        }
+    }
+    for (i = 0x3B8u; i < 0x400u; i += 4u) {
+        if (r32(file, i) != 0u) {
+            CHECK(0, "hdr reserved word %#x non-zero", i);
+            break;
+        }
+    }
+    CHECK(r32(file, Z8P_NPD_H_TD3_MAGIC) == Z8P_NPD_TD3_MAGIC &&
+          r32(file, Z8P_NPD_H_TD3_SAMPLES) == st->td3_samples &&
+          r32(file, Z8P_NPD_H_TD3_D0_MODE_MASK) == st->td3_d0_mode_mask &&
+          r32(file, Z8P_NPD_H_TD3_CFG_MODE_MASK) == st->td3_cfg_mode_mask &&
+          r32(file, Z8P_NPD_H_TD3_AREA_SEL_MASK) == st->td3_area_sel_mask &&
+          r32(file, Z8P_NPD_H_TD3_IDLE_ACT_HITS) == st->td3_idle_act_hits &&
+          r32(file, Z8P_NPD_H_TD3_IDLE_MODES) == st->td3_idle_modes &&
+          r32(file, Z8P_NPD_H_TD3_IDLE_D0_WH) == st->td3_idle_d0_wh &&
+          r32(file, Z8P_NPD_H_TD3_IDLE_D0_CXY) == st->td3_idle_d0_cxy &&
+          r32(file, Z8P_NPD_H_TD3_IDLE_CFG_XY1) == st->td3_idle_cfg_xy1 &&
+          r32(file, Z8P_NPD_H_TD3_IDLE_CFG_XY2) == st->td3_idle_cfg_xy2 &&
+          r32(file, Z8P_NPD_H_TD3_ACT_MODES) == st->td3_act_modes &&
+          r32(file, Z8P_NPD_H_TD3_ACT_D0_WH) == st->td3_act_d0_wh &&
+          r32(file, Z8P_NPD_H_TD3_ACT_D0_CXY) == st->td3_act_d0_cxy &&
+          r32(file, Z8P_NPD_H_TD3_ACT_CFG_XY1) == st->td3_act_cfg_xy1 &&
+          r32(file, Z8P_NPD_H_TD3_ACT_CFG_XY2) == st->td3_act_cfg_xy2 &&
+          r32(file, Z8P_NPD_H_TD3_ACT_CX_MM) == st->td3_act_cx_mm &&
+          r32(file, Z8P_NPD_H_TD3_ACT_CY_MM) == st->td3_act_cy_mm &&
+          r32(file, Z8P_NPD_H_TD3_IDLE_CX_MM) == st->td3_idle_cx_mm &&
+          r32(file, Z8P_NPD_H_TD3_IDLE_CY_MM) == st->td3_idle_cy_mm,
+          "hdr td3 telemetry mismatch");
     if (total == 0ull) {
         CHECK(r32(file, Z8P_NPD_H_INFER_MIN_US) == 0u,
               "hdr empty min");
@@ -1740,6 +1797,9 @@ static void mock_set_lens_id(const char *make, const char *model,
     memset(g_afx9, 0, sizeof(g_afx9));
     memset(g_afroot, 0, sizeof(g_afroot));
     memset(g_rootobj, 0, sizeof(g_rootobj));
+    memset(g_zgen, 0, sizeof(g_zgen));
+    memset(g_zidx, 0, sizeof(g_zidx));
+    memset(g_zbank, 0, sizeof(g_zbank));
     if (make != NULL) {
         size_t n = strlen(make);
         if (n > 5u) n = 5u;
@@ -1909,6 +1969,207 @@ static void test_viltrox_lens_and_support_mask(void)
           st->active_sparse_redbox_frames, st->active_redbox_frames);
 
     printf("NPD 05.10 Viltrox lens routing / support-mask / sparse-redbox PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Stopped-down fast prime: full-open F from lens_desc + 0x04         */
+/* ------------------------------------------------------------------ */
+static void test_stopped_down_fast_prime(void)
+{
+    static const struct {
+        const char *make; const char *model;
+        uint16_t f_open;
+        uint32_t prof; uint32_t stored_open;
+    } sc[5] = {
+        { "", "", 0x1ECu, Z8P_NPD_LENS_PROF_3RDPARTY_FAST, 0x1ECu },
+        { "", "", 0x2E0u, Z8P_NPD_LENS_PROF_NIKKOR, 0x2E0u },
+        { "NIKON", "NIKKOR Z 50mm f/1.8 S", 0x1ECu,
+          Z8P_NPD_LENS_PROF_NIKKOR, 0x1ECu },
+        { "", "", 0x80u, Z8P_NPD_LENS_PROF_NIKKOR, 0u },
+        { "", "", 0x100u, Z8P_NPD_LENS_PROF_NIKKOR, 0u },
+    };
+    z8p_npd_shadow_state_t *st;
+    uint32_t k;
+
+    for (k = 0u; k < 5u; k++) {
+        mock_reset(24000000ull);
+        mock_set_lens_id(sc[k].make, sc[k].model, 0x030Cu, 1u, 135u);
+        w16(g_afx9, 0x04u, sc[k].f_open);
+        mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+        st = z8p_npd_state();
+        z8p_npd_on_grid_done(NPD_CTX_VA_T);
+        CHECK(st->lens_profile_id == sc[k].prof &&
+              st->lens_f_num_q8 == 0x030Cu &&
+              st->s1_f_open_q8 == sc[k].stored_open &&
+              ((st->lens_detect_flags & Z8P_NPD_LDET_OPEN_FNUM) != 0u) ==
+                  (sc[k].stored_open != 0u),
+              "stopped-down case %u prof=%u f_open=%#x flags=%#x", k,
+              st->lens_profile_id, st->s1_f_open_q8, st->lens_detect_flags);
+    }
+    printf("NPD stopped-down fast prime detection PASS\n");
+}
+
+/* Write one live Z-mount bank; the other (inactive) bank gets `stale`. */
+static void mock_set_zmount(uint32_t gen, uint32_t idx, const char *make,
+                            const char *model, const char *stale)
+{
+    uint32_t stride = (gen == 2u) ? 0x51E3u : 0x1FBAu;
+    uint32_t mo = (gen == 2u) ? 0x76u : 0x12u;
+    uint32_t mk = (gen == 2u) ? 0xB6u : 0x52u;
+    uint8_t *bank = g_zbank + idx * stride;
+    uint8_t *other = g_zbank + (idx ^ 1u) * stride;
+    size_t n;
+
+    memset(g_zbank, 0, sizeof(g_zbank));
+    w32(g_zgen, 0u, gen);
+    w32(g_zidx, 0u, 0x100u | idx); /* only bit 0 selects the bank */
+    n = strlen(make);
+    memcpy(bank + mk, make, (n > 5u) ? 5u : n);
+    n = strlen(model);
+    memcpy(bank + mo, model, (n > 47u) ? 47u : n);
+    n = strlen(stale);
+    memcpy(other + mo, stale, (n > 47u) ? 47u : n);
+    g_mock_lens_id_en = 1;
+}
+
+static void test_zmount_live_lens_model(void)
+{
+    static const struct {
+        const char *make; const char *model;
+        uint16_t f_num; uint16_t f_open; uint32_t prof;
+    } sc[5] = {
+        { "", "Viltrox AF 135mm f/1.8 LAB Z", 0x599u, 0x80u,
+          Z8P_NPD_LENS_PROF_VILTROX_135 },
+        { "", "Viltrox AF 28mm f/4.5 Z", 0x480u, 0u,
+          Z8P_NPD_LENS_PROF_NIKKOR },
+        { "", "Tamron 50-400mm f/4.5-6.3 Di III VC VXD", 0x480u, 0u,
+          Z8P_NPD_LENS_PROF_NIKKOR },
+        { "", "Viltrox AF 85mm f/1.4 Pro Z", 0x400u, 0u,
+          Z8P_NPD_LENS_PROF_3RDPARTY_FAST },
+        { "NIKON", "NIKKOR Z 135mm f/1.8 S Plena", 0x1ECu, 0x100u,
+          Z8P_NPD_LENS_PROF_NIKKOR },
+    };
+    z8p_npd_shadow_state_t *st;
+    uint32_t gen, idx, k;
+
+    /* Both protocol generations, both double-buffer indices. */
+    for (gen = 1u; gen <= 2u; gen++) {
+        for (idx = 0u; idx < 2u; idx++) {
+            mock_reset(24000000ull);
+            mock_set_lens_id(NULL, NULL, 0x599u, 1u, 135u);
+            mock_set_zmount(gen, idx, "VILTR", sc[0].model,
+                            "NIKKOR Z DECOY");
+            mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+            st = z8p_npd_state();
+            z8p_npd_on_grid_done(NPD_CTX_VA_T);
+            CHECK(st->lens_profile_id == Z8P_NPD_LENS_PROF_VILTROX_135 &&
+                  (st->lens_detect_flags & Z8P_NPD_LDET_ZMOUNT_STR) != 0u &&
+                  strcmp((const char *)st->lens_model, sc[0].model) == 0 &&
+                  strcmp((const char *)st->lens_make, "VILTR") == 0,
+                  "zmount gen=%u idx=%u prof=%u flags=%#x model=%s", gen, idx,
+                  st->lens_profile_id, st->lens_detect_flags,
+                  (const char *)st->lens_model);
+        }
+    }
+
+    /* Model-exact classification, EXIF empty. */
+    for (k = 0u; k < 5u; k++) {
+        mock_reset(24000000ull);
+        mock_set_lens_id(NULL, NULL, sc[k].f_num, 1u, 135u);
+        w16(g_afx9, 0x04u, sc[k].f_open);
+        mock_set_zmount(2u, k & 1u, sc[k].make, sc[k].model, "");
+        mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+        st = z8p_npd_state();
+        z8p_npd_on_grid_done(NPD_CTX_VA_T);
+        CHECK(st->lens_profile_id == sc[k].prof &&
+              st->s1_f_open_q8 == 0u &&
+              (st->lens_detect_flags & Z8P_NPD_LDET_ZMOUNT_STR) != 0u,
+              "zmount case %u prof=%u f_open=%#x flags=%#x", k,
+              st->lens_profile_id, st->s1_f_open_q8, st->lens_detect_flags);
+    }
+
+    /* Lens swap on the same state: no latch, no Nikon EXIF. */
+    mock_reset(24000000ull);
+    mock_set_lens_id(NULL, NULL, 0x599u, 1u, 135u);
+    mock_set_zmount(2u, 0u, "", sc[0].model, "");
+    mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->lens_profile_id == Z8P_NPD_LENS_PROF_VILTROX_135,
+          "swap before prof=%u", st->lens_profile_id);
+    mock_set_lens_id(NULL, NULL, 0x480u, 1u, 400u);
+    mock_set_zmount(2u, 1u, "", sc[2].model, sc[0].model);
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->lens_profile_id == Z8P_NPD_LENS_PROF_NIKKOR &&
+          st->lens_disp_bias_q8 == -32,
+          "swap after prof=%u bias=%d", st->lens_profile_id,
+          st->lens_disp_bias_q8);
+
+    /* Stale EXIF make ignored; zoom excluded; slashless F1.8 by name. */
+    {
+        static const struct {
+            const char *exif_make; const char *model;
+            uint16_t f_num; uint32_t prof;
+        } pc[3] = {
+            { "NIKON", "Viltrox AF 135mm f/1.8 LAB Z", 0x01CDu,
+              Z8P_NPD_LENS_PROF_VILTROX_135 },
+            { NULL, "Tamron 35-150mm f/2-2.8 Di III VXD", 0x0200u,
+              Z8P_NPD_LENS_PROF_NIKKOR },
+            { NULL, "Viltrox AF 85mm F1.8 Z", 0x0400u,
+              Z8P_NPD_LENS_PROF_3RDPARTY_FAST },
+        };
+        for (k = 0u; k < 3u; k++) {
+            mock_reset(24000000ull);
+            mock_set_lens_id(pc[k].exif_make, NULL, pc[k].f_num, 1u, 135u);
+            mock_set_zmount(2u, 0u, "", pc[k].model, "");
+            mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+            st = z8p_npd_state();
+            z8p_npd_on_grid_done(NPD_CTX_VA_T);
+            CHECK(st->lens_profile_id == pc[k].prof,
+                  "zmount polish case %u prof=%u make=%s", k,
+                  st->lens_profile_id, (const char *)st->lens_make);
+        }
+    }
+    printf("NPD live Z-mount LensModel recognition PASS\n");
+}
+
+/* f/1.00 sentinel rejection + no sticky fast-prime latch. */
+static void test_fopen_sentinel_and_no_latch(void)
+{
+    z8p_npd_shadow_state_t *st;
+
+    /* a) f/1.92 live + 0x100 sentinel at +0x04 */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "", 0x01ECu, 1u, 135u);
+    w16(g_afx9, 0x04u, 0x100u);
+    mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->lens_profile_id == Z8P_NPD_LENS_PROF_3RDPARTY_FAST &&
+          st->s1_f_open_q8 == 0u &&
+          (st->lens_detect_flags & Z8P_NPD_LDET_OPEN_FNUM) == 0u,
+          "sentinel prof=%u f_open=%#x", st->lens_profile_id,
+          st->s1_f_open_q8);
+
+    /* b) stopped down to f/3.05, full-open f/1.92 */
+    mock_reset(24000000ull);
+    mock_set_lens_id("", "", 0x030Cu, 1u, 135u);
+    w16(g_afx9, 0x04u, 0x1ECu);
+    mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+    st = z8p_npd_state();
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->lens_profile_id == Z8P_NPD_LENS_PROF_3RDPARTY_FAST,
+          "stopped-down prof=%u", st->lens_profile_id);
+
+    /* c) no latch: f/4 + invalid full-open + no name falls back at once. */
+    mock_set_lens_id("", "", 0x0400u, 1u, 135u);
+    w16(g_afx9, 0x04u, 0x80u);
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->lens_profile_id == Z8P_NPD_LENS_PROF_NIKKOR &&
+          st->lens_disp_bias_q8 == -32 && st->lens_f_num_q8 == 0x0400u,
+          "no-latch prof=%u bias=%d", st->lens_profile_id,
+          st->lens_disp_bias_q8);
+    printf("NPD f-open sentinel rejection / no latch PASS\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -2306,8 +2567,855 @@ static void test_clean_rescue_d1(void)
         g_mock_servo_en = 0;
     }
 
+    /* 10l: 0x40E0E530 / 0x40E0F258 exit guard: cmd[] is only 24 bytes, so
+     * cmd[3] / cmd[10] canaries must survive every branch. */
+    {
+        z8p_npd_shadow_state_t *st;
+        z8p_servo_out_arg_t arg;
+        int32_t cmd[16], want[16];
+        uint32_t op, k, i;
+        static const struct {
+            uint32_t prof; uint32_t op_in; int32_t vel; int32_t def;
+            int32_t last_dir; int32_t vel_out; uint32_t op_out;
+            uint32_t brake; uint32_t damp; uint32_t lead;
+        } sc[9] = {
+            { 0u, 3u, -604, 422, 0, -604, 3u, 0u, 0u, 0u },  /* Nikkor     */
+            { 0u, 4u, 0, 422, 0, 0, 4u, 0u, 0u, 0u },        /* Nikkor op4 */
+            { 2u, 3u, -604, 422, 0, 0, 4u, 1u, 0u, 0u },     /* wrong way  */
+            { 1u, 3u, 870, 545, 0, 0, 4u, 0u, 1u, 0u },      /* <4 px      */
+            { 2u, 3u, 800, 1536, -1, 0, 4u, 0u, 1u, 0u },    /* rev <12 px */
+            { 2u, 3u, 800, 1536, 1, 300, 3u, 0u, 0u, 1u },   /* 4..12 px   */
+            { 2u, 3u, 800, 3072, 1, 400, 3u, 0u, 0u, 1u },   /* ==12 px    */
+            { 2u, 3u, 800, 3840, 0, 400, 3u, 0u, 0u, 1u },   /* >12 px     */
+            { 2u, 4u, 0, 545, 0, 0, 4u, 0u, 0u, 0u },        /* op4 pass   */
+        };
+        mock_reset(24000000ull);
+        st = z8p_npd_state();
+        g_mock_servo_en = 1;
+        for (k = 0u; k < 9u; k++) {
+            z8p_test_cv = 2000000000ull + (uint64_t)k;
+            st->op3_rev_ts = 0ull;
+            st->op3_last_dir = sc[k].last_dir;
+            st->op3_last_dir_ts = (sc[k].last_dir != 0)
+                                      ? z8p_test_cv - 200000ull : 0ull;
+            st->lens_profile_id = sc[k].prof;
+            st->ll_have_prev = 1u;
+            st->ll_prev_ts = z8p_test_cv;
+            st->ll_prev_med_q8 = sc[k].def;
+            st->ll_brake_frames = 0u;
+            st->ll_damp_frames = 0u;
+            st->ll_lead_frames = 0u;
+            st->last_servo_op = 0xFu;
+            st->last_servo_ts = 0ull;
+            for (i = 0u; i < 16u; i++) cmd[i] = 0x7777;
+            cmd[0] = sc[k].vel;
+            cmd[3] = (int32_t)0x5A5A5A5Au;
+            cmd[10] = (int32_t)0xDEADBEEFu;
+            memcpy(want, cmd, sizeof(want));
+            want[0] = sc[k].vel_out;
+            op = sc[k].op_in;
+            arg.cmd = cmd;
+            arg.drive_op = &op;
+            w32(g_servo, 0u, 0x55555555u);
+            w32(g_servo, 12u, 0x55555555u);
+            z8p_servo_op3_guard_e530_hook(&arg);
+            CHECK(memcmp(cmd, want, sizeof(cmd)) == 0 && op == sc[k].op_out,
+                  "e530 case %u cmd0=%d cmd3=%#x cmd10=%#x op=%u", k, cmd[0],
+                  (uint32_t)cmd[3], (uint32_t)cmd[10], op);
+            CHECK(st->ll_brake_frames == sc[k].brake &&
+                  st->ll_damp_frames == sc[k].damp &&
+                  st->ll_lead_frames == sc[k].lead,
+                  "e530 case %u brake=%u damp=%u lead=%u", k,
+                  st->ll_brake_frames, st->ll_damp_frames,
+                  st->ll_lead_frames);
+            CHECK(st->last_servo_op == sc[k].op_out &&
+                  st->last_servo_ts == z8p_test_cv,
+                  "e530 case %u last_servo_op=%u", k, st->last_servo_op);
+            CHECK(r32(g_servo, 12u) == 0x55555555u &&
+                  r32(g_servo, 0u) ==
+                      ((sc[k].brake + sc[k].damp + sc[k].lead != 0u)
+                           ? (uint32_t)sc[k].vel_out : 0x55555555u),
+                  "e530 case %u servo vel=%#x op=%#x", k, r32(g_servo, 0u),
+                  r32(g_servo, 12u));
+        }
+
+        /* FTZ mount (3) selects step op 2; exact 24-byte cmd for ASan. */
+        {
+            int32_t small[6] = { -604, 1, 2, 3, 4, 5 };
+            mock_set_lens_id("", "Viltrox AF 135/1.8 LAB Z", 0x01CDu, 3u, 135u);
+            st->lens_profile_id = Z8P_NPD_LENS_PROF_VILTROX_135;
+            st->ll_prev_ts = z8p_test_cv;
+            st->ll_prev_med_q8 = 422;
+            op = 3u;
+            arg.cmd = small;
+            arg.drive_op = &op;
+            z8p_servo_op3_guard_e530_hook(&arg);
+            CHECK(small[0] == 0 && small[3] == 3 && small[5] == 5 &&
+                  op == 2u && st->last_servo_op == 2u,
+                  "e530 FTZ step op=%u cmd0=%d", op, small[0]);
+        }
+        g_mock_lens_id_en = 0;
+        g_mock_servo_en = 0;
+    }
+
+    /* 10m: frame flags prefer a fresh (<=60 ms) guard drive_op over the
+     * 0xA037DB94C word, and fall back once it is stale. */
+    {
+        z8p_np2k_ipu_probe_t *ipp = z8p_np2k_ipu_probe();
+        z8p_npd_shadow_state_t *st;
+        uint32_t k;
+        for (k = 0u; k < 2u; k++) {
+            uint32_t fl;
+            mock_reset(24000000ull);
+            mock_setup_layout(g_good_L, g_good_R, cal_d + 300, 0u);
+            if (ipp != NULL) ipp->h9_seq = 0u;
+            st = z8p_npd_state();
+            g_mock_servo_en = 1;
+            w32(g_servo, 4u, 17420u);
+            w32(g_servo, 12u, 7u);
+            z8p_test_cv = 2000000000ull;
+            st->last_servo_op = 3u;
+            st->last_servo_ts = z8p_test_cv - ((k == 0u) ? 10u : 61u) * 24000ull;
+            z8p_npd_on_grid_done(NPD_CTX_VA_T);
+            fl = r32(ring_slot_ptr(z8p_npd_staging(), 0u), Z8P_NPD_FR_FLAGS);
+            CHECK(((fl >> Z8P_NPD_FR_FLAG_OP_SHIFT) & 0xFu) ==
+                      ((k == 0u) ? 3u : 7u),
+                  "10m case %u flags=0x%x", k, fl);
+            g_mock_servo_en = 0;
+        }
+    }
+
     printf("NPD 05.12 clean 1.0x optical truth & D==1 full-speed rescue PASS\n");
     printf("NPD 05.15 anti-bokeh consensus & flip-veto & v6 step-resp PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 10: 05.29.00 S1 Active Eye-Center Single-Cell Selection       */
+/* ------------------------------------------------------------------ */
+#define S1T_BASE      0xA03700000ull
+#define S1T_BYTES     0x100000u
+#define S1T_SCTX      0xA037D9650ull
+#define S1T_U         0xA037DBF50ull
+#define S1T_U_OTHER   0xA037DBF90ull
+#define S1T_PKT       0xA037DC400ull
+#define S1T_PKT_B     0xA037DC800ull
+#define S1T_LENS      0xA037DC500ull
+#define S1T_CTX24     0xA037DF350ull
+#define S1T_XOPT      0xA037E0000ull
+#define S1T_XIPU      0xA037E1000ull
+#define S1T_GDEF      0xA037E2000ull
+#define S1T_GST       0xA037E3000ull
+#define S1T_GCH       0xA037E4000ull
+#define S1T_P90       0xA037E5000ull
+#define S1T_CHTBL     0xA037E6000ull
+
+_Alignas(4096) static uint8_t g_s1_mem[S1T_BYTES];
+static uint64_t g_s1_conv_lens;
+static int32_t g_s1_conv_dku;
+static uint32_t g_s1_conv_calls;
+
+static void *s1t_map(uint64_t va)
+{
+    if (va < S1T_BASE || va >= S1T_BASE + S1T_BYTES) return NULL;
+    return g_s1_mem + (size_t)(va - S1T_BASE);
+}
+
+static uint8_t *s1p(uint64_t va)
+{
+    return g_s1_mem + (size_t)(va - S1T_BASE);
+}
+
+static int32_t s1t_conv(uint64_t lens, int32_t d_ku, int32_t *out)
+{
+    g_s1_conv_lens = lens;
+    g_s1_conv_dku = d_ku;
+    g_s1_conv_calls++;
+    *out = d_ku * 7 + 5;
+    return 1;
+}
+
+static int32_t s1t_conv_fail(uint64_t lens, int32_t d_ku, int32_t *out)
+{
+    (void)lens; (void)d_ku; (void)out;
+    return 0;
+}
+
+static void s1t_env(uint64_t cand_b)
+{
+    z8p_s1_host_env_t env;
+    memset(&env, 0, sizeof(env));
+    env.conv = s1t_conv;
+    env.map = s1t_map;
+    env.cand_b_pkt_va = cand_b;
+    z8p_s1_set_host_env(&env);
+}
+
+/* Geometry: col_pitch 64, col_w 64, x0 100, y0 200, row_shift_64 2
+ * (y0_shift 192, y0_eff 392).  Box centre (430, 1468) -> col 5 / row 4 ->
+ * idx_A 121.  def 123456, Bank-0 ch_best_focus 3456 (pkt+8 = 99999 decoy). */
+#define S1T_IDX 121u
+#define S1T_CX  430
+#define S1T_CY  1468
+#define S1T_STOCK 777
+#define S1T_HCAP 1000
+
+static void s1t_setup(uint32_t area_sel, uint32_t subj_det, uint32_t eye_idx,
+                      uint32_t st_eye)
+{
+    uint8_t *m = g_s1_mem;
+    uint32_t b;
+    memset(g_s1_mem, 0, sizeof(g_s1_mem));
+    mock_reset(24000000ull);
+    s1t_env(0ull);
+    g_s1_conv_calls = 0u;
+
+    w64(s1p(S1T_CTX24), 0x50u, S1T_U);
+    w32(s1p(S1T_U), 0x04u, (uint32_t)S1T_STOCK);
+    w32(s1p(S1T_U), 0x08u, (uint32_t)S1T_STOCK);
+    w32(s1p(S1T_PKT), 0x08u, 99999u);
+    w32(s1p(S1T_PKT), 0x0Cu, (uint32_t)S1T_HCAP);
+
+    w32(s1p(S1T_SCTX), 0x10u, area_sel);
+    w32(s1p(S1T_SCTX), 0x40u, 64u);
+    w32(s1p(S1T_SCTX), 0x44u, 64u);
+    w32(s1p(S1T_SCTX), 0x48u, 100u);
+    w32(s1p(S1T_SCTX), 0x4Cu, 200u);
+    w64(s1p(S1T_SCTX), 0x88u, S1T_XOPT);
+    w64(s1p(S1T_SCTX), 0x90u, S1T_P90);
+    w64(s1p(S1T_SCTX), 0xA0u, S1T_XIPU);
+    w64(s1p(S1T_SCTX), 0xE8u, S1T_GDEF);
+    w64(s1p(S1T_SCTX), 0xF0u, S1T_GST);
+    w64(s1p(S1T_SCTX), 0xF8u, S1T_GCH);
+
+    w32(s1p(S1T_XOPT), 0x148u, subj_det);
+    w32(s1p(S1T_XOPT), 0x64u, 2u);
+
+    w32(s1p(S1T_XIPU), 0x14u, eye_idx);
+    w16(s1p(S1T_XIPU), 0x8Cu, 0u);
+    /* Eye 1 box @0x60, Eye 2 box @0x74, Head box @0x24: centre + w/h. */
+    for (b = 0u; b < 3u; b++) {
+        static const uint32_t bo[3] = { 0x60u, 0x74u, 0x24u };
+        w16(s1p(S1T_XIPU), bo[b] + 0u, (uint32_t)S1T_CX);
+        w16(s1p(S1T_XIPU), bo[b] + 2u, (uint32_t)S1T_CY);
+        w16(s1p(S1T_XIPU), bo[b] + 4u, 100u);
+        w16(s1p(S1T_XIPU), bo[b] + 6u, 100u);
+    }
+    /* Head: w@0x28 h@0x2A (box 0x24 + 4/6) - same slots as above. */
+
+    /* S1-W: every neighbour cell invalid unless a test enables it. */
+    for (b = 0u; b < 493u; b++) w32(s1p(S1T_GDEF), 4u * b, 0x7FFFFFFFu);
+    w32(s1p(S1T_GDEF), 4u * S1T_IDX, 123456u);
+    w16(s1p(S1T_GST), 2u * S1T_IDX, st_eye);
+    w16(s1p(S1T_GCH), 2u * S1T_IDX, 2u);
+    w64(s1p(S1T_P90), 0u, S1T_CHTBL);
+    w16(s1p(S1T_CHTBL), 0u, 10u);
+    w32(s1p(S1T_CHTBL), 2u * 0x3BCu + 0x50u, 3456u);
+    w32(s1p(S1T_CHTBL), 1u * 0x3BCu + 0x50u, 111u);
+    (void)m;
+}
+
+static int32_t s1t_u4(void) { return (int32_t)r32(s1p(S1T_U), 0x04u); }
+static int32_t s1t_u8(void) { return (int32_t)r32(s1p(S1T_U), 0x08u); }
+
+static void s1t_run(int32_t lead)
+{
+    z8p_s1_on_traw_done(S1T_PKT, S1T_LENS, S1T_CTX24, lead);
+}
+
+static int s1t_untouched(void)
+{
+    return s1t_u4() == S1T_STOCK && s1t_u8() == S1T_STOCK;
+}
+
+/* S1-W helpers: grid cell (c, r) with calibrated defocus `cal` (ch idx 2,
+ * bias 3456) and gate state `stc`; eye boxes re-centred on (cx, cy). */
+static void s1t_cell(int c, int r, int32_t cal, uint32_t stc)
+{
+    uint32_t idx = (uint32_t)(r * 29 + c);
+    w32(s1p(S1T_GDEF), 4u * idx, (uint32_t)(cal + 3456));
+    w16(s1p(S1T_GST), 2u * idx, stc);
+    w16(s1p(S1T_GCH), 2u * idx, 2u);
+}
+
+static void s1t_cell_inv(int c, int r)
+{
+    w32(s1p(S1T_GDEF), 4u * (uint32_t)(r * 29 + c), 0x7FFFFFFFu);
+}
+
+static void s1t_boxes(int32_t cx, int32_t cy)
+{
+    uint32_t b;
+    static const uint32_t bo[3] = { 0x60u, 0x74u, 0x24u };
+    for (b = 0u; b < 3u; b++) {
+        w16(s1p(S1T_XIPU), bo[b] + 0u, (uint32_t)(uint16_t)cx);
+        w16(s1p(S1T_XIPU), bo[b] + 2u, (uint32_t)(uint16_t)cy);
+    }
+}
+
+/* Eye at col 14 / row 8 near the bottom of the row-8 stripe: cx 1028 (ex 0),
+ * cy 2887 -> r_eye 8; row 8 centre y 2744 (aey 143), row 9 centre y 3032
+ * (aey 145) - both inside ry 240, row 10 / row 7 excluded. */
+#define S1T_WCX 1028
+#define S1T_WCY 2887
+
+static void test_s1w_fusion(void)
+{
+    z8p_npd_shadow_state_t *st;
+    uint32_t subj;
+
+    /* People (1) / Animal (2) / Auto (0) / Bird (5) eye all apply. */
+    for (subj = 0u; subj < 6u; subj++) {
+        if (subj == 3u || subj == 4u) continue;
+        s1t_setup(3u, subj, 1u, 0u);
+        st = z8p_npd_state();
+        s1t_run(-300);
+        CHECK(!s1t_untouched() && st->s1_applied_eye == 1u &&
+              st->s1_applied_head == 0u,
+              "s1w eye subj=%u applied=%u", subj, st->s1_applied_eye);
+    }
+
+    /* Eye in the 2/3 vertical gap: both adjacent rows fuse with equal weight
+     * -> (10000 + 12000) / 2 = 11000 -> d_ku 11. */
+    s1t_setup(3u, 1u, 1u, 0u);
+    st = z8p_npd_state();
+    s1t_boxes(S1T_WCX, S1T_WCY);
+    s1t_cell(14, 8, 10000, 0u);
+    s1t_cell(14, 9, 12000, 0u);
+    s1t_run(0);
+    CHECK(!s1t_untouched() && g_s1_conv_dku == 11 && st->s1_fused_multi == 1u &&
+          st->s1_applied_eye == 1u,
+          "s1w gap fuse dku=%d multi=%u", g_s1_conv_dku, st->s1_fused_multi);
+
+    /* Row 10 (two bands away) is outside ry: must not contribute. */
+    s1t_setup(3u, 1u, 1u, 0u);
+    st = z8p_npd_state();
+    s1t_boxes(S1T_WCX, S1T_WCY);
+    s1t_cell(14, 8, 10000, 0u);
+    s1t_cell(14, 10, 20000, 0u);
+    s1t_run(0);
+    CHECK(g_s1_conv_dku == 10 && st->s1_fused_multi == 0u,
+          "s1w far row excluded dku=%d multi=%u", g_s1_conv_dku,
+          st->s1_fused_multi);
+
+    /* Eye centre cell invalid (st=3), valid neighbour in reach rescues. */
+    s1t_setup(3u, 1u, 1u, 0u);
+    st = z8p_npd_state();
+    s1t_boxes(S1T_WCX, S1T_WCY);
+    s1t_cell(14, 8, 10000, 3u);
+    s1t_cell(14, 9, 14000, 0u);
+    s1t_run(0);
+    CHECK(!s1t_untouched() && g_s1_conv_dku == 14 && st->s1_fb_st == 0u &&
+          st->s1_applied_eye == 1u && st->s1_fused_multi == 0u,
+          "s1w neighbour rescue dku=%d fb_st=%u", g_s1_conv_dku, st->s1_fb_st);
+
+    /* Foreground hijack: chest at delta 50000 > 24000 is rejected. */
+    s1t_setup(3u, 1u, 1u, 0u);
+    st = z8p_npd_state();
+    s1t_boxes(S1T_WCX, S1T_WCY);
+    s1t_cell(14, 8, 10000, 0u);
+    s1t_cell(14, 9, -40000, 0u);
+    s1t_run(0);
+    CHECK(g_s1_conv_dku == 10 && st->s1_fused_multi == 0u &&
+          st->s1_applied_eye == 1u,
+          "s1w chest hijack dku=%d multi=%u", g_s1_conv_dku,
+          st->s1_fused_multi);
+
+    /* Mid-range depth difference (12000 < delta <= 24000) is down-weighted but
+     * still fuses; result lies strictly between the two cells. */
+    s1t_setup(3u, 1u, 1u, 0u);
+    st = z8p_npd_state();
+    s1t_boxes(S1T_WCX, S1T_WCY);
+    s1t_cell(14, 8, 10000, 0u);
+    s1t_cell(14, 9, 30000, 0u);
+    s1t_run(0);
+    CHECK(g_s1_conv_dku > 10 && g_s1_conv_dku < 30 && st->s1_fused_multi == 1u,
+          "s1w mid depth dku=%d multi=%u", g_s1_conv_dku, st->s1_fused_multi);
+
+    /* Bird Head fallthrough: eye_idx 1 with w == 0 -> compact head @0x24. */
+    s1t_setup(3u, 5u, 1u, 0u);
+    st = z8p_npd_state();
+    w16(s1p(S1T_XIPU), 0x64u, 0u);
+    w16(s1p(S1T_XIPU), 0x28u, 0x100u);
+    w16(s1p(S1T_XIPU), 0x2Au, 0x80u);
+    s1t_run(-300);
+    CHECK(s1t_u4() == 998 && st->s1_applied_head == 1u &&
+          st->s1_applied_eye == 0u,
+          "s1w bird head fallthrough head=%u eye=%u", st->s1_applied_head,
+          st->s1_applied_eye);
+    /* Non-Bird with invalid eye box does NOT fall to the head. */
+    s1t_setup(3u, 1u, 1u, 0u);
+    st = z8p_npd_state();
+    w16(s1p(S1T_XIPU), 0x64u, 0u);
+    s1t_run(-300);
+    CHECK(s1t_untouched() && st->s1_byp_nobox == 1u,
+          "s1w people invalid eye must bypass");
+
+    /* row_shift_64 mask. */
+    s1t_setup(3u, 5u, 1u, 0u);
+    st = z8p_npd_state();
+    s1t_run(-300);
+    CHECK(st->s1_row_shift_mask == (1u << 2), "s1w mask=%x",
+          st->s1_row_shift_mask);
+    w32(s1p(S1T_XOPT), 0x64u, 5u);
+    s1t_run(-300);
+    CHECK(st->s1_row_shift_mask == ((1u << 2) | (1u << 5)), "s1w mask2=%x",
+          st->s1_row_shift_mask);
+
+    /* All gated cells invalid (st > 1 or sentinel) -> clean fallback. */
+    s1t_setup(3u, 1u, 1u, 3u);
+    st = z8p_npd_state();
+    s1t_boxes(S1T_WCX, S1T_WCY);
+    s1t_cell(14, 8, 10000, 2u);
+    s1t_cell(14, 9, 12000, 3u);
+    s1t_run(-300);
+    CHECK(s1t_untouched() && st->s1_fb_st == 1u && g_s1_conv_calls == 0u,
+          "s1w all gated st fb_st=%u", st->s1_fb_st);
+    s1t_cell_inv(14, 8);
+    s1t_cell_inv(14, 9);
+    s1t_run(-300);
+    CHECK(s1t_untouched() && st->s1_fb_inv == 1u && g_s1_conv_calls == 0u,
+          "s1w all sentinel fb_inv=%u", st->s1_fb_inv);
+}
+
+static void test_s1_eye_single_cell(void)
+{
+    z8p_npd_shadow_state_t *st;
+    int32_t steps_q8, total, steps_tr, exp_t;
+
+    /* Expected: raw_cal = 123456 - 3456 = 120000 -> d_ku 120 -> q8 845. */
+    steps_q8 = 120 * 7 + 5;
+
+    /* (a) Single-Point area_sel 0 and 8: 100 % bypass. */
+    s1t_setup(0u, 5u, 1u, 0u);
+    st = z8p_npd_state();
+    s1t_run(-300);
+    CHECK(s1t_untouched() && st->s1_byp_sp == 1u && st->s1_calls == 1u &&
+          st->s1_applied_eye == 0u && g_s1_conv_calls == 0u,
+          "s1 area_sel=0 byp_sp=%u calls=%u", st->s1_byp_sp, st->s1_calls);
+    w32(s1p(S1T_SCTX), 0x10u, 8u);
+    s1t_run(-300);
+    CHECK(s1t_untouched() && st->s1_byp_sp == 2u && g_s1_conv_calls == 0u,
+          "s1 area_sel=8 byp_sp=%u", st->s1_byp_sp);
+    w32(s1p(S1T_SCTX), 0x10u, 7u);
+    s1t_run(-300);
+    CHECK(!s1t_untouched() && st->s1_applied_eye == 1u,
+          "s1 area_sel=7 must activate");
+
+    /* (b) Candidate B pkt and u != u_cand_a bypass. */
+    s1t_setup(3u, 5u, 1u, 0u);
+    st = z8p_npd_state();
+    s1t_env(S1T_PKT_B);
+    w32(s1p(S1T_PKT_B), 0x08u, 99999u);
+    w32(s1p(S1T_PKT_B), 0x0Cu, (uint32_t)S1T_HCAP);
+    z8p_s1_on_traw_done(S1T_PKT_B, S1T_LENS, S1T_CTX24, -300);
+    CHECK(s1t_untouched() && st->s1_calls == 1u && st->s1_applied_eye == 0u &&
+          g_s1_conv_calls == 0u, "s1 cand_b not bypassed");
+    s1t_env(0ull);
+    w32(s1p(S1T_U_OTHER), 0x04u, (uint32_t)S1T_STOCK);
+    w32(s1p(S1T_U_OTHER), 0x08u, (uint32_t)S1T_STOCK);
+    w64(s1p(S1T_CTX24), 0x50u, S1T_U_OTHER);
+    s1t_run(-300);
+    CHECK(s1t_untouched() && (int32_t)r32(s1p(S1T_U_OTHER), 4u) == S1T_STOCK &&
+          (int32_t)r32(s1p(S1T_U_OTHER), 8u) == S1T_STOCK &&
+          st->s1_applied_eye == 0u && g_s1_conv_calls == 0u,
+          "s1 u != cand_a not bypassed");
+
+    /* (c) Bird Eye, Bank-0 ch_best_focus, row_shift_64 != 0. */
+    s1t_setup(3u, 5u, 1u, 0u);
+    st = z8p_npd_state();
+    s1t_run(-300);
+    total = steps_q8 - 300;                 /* 545 */
+    exp_t = S1T_HCAP - total / 256;         /* trunc0 */
+    CHECK(s1t_u4() == exp_t && s1t_u8() == exp_t && exp_t == 998 &&
+          g_s1_conv_dku == 120 && g_s1_conv_lens == S1T_LENS &&
+          st->s1_applied_eye == 1u && st->s1_applied_head == 0u &&
+          st->s1_delta_abs_sum == (uint32_t)(exp_t - S1T_STOCK),
+          "s1 bird eye u4=%d u8=%d exp=%d dku=%d sum=%u", s1t_u4(), s1t_u8(),
+          exp_t, g_s1_conv_dku, st->s1_delta_abs_sum);
+    /* Negative total: truncate toward zero (-655/256 -> -2; -155/256 -> 0). */
+    s1t_setup(3u, 5u, 1u, 0u);
+    st = z8p_npd_state();
+    s1t_run(-1500);
+    total = steps_q8 - 1500;                /* -655 */
+    steps_tr = total / 256;
+    CHECK(total == -655 && steps_tr == -2 && s1t_u4() == S1T_HCAP - steps_tr &&
+          s1t_u8() == S1T_HCAP - steps_tr, "s1 trunc0 neg u4=%d", s1t_u4());
+    s1t_setup(3u, 5u, 1u, 0u);
+    s1t_run(-1000);
+    total = steps_q8 - 1000;                /* -155 */
+    CHECK(total / 256 == 0 && s1t_u4() == S1T_HCAP && s1t_u8() == S1T_HCAP,
+          "s1 trunc0 small neg u4=%d", s1t_u4());
+    /* Bank-0 index out of live_cnt -> pkt+8 fallback (99999). */
+    s1t_setup(3u, 5u, 1u, 0u);
+    w16(s1p(S1T_CHTBL), 0u, 2u);            /* ch_idx 2 >= 2 */
+    s1t_run(0);
+    CHECK(g_s1_conv_dku == (123456 - 99999) / 1000,
+          "s1 ch fallback dku=%d", g_s1_conv_dku);
+    /* Conversion failure -> untouched + fb_inv. */
+    s1t_setup(3u, 5u, 1u, 0u);
+    st = z8p_npd_state();
+    {
+        z8p_s1_host_env_t env;
+        memset(&env, 0, sizeof(env));
+        env.conv = s1t_conv_fail;
+        env.map = s1t_map;
+        z8p_s1_set_host_env(&env);
+    }
+    s1t_run(0);
+    CHECK(s1t_untouched() && st->s1_fb_inv == 1u, "s1 conv fail");
+
+    /* (d) People Eye (subj 2, eye_idx 2, st 1). */
+    s1t_setup(3u, 2u, 2u, 1u);
+    st = z8p_npd_state();
+    s1t_run(-300);
+    CHECK(s1t_u4() == 998 && s1t_u8() == 998 && st->s1_applied_eye == 1u &&
+          st->s1_applied_head == 0u, "s1 people eye u4=%d eye=%u", s1t_u4(),
+          st->s1_applied_eye);
+
+    /* (e) Head: Bird compact w=0x160 applies; 0x161 / People bypass. */
+    s1t_setup(3u, 5u, 0u, 0u);
+    st = z8p_npd_state();
+    w16(s1p(S1T_XIPU), 0x28u, 0x160u);
+    w16(s1p(S1T_XIPU), 0x2Au, 0x80u);
+    s1t_run(-300);
+    CHECK(s1t_u4() == 998 && s1t_u8() == 998 && st->s1_applied_head == 1u &&
+          st->s1_applied_eye == 0u, "s1 bird head 0x160 u4=%d head=%u",
+          s1t_u4(), st->s1_applied_head);
+    s1t_setup(3u, 5u, 0u, 0u);
+    st = z8p_npd_state();
+    w16(s1p(S1T_XIPU), 0x28u, 0x161u);
+    w16(s1p(S1T_XIPU), 0x2Au, 0x80u);
+    s1t_run(-300);
+    CHECK(s1t_untouched() && st->s1_byp_nobox == 1u &&
+          st->s1_applied_head == 0u, "s1 bird wide head 0x161 not bypassed");
+    s1t_setup(3u, 2u, 0u, 0u);
+    st = z8p_npd_state();
+    w16(s1p(S1T_XIPU), 0x28u, 0x120u);
+    w16(s1p(S1T_XIPU), 0x2Au, 0x80u);
+    s1t_run(-300);
+    CHECK(s1t_untouched() && st->s1_byp_nobox == 1u &&
+          st->s1_applied_head == 0u, "s1 people head not bypassed");
+
+    /* (f) Fallbacks. */
+    s1t_setup(3u, 5u, 1u, 2u);
+    st = z8p_npd_state();
+    s1t_run(-300);
+    CHECK(s1t_untouched() && st->s1_fb_st == 1u, "s1 st_eye=2");
+    s1t_setup(3u, 5u, 1u, 3u);
+    st = z8p_npd_state();
+    s1t_run(-300);
+    CHECK(s1t_untouched() && st->s1_fb_st == 1u, "s1 st_eye=3");
+    s1t_setup(3u, 5u, 1u, 0u);
+    st = z8p_npd_state();
+    w32(s1p(S1T_GDEF), 4u * S1T_IDX, 0x7FFFFFFFu);
+    s1t_run(-300);
+    CHECK(s1t_untouched() && st->s1_fb_inv == 1u && st->s1_fb_st == 0u,
+          "s1 def_eye sentinel");
+    s1t_setup(3u, 5u, 1u, 0u);
+    st = z8p_npd_state();
+    w32(s1p(S1T_U), 0x08u, 0x7FFFFFFFu);
+    s1t_run(-300);
+    CHECK(s1t_u4() == S1T_STOCK && s1t_u8() == 0x7FFFFFFF &&
+          st->s1_fb_inv == 1u && g_s1_conv_calls == 0u,
+          "s1 stock_traw sentinel");
+
+    /* (g) Whole-box mode. */
+    s1t_setup(3u, 5u, 1u, 0u);
+    st = z8p_npd_state();
+    w16(s1p(S1T_XIPU), 0x8Cu, 1u);
+    s1t_run(-300);
+    CHECK(s1t_untouched() && st->s1_byp_nobox == 1u &&
+          st->s1_applied_eye == 0u, "s1 whole-box not bypassed");
+
+    /* Out-of-DDR / misaligned guards never touch memory. */
+    s1t_setup(3u, 5u, 1u, 0u);
+    st = z8p_npd_state();
+    z8p_s1_on_traw_done(S1T_PKT + 2ull, S1T_LENS, S1T_CTX24, -300);
+    z8p_s1_on_traw_done(0x10000000ull, S1T_LENS, S1T_CTX24, -300);
+    CHECK(s1t_untouched() && st->s1_calls == 2u, "s1 pkt guard");
+
+    test_s1w_fusion();
+
+    z8p_s1_set_host_env(NULL);
+    printf("NPD 05.29 S1-W eye-center distance-weighted fusion PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* v4.1 #2: eye-guided window weighting                               */
+/* ------------------------------------------------------------------ */
+static void test_p23_eye_weighting(void)
+{
+    z8p_npd_shadow_state_t *st;
+    uint32_t w, l;
+
+#ifdef Z8_NPD_MODEL_V4
+    /* Bimodal patch: windows 0..7 peak at lag 20, 8..15 at lag 44. */
+    {
+        static z8_npd_frame_out_t a, b;
+        z8_npd_prior_t pr;
+        uint8_t g_plain[65], g_eye[65], agr[16];
+
+        memset(&a, 0, sizeof(a));
+        for (w = 0u; w < 16u; w++) {
+            int pk = (w < 8u) ? 20 : 44;
+            a.quality[w] = 200u;
+            for (l = 0u; l < 65u; l++) {
+                int d = iabs32((int32_t)l - pk);
+                a.score_single[w][l] = (uint8_t)((d < 5) ? 220 - 40 * d : 0);
+            }
+        }
+        b = a;
+        memset(&pr, 0, sizeof(pr));
+        pr.magic = Z8_NPD_PRIOR_MAGIC;
+        pr.use_win_weight = 1u;
+        for (w = 0u; w < 16u; w++) pr.win_weight_q7[w] = (w < 8u) ? 224u : 80u;
+        z8_npd_stage_b_v4_prepare(&a, g_plain, agr);
+        z8_npd_stage_b_v4_prepare_guided(&b, g_eye, agr, &pr);
+        CHECK(g_eye[20] > g_plain[20] && g_eye[44] < g_plain[44] &&
+              g_eye[20] > g_eye[44],
+              "p23 eye shift near=%u/%u far=%u/%u", g_plain[20], g_eye[20],
+              g_plain[44], g_eye[44]);
+        CHECK(memcmp(a.quality, b.quality, sizeof(a.quality)) == 0,
+              "p23 quality mutated");
+    }
+#endif
+
+    /* Full inference: clean (quality >= 224) windows stay bit-identical. */
+    {
+        static z8_npd_frame_out_t plain, eye;
+        compute_same_curve_ref(g_good_L, g_good_R, &plain);
+        memset(&g_ref_ws.prior, 0, sizeof(g_ref_ws.prior));
+        g_ref_ws.prior.magic = Z8_NPD_PRIOR_MAGIC;
+        g_ref_ws.prior.use_win_weight = 1u;
+        for (w = 0u; w < 16u; w++)
+            g_ref_ws.prior.win_weight_q7[w] = (w < 4u) ? 224u : 80u;
+        compute_same_curve_ref(g_good_L, g_good_R, &eye);
+        for (w = 0u; w < 16u; w++) {
+            CHECK(eye.quality[w] == plain.quality[w], "p23 quality %u", w);
+            if (plain.quality[w] < 224u) continue;
+            CHECK(memcmp(eye.score_fused[w], plain.score_fused[w], 65u) == 0 &&
+                  eye.disp_fused_q8[w] == plain.disp_fused_q8[w],
+                  "p23 clean window %u degraded", w);
+        }
+    }
+
+    /* Hook #14 gating: fresh + near -> guided; stale / far / none -> not.
+     * The mock patch is grid rows 9..12, cols 13..16. */
+    mock_reset(24000000ull);
+    mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+    st = z8p_npd_state();
+    z8p_test_cv = 2000000000ull;
+    st->s1_eye_r = 10u;
+    st->s1_eye_c = 14u;
+    st->s1_eye_src = 1u;
+    st->s1_eye_ts = z8p_test_cv;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->npd_eye_guided_frames == 1u, "p23 eye guided=%u",
+          st->npd_eye_guided_frames);
+    st->s1_eye_ts = z8p_test_cv - 121ull * 24000ull;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    st->s1_eye_ts = z8p_test_cv;
+    st->s1_eye_r = 0u;
+    st->s1_eye_c = 0u;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    st->s1_eye_src = 0u;
+    z8p_npd_on_grid_done(NPD_CTX_VA_T);
+    CHECK(st->npd_eye_guided_frames == 1u, "p23 stale/far/none guided=%u",
+          st->npd_eye_guided_frames);
+
+    /* S1 hook publishes the eye cell; Single-Point clears it. */
+    s1t_setup(3u, 1u, 1u, 0u);
+    st = z8p_npd_state();
+    s1t_run(-300);
+    CHECK(st->s1_eye_src == 1u && st->s1_eye_c == 5u && st->s1_eye_r == 4u,
+          "p23 s1 publish src=%u c=%u r=%u", st->s1_eye_src, st->s1_eye_c,
+          st->s1_eye_r);
+    w32(s1p(S1T_SCTX), 0x10u, 0u);
+    s1t_run(-300);
+    CHECK(st->s1_eye_src == 0u, "p23 single-point must clear eye");
+    z8p_s1_set_host_env(NULL);
+    printf("NPD v4.1 eye-guided weighting PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* v4.1 #3: temporal prior and its instant resets                     */
+/* ------------------------------------------------------------------ */
+static void test_p23_temporal_prior(void)
+{
+    z8p_npd_shadow_state_t *st;
+    z8_npd_frame_out_t ref;
+    z8p_np2k_ipu_probe_t *ipp = z8p_np2k_ipu_probe();
+    int arg = 0, far_lag = -1, c, l;
+
+    mock_reset(24000000ull);
+    if (ipp != NULL) ipp->h9_seq = 0u;
+    compute_same_curve_ref(g_good_L, g_good_R, &ref);
+    mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+    st = z8p_npd_state();
+    z8p_test_cv = 2000000000ull;
+
+#define P23_FRAME(ms) do {                                               \
+        z8p_test_cv += (uint64_t)(ms) * 24000ull;                        \
+        z8p_npd_on_grid_done(NPD_CTX_VA_T);                              \
+    } while (0)
+#define P23_EXPECT(p, r, tag)                                            \
+    CHECK(st->npd_temp_prior_frames == (p) &&                            \
+          st->npd_temp_reset_frames == (r), "p23 %s prior=%u reset=%u",  \
+          (tag), st->npd_temp_prior_frames, st->npd_temp_reset_frames)
+
+    P23_FRAME(8);
+    CHECK(st->tp_valid == 1u, "p23 tp not primed");
+    P23_EXPECT(0u, 0u, "first");
+    P23_FRAME(8);
+    P23_EXPECT(1u, 0u, "continuous");
+    P23_FRAME(81);
+    P23_EXPECT(1u, 1u, "stale");
+
+    st->s1_eye_src = 1u;
+    st->s1_eye_r = 9u;
+    st->s1_eye_c = 13u;
+    st->s1_eye_ts = z8p_test_cv;
+    P23_FRAME(8);
+    P23_EXPECT(2u, 1u, "eye baseline");
+    st->s1_eye_c = 16u;
+    P23_FRAME(8);
+    P23_EXPECT(2u, 2u, "eye jump");
+
+    mock_lens(1251, 1251);
+    P23_FRAME(8);
+    P23_EXPECT(2u, 3u, "lens jump");
+
+    z8p_np2k_live()->hz60.shoot_mode_last = 0x200u;
+    P23_FRAME(8);
+    P23_EXPECT(2u, 4u, "idle");
+    z8p_np2k_live()->hz60.shoot_mode_last = 0x207u;
+
+    /* Unanimous strong peak far from the prediction -> bypass. */
+    for (l = 1; l < 65; l++)
+        if (ref.score_single[0][l] > ref.score_single[0][arg]) arg = l;
+    for (c = 0; c < 65 && far_lag < 0; c++) {
+        int ok = (c > arg + 8 || c < arg - 8);
+        int lmax = 0;
+        for (l = c - 2; l <= c + 2; l++)
+            if (l >= 0 && l < 65 && ref.score_single[0][l] > lmax)
+                lmax = (int)ref.score_single[0][l];
+        if (ok && lmax <= Z8_NPD_ATT_BASE + 24 &&
+            ((int)ref.score_single[0][arg] - lmax) >= 64)
+            far_lag = c;
+    }
+    CHECK(ref.score_single[0][arg] >= 140u && far_lag >= 0,
+          "p23 bypass fixture peak=%u far=%d", ref.score_single[0][arg],
+          far_lag);
+    if (far_lag >= 0) {
+        st->tp_prev_disp_q8 = 512 * (far_lag - 32);
+        st->tp_vel_q8 = 0;
+        P23_FRAME(8);
+        CHECK(z8p_npd_workspace()->prior.temp_bypassed == 1u &&
+              st->tp_vel_q8 == 0, "p23 bypass flag=%u vel=%d",
+              z8p_npd_workspace()->prior.temp_bypassed, st->tp_vel_q8);
+        P23_EXPECT(3u, 5u, "unanimous bypass");
+    }
+#undef P23_EXPECT
+#undef P23_FRAME
+    printf("NPD v4.1 temporal prior / instant reset PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* S1-W red-box eye stamp + compact People head publish               */
+/* ------------------------------------------------------------------ */
+static void test_s1_redbox_eye_stamp(void)
+{
+    z8p_npd_shadow_state_t *st;
+
+    /* Red box still publishes the eye cell, traw untouched. */
+    s1t_setup(3u, 1u, 1u, 0u);
+    st = z8p_npd_state();
+    w32(s1p(S1T_U), 0x08u, 0x7FFFFFFFu);
+    z8p_test_cv = 3000000000ull;
+    s1t_run(-300);
+    CHECK(st->s1_eye_src == 1u && st->s1_eye_c == 5u && st->s1_eye_r == 4u &&
+          st->s1_eye_ts == 3000000000ull && st->s1_fb_inv == 1u &&
+          s1t_u4() == S1T_STOCK && s1t_u8() == 0x7FFFFFFF &&
+          g_s1_conv_calls == 0u,
+          "s1 redbox src=%u c=%u r=%u", st->s1_eye_src, st->s1_eye_c,
+          st->s1_eye_r);
+    s1t_setup(3u, 2u, 0u, 0u);
+    st = z8p_npd_state();
+    w32(s1p(S1T_U), 0x08u, 0x7FFFFFFFu);
+    w16(s1p(S1T_XIPU), 0x28u, 0x120u);
+    w16(s1p(S1T_XIPU), 0x2Au, 0x80u);
+    s1t_run(-300);
+    CHECK(st->s1_eye_src == 2u && s1t_u4() == S1T_STOCK,
+          "s1 redbox people head src=%u", st->s1_eye_src);
+    /* Non-red-box People head publishes too, traw still untouched. */
+    s1t_setup(3u, 2u, 0u, 0u);
+    st = z8p_npd_state();
+    w16(s1p(S1T_XIPU), 0x28u, 0x120u);
+    w16(s1p(S1T_XIPU), 0x2Au, 0x80u);
+    s1t_run(-300);
+    CHECK(st->s1_eye_src == 2u && s1t_untouched() && st->s1_byp_nobox == 1u &&
+          st->s1_applied_head == 0u && g_s1_conv_calls == 0u,
+          "s1 people head publish src=%u nobox=%u", st->s1_eye_src,
+          st->s1_byp_nobox);
+    z8p_s1_set_host_env(NULL);
+    printf("NPD S1 red-box / People head eye stamp PASS\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* v4 skeleton eye/head -> Neural PDAF #2 window-weight fallback       */
+/* ------------------------------------------------------------------ */
+static uint32_t v4_prior_max_weight(void)
+{
+    const z8_npd_workspace_t *ws = z8p_npd_workspace();
+    uint32_t i, m = 0u;
+    if (ws->prior.use_win_weight == 0u) return 0u;
+    for (i = 0u; i < 16u; i++)
+        if (ws->prior.win_weight_q7[i] > m) m = ws->prior.win_weight_q7[i];
+    return m;
+}
+
+static void test_v4_eye_prior_fallback(void)
+{
+    static const uint32_t modes[2] = { 5u, 2u };
+    /* cell (col 14, row 10): 4100*230>>16 == 14, 3400*202>>16 == 10 */
+    const uint32_t xy = 4100u | (3400u << 16);
+    uint32_t k;
+
+    for (k = 0u; k < 2u; k++) {
+        z8p_np2k_live_t *live;
+        uint32_t stamp;
+
+        mock_reset(24000000ull);
+        mock_setup_layout(g_good_L, g_good_R, 0, 0u);
+        g_c->np2k_dual.mode_2c94 = modes[k];
+        live = z8p_np2k_live();
+        z8p_test_cv = 2000000000ull;
+        stamp = (uint32_t)(z8p_test_cv >> 8);
+        if (modes[k] == 5u) {
+            live->fuse.bird_last_eye_xy = xy;
+            live->bird_last_eye_cv = stamp;
+        } else {
+            live->fuse.ppl_last_eye_xy = xy;
+            live->ppl_last_eye_cv = stamp;
+        }
+        z8p_npd_on_grid_done(NPD_CTX_VA_T);
+        CHECK(v4_prior_max_weight() == 192u, "v4 prior mode=%u max=%u",
+              modes[k], v4_prior_max_weight());
+
+        /* The other subject mode must not consume this eye. */
+        g_c->np2k_dual.mode_2c94 = modes[k ^ 1u];
+        z8p_npd_on_grid_done(NPD_CTX_VA_T);
+        CHECK(v4_prior_max_weight() == 0u, "v4 prior cross-mode=%u",
+              modes[k]);
+
+        /* Older than 120 ms -> ignored. */
+        g_c->np2k_dual.mode_2c94 = modes[k];
+        z8p_test_cv += 121ull * 24000ull;
+        z8p_npd_on_grid_done(NPD_CTX_VA_T);
+        CHECK(v4_prior_max_weight() == 0u, "v4 prior stale mode=%u",
+              modes[k]);
+    }
+    printf("NPD v4 skeleton eye prior fallback PASS\n");
 }
 
 int main(int argc, char **argv)
@@ -2331,7 +3439,15 @@ int main(int argc, char **argv)
         test_aperture_rejection();
         test_active_writeback();
         test_viltrox_lens_and_support_mask();
+        test_stopped_down_fast_prime();
+        test_fopen_sentinel_and_no_latch();
+        test_zmount_live_lens_model();
         test_clean_rescue_d1();
+        test_s1_eye_single_cell();
+        test_p23_eye_weighting();
+        test_p23_temporal_prior();
+        test_s1_redbox_eye_stamp();
+        test_v4_eye_prior_fallback();
         test_parser_showcase();
     }
     printf("R0512 NPD clean rescue PASS checks=%d failures=%d\n",

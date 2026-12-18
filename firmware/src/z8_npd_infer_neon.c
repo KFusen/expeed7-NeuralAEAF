@@ -402,9 +402,10 @@ static __attribute__((noinline)) void npd_quality(const uint8_t *feat,
 
 #ifdef Z8_NPD_MODEL_V4
 static __attribute__((noinline)) void npd_stage_b_v4_prepare_ni(
-    z8_npd_frame_out_t *out, uint8_t G_att[65], uint8_t agr[16])
+    z8_npd_frame_out_t *out, uint8_t G_att[65], uint8_t agr[16],
+    z8_npd_prior_t *prior)
 {
-    z8_npd_stage_b_v4_prepare(out, G_att, agr);
+    z8_npd_stage_b_v4_prepare_guided(out, G_att, agr, prior);
 }
 
 static __attribute__((noinline)) void npd_stage_b_v4_finish_ni(
@@ -468,7 +469,8 @@ void z8_npd_infer_q7_neon(const uint8_t q7[16][4][65],
         uint8_t G_att[65];
         uint8_t agr[16];
         /* B1..B3: S3_att lands in out->score_fused; bufA/bufB guards intact */
-        npd_stage_b_v4_prepare_ni(out, G_att, agr);
+        npd_stage_b_v4_prepare_ni(out, G_att, agr,
+            (ws->prior.magic == Z8_NPD_PRIOR_MAGIC) ? &ws->prior : 0);
         for (int b = 0; b < 2; b++) {
             const int base = b * 8;
             npd_pack_v4(out->score_single + base, G_att,
@@ -488,6 +490,7 @@ void z8_npd_infer_q7_neon(const uint8_t q7[16][4][65],
     /* Stage B 4x4 spatial fusion + valid head + local 5-tap readout */
     z8_npd_stage_b(out, gated, ws);
 #endif
+    ws->prior.magic = 0u; /* one-shot; temp_bypassed stays readable */
 }
 
 void z8_npd_infer_raw_neon(const int32_t L[16][65],

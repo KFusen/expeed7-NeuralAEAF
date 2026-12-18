@@ -1,0 +1,398 @@
+{
+  "qdata": {
+    "v1": "exports/bird_skeleton_0x20.bin",
+    "v2": "exports/bird_skeleton_0x20_v2.bin",
+    "v3": "exports/bird_skeleton_0x20_v3.bin"
+  },
+  "manifest": "datasets/z8_real_birds\\manifest.json",
+  "v1": {
+    "cub_test": {
+      "n": 500,
+      "n_with_eye": 485,
+      "n_without_eye": 15,
+      "eye_recall_15px": 0.833,
+      "eye_med_px": 3.26,
+      "body_recall_iou50": 0.9,
+      "kp_recall_15px": 0.7159,
+      "wing_drift_eye_rate": 0.2866,
+      "wing_beats_eye_rate": 0.0907,
+      "eye_fire_rate_without_gt_eye": 0.7333,
+      "solver": {
+        "old": {
+          "solved_rate": 0.9196,
+          "hit_rate": 0.8103,
+          "drift_rate": 0.0825,
+          "tier1_rate": 0.8701
+        },
+        "new": {
+          "solved_rate": 0.8907,
+          "hit_rate": 0.7938,
+          "drift_rate": 0.0701,
+          "tier1_rate": 0.8433
+        }
+      }
+    },
+    "nabirds_test": {
+      "n": 500,
+      "n_with_eye": 488,
+      "n_without_eye": 12,
+      "eye_recall_15px": 0.7746,
+      "eye_med_px": 3.64,
+      "body_recall_iou50": 0.82,
+      "kp_recall_15px": 0.5648,
+      "wing_drift_eye_rate": 0.2561,
+      "wing_beats_eye_rate": 0.1086,
+      "eye_fire_rate_without_gt_eye": 0.6667,
+      "solver": {
+        "old": {
+          "solved_rate": 0.8484,
+          "hit_rate": 0.7439,
+          "drift_rate": 0.0881,
+          "tier1_rate": 0.7725
+        },
+        "new": {
+          "solved_rate": 0.8299,
+          "hit_rate": 0.7172,
+          "drift_rate": 0.0963,
+          "tier1_rate": 0.7418
+        }
+      }
+    },
+    "eval_real_z8": {
+      "n": 240,
+      "n_with_eye": 207,
+      "n_without_eye": 33,
+      "eye_recall_15px": 0.4203,
+      "eye_med_px": 3.89,
+      "body_recall_iou50": 0.3158,
+      "kp_recall_15px": 0.298,
+      "wing_drift_eye_rate": 0.1981,
+      "wing_beats_eye_rate": 0.1546,
+      "eye_fire_rate_without_gt_eye": 0.4545,
+      "solver": {
+        "old": {
+          "solved_rate": 0.4976,
+          "hit_rate": 0.3913,
+          "drift_rate": 0.1014,
+          "tier1_rate": 0.43
+        },
+        "new": {
+          "solved_rate": 0.4783,
+          "hit_rate": 0.3816,
+          "drift_rate": 0.0918,
+          "tier1_rate": 0.4106
+        }
+      }
+    },
+    "coco_wild": {
+      "n_images": 98,
+      "n_birds": 156,
+      "wild_body_recall_iou50": 0.2244,
+      "wild_body_mean_iou": 0.2166,
+      "wild_any_kp_in_body_rate": 0.6154
+    },
+    "neg_bird": {
+      "n": 200,
+      "thr_0.25": {
+        "any_fp_rate": 0.22,
+        "eye_fp_rate": 0.01,
+        "body_fp_rate": 0.11,
+        "boxes_per_img": 0.42
+      },
+      "thr_0.30": {
+        "any_fp_rate": 0.17,
+        "eye_fp_rate": 0.01,
+        "body_fp_rate": 0.085,
+        "boxes_per_img": 0.285
+      },
+      "thr_0.35": {
+        "any_fp_rate": 0.09,
+        "eye_fp_rate": 0.01,
+        "body_fp_rate": 0.03,
+        "boxes_per_img": 0.12
+      }
+    },
+    "neg_coco": {
+      "n": 300,
+      "thr_0.25": {
+        "any_fp_rate": 0.9833,
+        "eye_fp_rate": 0.6233,
+        "body_fp_rate": 0.7967,
+        "boxes_per_img": 11.1867
+      },
+      "thr_0.30": {
+        "any_fp_rate": 0.9333,
+        "eye_fp_rate": 0.5,
+        "body_fp_rate": 0.6833,
+        "boxes_per_img": 7.1
+      },
+      "thr_0.35": {
+        "any_fp_rate": 0.9033,
+        "eye_fp_rate": 0.4167,
+        "body_fp_rate": 0.59,
+        "boxes_per_img": 4.6867
+      }
+    },
+    "wraps": 0
+  },
+  "v2": {
+    "cub_test": {
+      "n": 500,
+      "n_with_eye": 485,
+      "n_without_eye": 15,
+      "eye_recall_15px": 0.9402,
+      "eye_med_px": 2.24,
+      "body_recall_iou50": 0.98,
+      "kp_recall_15px": 0.8196,
+      "wing_drift_eye_rate": 0.1732,
+      "wing_beats_eye_rate": 0.0247,
+      "eye_fire_rate_without_gt_eye": 1.0,
+      "solver": {
+        "old": {
+          "solved_rate": 0.9505,
+          "hit_rate": 0.9175,
+          "drift_rate": 0.0165,
+          "tier1_rate": 0.9464
+        },
+        "new": {
+          "solved_rate": 0.9443,
+          "hit_rate": 0.9155,
+          "drift_rate": 0.0124,
+          "tier1_rate": 0.9361
+        }
+      }
+    },
+    "nabirds_test": {
+      "n": 500,
+      "n_with_eye": 488,
+      "n_without_eye": 12,
+      "eye_recall_15px": 0.9365,
+      "eye_med_px": 2.18,
+      "body_recall_iou50": 0.946,
+      "kp_recall_15px": 0.8186,
+      "wing_drift_eye_rate": 0.2131,
+      "wing_beats_eye_rate": 0.0246,
+      "eye_fire_rate_without_gt_eye": 0.8333,
+      "solver": {
+        "old": {
+          "solved_rate": 0.9467,
+          "hit_rate": 0.916,
+          "drift_rate": 0.0184,
+          "tier1_rate": 0.9426
+        },
+        "new": {
+          "solved_rate": 0.9426,
+          "hit_rate": 0.9119,
+          "drift_rate": 0.0184,
+          "tier1_rate": 0.9385
+        }
+      }
+    },
+    "eval_real_z8": {
+      "n": 240,
+      "n_with_eye": 207,
+      "n_without_eye": 33,
+      "eye_recall_15px": 0.686,
+      "eye_med_px": 2.23,
+      "body_recall_iou50": 0.6883,
+      "kp_recall_15px": 0.5455,
+      "wing_drift_eye_rate": 0.2609,
+      "wing_beats_eye_rate": 0.1014,
+      "eye_fire_rate_without_gt_eye": 0.4545,
+      "solver": {
+        "old": {
+          "solved_rate": 0.6377,
+          "hit_rate": 0.5604,
+          "drift_rate": 0.0531,
+          "tier1_rate": 0.6087
+        },
+        "new": {
+          "solved_rate": 0.6232,
+          "hit_rate": 0.5459,
+          "drift_rate": 0.0531,
+          "tier1_rate": 0.5894
+        }
+      }
+    },
+    "coco_wild": {
+      "n_images": 98,
+      "n_birds": 156,
+      "wild_body_recall_iou50": 0.3718,
+      "wild_body_mean_iou": 0.3101,
+      "wild_any_kp_in_body_rate": 0.5192
+    },
+    "neg_bird": {
+      "n": 200,
+      "thr_0.25": {
+        "any_fp_rate": 0.16,
+        "eye_fp_rate": 0.025,
+        "body_fp_rate": 0.085,
+        "boxes_per_img": 0.5
+      },
+      "thr_0.30": {
+        "any_fp_rate": 0.095,
+        "eye_fp_rate": 0.02,
+        "body_fp_rate": 0.05,
+        "boxes_per_img": 0.205
+      },
+      "thr_0.35": {
+        "any_fp_rate": 0.04,
+        "eye_fp_rate": 0.01,
+        "body_fp_rate": 0.025,
+        "boxes_per_img": 0.095
+      }
+    },
+    "neg_coco": {
+      "n": 300,
+      "thr_0.25": {
+        "any_fp_rate": 0.4233,
+        "eye_fp_rate": 0.15,
+        "body_fp_rate": 0.2567,
+        "boxes_per_img": 1.4733
+      },
+      "thr_0.30": {
+        "any_fp_rate": 0.2733,
+        "eye_fp_rate": 0.0767,
+        "body_fp_rate": 0.1767,
+        "boxes_per_img": 0.7433
+      },
+      "thr_0.35": {
+        "any_fp_rate": 0.1667,
+        "eye_fp_rate": 0.0433,
+        "body_fp_rate": 0.11,
+        "boxes_per_img": 0.38
+      }
+    },
+    "wraps": 0
+  },
+  "v3": {
+    "cub_test": {
+      "n": 500,
+      "n_with_eye": 485,
+      "n_without_eye": 15,
+      "eye_recall_15px": 0.9278,
+      "eye_med_px": 2.23,
+      "body_recall_iou50": 0.98,
+      "kp_recall_15px": 0.799,
+      "wing_drift_eye_rate": 0.0536,
+      "wing_beats_eye_rate": 0.0062,
+      "eye_fire_rate_without_gt_eye": 1.0,
+      "solver": {
+        "old": {
+          "solved_rate": 0.9237,
+          "hit_rate": 0.901,
+          "drift_rate": 0.0103,
+          "tier1_rate": 0.9175
+        },
+        "new": {
+          "solved_rate": 0.9155,
+          "hit_rate": 0.8928,
+          "drift_rate": 0.0103,
+          "tier1_rate": 0.9093
+        }
+      }
+    },
+    "nabirds_test": {
+      "n": 500,
+      "n_with_eye": 488,
+      "n_without_eye": 12,
+      "eye_recall_15px": 0.9344,
+      "eye_med_px": 2.23,
+      "body_recall_iou50": 0.962,
+      "kp_recall_15px": 0.8119,
+      "wing_drift_eye_rate": 0.0533,
+      "wing_beats_eye_rate": 0.0082,
+      "eye_fire_rate_without_gt_eye": 0.9167,
+      "solver": {
+        "old": {
+          "solved_rate": 0.8893,
+          "hit_rate": 0.8791,
+          "drift_rate": 0.0041,
+          "tier1_rate": 0.8832
+        },
+        "new": {
+          "solved_rate": 0.877,
+          "hit_rate": 0.8648,
+          "drift_rate": 0.0061,
+          "tier1_rate": 0.8709
+        }
+      }
+    },
+    "eval_real_z8": {
+      "n": 240,
+      "n_with_eye": 207,
+      "n_without_eye": 33,
+      "eye_recall_15px": 0.7246,
+      "eye_med_px": 2.39,
+      "body_recall_iou50": 0.7895,
+      "kp_recall_15px": 0.6291,
+      "wing_drift_eye_rate": 0.1208,
+      "wing_beats_eye_rate": 0.0531,
+      "eye_fire_rate_without_gt_eye": 0.4242,
+      "solver": {
+        "old": {
+          "solved_rate": 0.6087,
+          "hit_rate": 0.5894,
+          "drift_rate": 0.0145,
+          "tier1_rate": 0.6039
+        },
+        "new": {
+          "solved_rate": 0.5845,
+          "hit_rate": 0.57,
+          "drift_rate": 0.0097,
+          "tier1_rate": 0.5797
+        }
+      }
+    },
+    "coco_wild": {
+      "n_images": 98,
+      "n_birds": 156,
+      "wild_body_recall_iou50": 0.3526,
+      "wild_body_mean_iou": 0.286,
+      "wild_any_kp_in_body_rate": 0.4615
+    },
+    "neg_bird": {
+      "n": 200,
+      "thr_0.25": {
+        "any_fp_rate": 0.17,
+        "eye_fp_rate": 0.025,
+        "body_fp_rate": 0.07,
+        "boxes_per_img": 0.49
+      },
+      "thr_0.30": {
+        "any_fp_rate": 0.09,
+        "eye_fp_rate": 0.015,
+        "body_fp_rate": 0.035,
+        "boxes_per_img": 0.215
+      },
+      "thr_0.35": {
+        "any_fp_rate": 0.035,
+        "eye_fp_rate": 0.01,
+        "body_fp_rate": 0.03,
+        "boxes_per_img": 0.075
+      }
+    },
+    "neg_coco": {
+      "n": 300,
+      "thr_0.25": {
+        "any_fp_rate": 0.35,
+        "eye_fp_rate": 0.08,
+        "body_fp_rate": 0.1967,
+        "boxes_per_img": 1.04
+      },
+      "thr_0.30": {
+        "any_fp_rate": 0.2367,
+        "eye_fp_rate": 0.0467,
+        "body_fp_rate": 0.1267,
+        "boxes_per_img": 0.5333
+      },
+      "thr_0.35": {
+        "any_fp_rate": 0.1433,
+        "eye_fp_rate": 0.0167,
+        "body_fp_rate": 0.08,
+        "boxes_per_img": 0.26
+      }
+    },
+    "wraps": 0
+  }
+}

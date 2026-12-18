@@ -49,6 +49,23 @@ typedef struct {
 #define Z8_NPD_PACK_BYTES \
     (Z8_NPD_PACK_CH * Z8_NPD_PADDED_LAG * Z8_NPD_PACK_LANES)
 
+/* v4.1 optional Stage-B guidance (#2 eye/head window weights, #3 temporal
+ * soft prior).  One-shot: the q7 inference entry points clear `magic`. */
+#define Z8_NPD_PRIOR_MAGIC 0x50323350u /* "P23P" */
+
+typedef struct {
+    uint32_t magic;            /* Z8_NPD_PRIOR_MAGIC when active; cleared by infer */
+    uint8_t  win_weight_q7[16];/* #2: Q7 spatial weight (128 = 1.0x), 0 -> 128 */
+    uint8_t  use_win_weight;   /* 1 = apply win_weight_q7 to Stage-B Q_eff */
+    uint8_t  use_temp_prior;   /* #3: 1 = apply soft triangular prior to G0 */
+    uint8_t  temp_lag_idx;     /* predicted lag center in [0..64] */
+    uint8_t  temp_strength;    /* peak bonus on G0 [0..40], default 24 */
+    uint8_t  temp_halfwidth;   /* triangular half-width in lags, default 6 */
+    uint8_t  temp_bypassed;    /* set to 1 if unanimous-peak override skipped prior */
+    uint8_t  pad[2];
+} z8_npd_prior_t;
+_Static_assert(sizeof(z8_npd_prior_t) == 28u, "npd prior layout");
+
 typedef struct z8_npd_workspace {
     uint8_t q7[16][4][65];
     z8_npd_frame_out_t out;
@@ -79,6 +96,7 @@ typedef struct z8_npd_workspace {
         } norm;
     } scratch;
     uint8_t aux[1024];
+    z8_npd_prior_t prior;      /* outside the scratch union: survives infer */
 } z8_npd_workspace_t;
 
 _Static_assert(sizeof(z8_npd_workspace_t) <= Z8_NPD_WS_BYTES,
@@ -394,10 +412,12 @@ static inline void z8_npd_apply_support_mask_impl(const uint8_t q7[16][4][65],
 #endif
 
 /* B1..B3.  Does NOT touch ws->scratch (only ~330 B of stack).  Writes
- * S3_att[w][l] directly into out->score_fused, G_att[65] and agr[16]. */
-static inline void z8_npd_stage_b_v4_prepare(z8_npd_frame_out_t *out,
-                                             uint8_t G_att[65],
-                                             uint8_t agr[16])
+ * S3_att[w][l] directly into out->score_fused, G_att[65] and agr[16].
+ * `prior` may be 0 (unguided).  out->quality is never modified. */
+static inline void z8_npd_stage_b_v4_prepare_guided(z8_npd_frame_out_t *out,
+                                                    uint8_t G_att[65],
+                                                    uint8_t agr[16],
+                                                    z8_npd_prior_t *prior)
 {
     uint8_t G0[65];
     uint8_t gc[65];
@@ -407,8 +427,17 @@ static inline void z8_npd_stage_b_v4_prepare(z8_npd_frame_out_t *out,
     int32_t qsum = 0;
     int64_t gn = 0;
 
+    const int guided = (prior != 0 && prior->magic == Z8_NPD_PRIOR_MAGIC);
+
+    /* Q = Q_eff: quality, optionally reweighted by the eye/head prior (#2). */
     for (int w = 0; w < 16; w++) {
         Q[w] = (int32_t)out->quality[w];
+        if (guided && prior->use_win_weight != 0u) {
+            int32_t wt = (prior->win_weight_q7[w] != 0u)
+                             ? (int32_t)prior->win_weight_q7[w] : 128;
+            int32_t qe = (Q[w] * wt + 64) >> 7;
+            Q[w] = (qe > 255) ? 255 : qe;
+        }
         qsum += Q[w];
     }
 
@@ -427,6 +456,43 @@ static inline void z8_npd_stage_b_v4_prepare(z8_npd_frame_out_t *out,
             if (g < 0) g = 0;
             if (g > 255) g = 255;
             G0[l] = (uint8_t)g;
+        }
+    }
+
+    /* #3: soft triangular temporal prior on G0, with a unanimous-peak
+     * override so a real target switch is never held back. */
+    if (guided && prior->use_temp_prior != 0u && prior->temp_strength > 0u &&
+        prior->temp_halfwidth > 0u && prior->temp_lag_idx < 65u) {
+        const int32_t center = (int32_t)prior->temp_lag_idx;
+        const int32_t hw = (int32_t)prior->temp_halfwidth;
+        int32_t max_g0 = 0, arg_g0 = 0, local_max = 0;
+        for (int l = 0; l < 65; l++) {
+            int32_t g = (int32_t)G0[l];
+            if (g > max_g0) {
+                max_g0 = g;
+                arg_g0 = l;
+            }
+            if (l >= center - 2 && l <= center + 2 && g > local_max) {
+                local_max = g;
+            }
+        }
+        const int32_t dist = (arg_g0 > center) ? (arg_g0 - center)
+                                               : (center - arg_g0);
+        if (max_g0 >= 140 && dist > hw + 2 &&
+            local_max <= Z8_NPD_ATT_BASE + 24 &&
+            (max_g0 - local_max) >= 64) {
+            prior->temp_bypassed = 1u;
+        } else {
+            const int32_t l0 = (center - hw > 0) ? (center - hw) : 0;
+            const int32_t l1 = (center + hw < 64) ? (center + hw) : 64;
+            prior->temp_bypassed = 0u;
+            for (int32_t l = l0; l <= l1; l++) {
+                int32_t d = (l > center) ? (l - center) : (center - l);
+                int32_t bonus = ((int32_t)prior->temp_strength * (hw - d) +
+                                 (hw >> 1)) / hw;
+                int32_t v = (int32_t)G0[l] + bonus;
+                G0[l] = (v > 255) ? 255 : (uint8_t)v;
+            }
         }
     }
 
@@ -453,7 +519,7 @@ static inline void z8_npd_stage_b_v4_prepare(z8_npd_frame_out_t *out,
             if (a < 0) a = 0;
             if (a > 255) a = 255;
         } else {
-            a = (Q[w] >= 32) ? 128 : 0;
+            a = (out->quality[w] >= 32u) ? 128 : 0;
         }
         agr[w] = (uint8_t)a;
     }
@@ -522,6 +588,13 @@ static inline void z8_npd_stage_b_v4_prepare(z8_npd_frame_out_t *out,
             }
         }
     }
+}
+
+static inline void z8_npd_stage_b_v4_prepare(z8_npd_frame_out_t *out,
+                                             uint8_t G_att[65],
+                                             uint8_t agr[16])
+{
+    z8_npd_stage_b_v4_prepare_guided(out, G_att, agr, 0);
 }
 
 /* On entry score_fused_w[l] holds R_u8[l]; on exit the fused score. */

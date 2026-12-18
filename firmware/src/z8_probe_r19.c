@@ -570,7 +570,8 @@ int32_t z8p_r19_grid_vote(uint32_t n, const uint8_t *buf, int32_t m,
     }
     /* 04.78 people-clean-af: in People mode (mode_2c94 == 2) bypass the
      * perched-bird 3x3 depth-consensus vote completely and return Nikon's
-     * exact stock rank.  Bird/Animal/uninitialised modes remain active. */
+     * exact stock rank.  Rev11 restored the vote in Bird mode (mode_2c94
+     * == 5); Bird/Animal/uninitialised modes remain active. */
     if (c->np2k_dual.mode_2c94 == 2u) {
         return r19_vote_pass(v, buf, m_u);
     }
@@ -689,11 +690,13 @@ int32_t z8p_r19_err_coast(int32_t raw_err, uint64_t g)
 
     /* 04.64.00 Fix #4 + 04.79.00: People burst must never freeze two frames.
      * During a 20 fps People burst a 2-frame hold is 100 ms of stale error,
-     * so class 1 OR any People-mode (mode_2c94 == 2) frame takes raw_err
-     * straight through.  C 4.78 proved Nikon's active 3D/correlation tracker
-     * uses cls != 1 in People mode (453 times).  Bird / Animal / every other
-     * mode or uninitialised state keep the exact proven coast decision. */
-    if (z8p_r20_vis_class(c) == 1u || c->np2k_dual.mode_2c94 == 2u) {
+     * so class 1 OR any People-mode (mode_2c94 == 2) or Bird-mode
+     * (mode_2c94 == 5) frame takes raw_err straight through.  C 4.78 proved
+     * Nikon's active 3D/correlation tracker uses cls != 1 in People mode
+     * (453 times).  Animal / every other mode or uninitialised state keep
+     * the exact proven coast decision. */
+    if (z8p_r20_vis_class(c) == 1u || c->np2k_dual.mode_2c94 == 2u ||
+        c->np2k_dual.mode_2c94 == 5u) {
         if (st->run > 0u) st->releases++;
         st->run = 0u;
         st->prev_err = raw_err;

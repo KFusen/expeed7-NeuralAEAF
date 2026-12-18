@@ -128,6 +128,63 @@ OFF_H_NP2K_STK_MODES = 0x2DC
 OFF_H_NP2K_OUR_1F = 0x2E0
 OFF_H_NP2K_OUR_20 = 0x2E4
 OFF_H_RESERVED_V5 = 0x2E8
+# 05.29.00 S1-W eye-center distance-weighted multi-cell fusion block 0x300..0x32F
+OFF_H_S1_MAGIC = 0x300
+OFF_H_S1_CALLS = 0x304
+OFF_H_S1_APPLIED_EYE = 0x308
+OFF_H_S1_APPLIED_HEAD = 0x30C
+OFF_H_S1_BYP_SP = 0x310
+OFF_H_S1_BYP_NOBOX = 0x314
+OFF_H_S1_FB_ST = 0x318
+OFF_H_S1_FB_INV = 0x31C
+OFF_H_S1_DELTA_ABS_SUM = 0x320
+OFF_H_S1_FUSED_MULTI = 0x324
+OFF_H_S1_ROW_SHIFT_MASK = 0x328
+OFF_H_S1_F_OPEN_Q8 = 0x32C         # u32 live full-open F_Q8 (0 = unavailable)
+S1_BLOCK_END = 0x330
+S1EY_MAGIC = 0x59453153  # "S1EY" little endian
+# v4.1 eye-guided weighting / temporal prior block 0x330..0x33F
+OFF_H_P23_MAGIC = 0x330
+OFF_H_P23_EYE_GUIDED = 0x334
+OFF_H_P23_TEMP_PRIOR = 0x338
+OFF_H_P23_TEMP_RESET = 0x33C
+P23_BLOCK_END = 0x340
+P23_MAGIC = 0x50323350  # "P23P" little endian
+# 05.29/05.30 DFD fallback telemetry block 0x340..0x363
+OFF_H_DFD_MAGIC = 0x340
+OFF_H_DFD_MICRO = 0x344
+OFF_H_DFD_MACRO = 0x348
+OFF_H_DFD_CONVERGE = 0x34C
+OFF_H_DFD_REVERSE = 0x350
+OFF_H_DFD_PULLBACK = 0x354
+OFF_H_DFD_SEED = 0x358
+OFF_H_DFD_VGRAD = 0x35C
+OFF_H_DFD_COOLDOWN = 0x360
+DFD_BLOCK_END = 0x364
+DFD1_MAGIC = 0x31444644  # "DFD1" little endian
+# Rev8 3D-Tracking read-only probe block 0x368..0x3B4 (20 x u32 = 80 B)
+OFF_H_TD3_MAGIC = 0x368
+OFF_H_TD3_SAMPLES = 0x36C
+OFF_H_TD3_D0_MODE_MASK = 0x370
+OFF_H_TD3_CFG_MODE_MASK = 0x374
+OFF_H_TD3_AREA_SEL_MASK = 0x378
+OFF_H_TD3_IDLE_ACT_HITS = 0x37C
+OFF_H_TD3_IDLE_MODES = 0x380
+OFF_H_TD3_IDLE_D0_WH = 0x384
+OFF_H_TD3_IDLE_D0_CXY = 0x388
+OFF_H_TD3_IDLE_CFG_XY1 = 0x38C
+OFF_H_TD3_IDLE_CFG_XY2 = 0x390
+OFF_H_TD3_ACT_MODES = 0x394
+OFF_H_TD3_ACT_D0_WH = 0x398
+OFF_H_TD3_ACT_D0_CXY = 0x39C
+OFF_H_TD3_ACT_CFG_XY1 = 0x3A0
+OFF_H_TD3_ACT_CFG_XY2 = 0x3A4
+OFF_H_TD3_ACT_CX_MM = 0x3A8
+OFF_H_TD3_ACT_CY_MM = 0x3AC
+OFF_H_TD3_IDLE_CX_MM = 0x3B0
+OFF_H_TD3_IDLE_CY_MM = 0x3B4
+TD3_BLOCK_END = 0x3B8
+TD3_MAGIC = 0x52504433  # "3DPR" little endian
 IPU1_MAGIC = b"IPU1"
 SUBJ_MODE_NAMES = {
     0: "Off", 1: "Auto", 2: "People", 3: "Animal",
@@ -215,7 +272,30 @@ def decode(data: bytes) -> dict:
         reserved_off = OFF_H_RESERVED_V2
     else:
         reserved_off = OFF_H_RESERVED_V1
-    if any(data[reserved_off:RING_OFF]):
+    s1_present = (len(data) >= S1_BLOCK_END and
+                  u32(data, OFF_H_S1_MAGIC) == S1EY_MAGIC)
+    p23_present = (len(data) >= P23_BLOCK_END and
+                   u32(data, OFF_H_P23_MAGIC) == P23_MAGIC)
+    dfd_present = (len(data) >= DFD_BLOCK_END and
+                   u32(data, OFF_H_DFD_MAGIC) == DFD1_MAGIC)
+    td3_present = (len(data) >= TD3_BLOCK_END and
+                   u32(data, OFF_H_TD3_MAGIC) == TD3_MAGIC)
+    # S1EY (0x300..0x32F), P23P (0x330..0x33F), DFD1 (0x340..0x363) and
+    # 3DPR (0x368..0x3B7) are defined.
+    scrub = bytearray(data[:RING_OFF])
+    if s1_present:
+        scrub[OFF_H_S1_MAGIC:S1_BLOCK_END] = bytes(
+            S1_BLOCK_END - OFF_H_S1_MAGIC)
+    if p23_present:
+        scrub[OFF_H_P23_MAGIC:P23_BLOCK_END] = bytes(
+            P23_BLOCK_END - OFF_H_P23_MAGIC)
+    if dfd_present:
+        scrub[OFF_H_DFD_MAGIC:DFD_BLOCK_END] = bytes(
+            DFD_BLOCK_END - OFF_H_DFD_MAGIC)
+    if td3_present:
+        scrub[OFF_H_TD3_MAGIC:TD3_BLOCK_END] = bytes(
+            TD3_BLOCK_END - OFF_H_TD3_MAGIC)
+    if any(scrub[reserved_off:]):
         # reserved bytes may be touched only by future versions; flag non-zero
         errors.append("header reserved bytes non-zero")
 
@@ -327,6 +407,110 @@ def decode(data: bytes) -> dict:
         "damp_frames": u32(data, OFF_H_LL_DAMP_FRAMES) if hdr["version"] >= 4 else 0,
     }
 
+    hdr["s1ey"] = None
+    if s1_present:
+        hdr["s1ey"] = {
+            "magic": need(OFF_H_S1_MAGIC, 4).decode("latin1"),
+            "calls": u32(data, OFF_H_S1_CALLS),
+            "applied_eye": u32(data, OFF_H_S1_APPLIED_EYE),
+            "applied_head": u32(data, OFF_H_S1_APPLIED_HEAD),
+            "byp_sp": u32(data, OFF_H_S1_BYP_SP),
+            "byp_nobox": u32(data, OFF_H_S1_BYP_NOBOX),
+            "fb_st": u32(data, OFF_H_S1_FB_ST),
+            "fb_inv": u32(data, OFF_H_S1_FB_INV),
+            "delta_abs_sum": u32(data, OFF_H_S1_DELTA_ABS_SUM),
+            "fused_multi": u32(data, OFF_H_S1_FUSED_MULTI),
+            "row_shift_mask": u32(data, OFF_H_S1_ROW_SHIFT_MASK),
+            "f_open_q8": u32(data, OFF_H_S1_F_OPEN_Q8),
+        }
+        hdr["s1ey"]["row_shift_bits"] = [
+            b for b in range(8) if hdr["s1ey"]["row_shift_mask"] & (1 << b)]
+
+    hdr["p23"] = None
+    if p23_present:
+        hdr["p23"] = {
+            "eye_guided_frames": u32(data, OFF_H_P23_EYE_GUIDED),
+            "temp_prior_frames": u32(data, OFF_H_P23_TEMP_PRIOR),
+            "temp_reset_frames": u32(data, OFF_H_P23_TEMP_RESET),
+        }
+
+    hdr["dfd"] = None
+    if dfd_present:
+        hdr["dfd"] = {
+            "micro_frames": u32(data, OFF_H_DFD_MICRO),
+            "macro_frames": u32(data, OFF_H_DFD_MACRO),
+            "converge_frames": u32(data, OFF_H_DFD_CONVERGE),
+            "reverse_frames": u32(data, OFF_H_DFD_REVERSE),
+            "peak_pullback_frames": u32(data, OFF_H_DFD_PULLBACK),
+            "probe_seed_frames": u32(data, OFF_H_DFD_SEED),
+            "vgrad_frames": u32(data, OFF_H_DFD_VGRAD),
+            "cooldown_yields": u32(data, OFF_H_DFD_COOLDOWN),
+        }
+
+    hdr["td3"] = None
+    if td3_present:
+        def td3_bits(mask: int) -> list[int]:
+            return [b for b in range(32) if mask & (1 << b)]
+
+        def td3_modes(v: int) -> dict:
+            return {
+                "raw": v,
+                "d0_mode": v & 0xFF,
+                "cfg_mode": (v >> 8) & 0xFF,
+                "area_sel": (v >> 16) & 0xFF,
+                "subj_mode": (v >> 24) & 0xFF,
+            }
+
+        def td3_wh(v: int) -> dict:
+            return {"w": v & 0xFFFF, "h": (v >> 16) & 0xFFFF}
+
+        def td3_xy(v: int, a: str, b: str) -> dict:
+            return {a: s16(v & 0xFFFF), b: s16(v >> 16)}
+
+        def td3_mm(v: int) -> dict:
+            return {"min": s16(v & 0xFFFF), "max": s16(v >> 16)}
+
+        hits = u32(data, OFF_H_TD3_IDLE_ACT_HITS)
+        d0_mask = u32(data, OFF_H_TD3_D0_MODE_MASK)
+        cfg_mask = u32(data, OFF_H_TD3_CFG_MODE_MASK)
+        area_mask = u32(data, OFF_H_TD3_AREA_SEL_MASK)
+        hdr["td3"] = {
+            "magic": "3DPR",
+            "samples": u32(data, OFF_H_TD3_SAMPLES),
+            "d0_mode_mask": d0_mask,
+            "d0_mode_bits": td3_bits(d0_mask),
+            "cfg_mode_mask": cfg_mask,
+            "cfg_mode_bits": td3_bits(cfg_mask),
+            "area_sel_mask": area_mask,
+            "area_sel_bits": td3_bits(area_mask),
+            "idle_hits": hits & 0xFFFF,
+            "active_hits": (hits >> 16) & 0xFFFF,
+            "idle": {
+                "modes": td3_modes(u32(data, OFF_H_TD3_IDLE_MODES)),
+                "d0_wh": td3_wh(u32(data, OFF_H_TD3_IDLE_D0_WH)),
+                "d0_cxy": td3_xy(u32(data, OFF_H_TD3_IDLE_D0_CXY),
+                                 "cx", "cy"),
+                "cfg_xy1": td3_xy(u32(data, OFF_H_TD3_IDLE_CFG_XY1),
+                                  "x1", "y1"),
+                "cfg_xy2": td3_xy(u32(data, OFF_H_TD3_IDLE_CFG_XY2),
+                                  "x2", "y2"),
+                "cx_mm": td3_mm(u32(data, OFF_H_TD3_IDLE_CX_MM)),
+                "cy_mm": td3_mm(u32(data, OFF_H_TD3_IDLE_CY_MM)),
+            },
+            "active": {
+                "modes": td3_modes(u32(data, OFF_H_TD3_ACT_MODES)),
+                "d0_wh": td3_wh(u32(data, OFF_H_TD3_ACT_D0_WH)),
+                "d0_cxy": td3_xy(u32(data, OFF_H_TD3_ACT_D0_CXY),
+                                 "cx", "cy"),
+                "cfg_xy1": td3_xy(u32(data, OFF_H_TD3_ACT_CFG_XY1),
+                                  "x1", "y1"),
+                "cfg_xy2": td3_xy(u32(data, OFF_H_TD3_ACT_CFG_XY2),
+                                  "x2", "y2"),
+                "cx_mm": td3_mm(u32(data, OFF_H_TD3_ACT_CX_MM)),
+                "cy_mm": td3_mm(u32(data, OFF_H_TD3_ACT_CY_MM)),
+            },
+        }
+
     hdr["np2k_ipu"] = None
     if hdr["version"] >= 5 and need(OFF_H_NP2K_MAGIC, 4) == IPU1_MAGIC:
         probe_offs = {
@@ -433,6 +617,9 @@ def decode(data: bytes) -> dict:
             "ll_brake": bool(rec["flags"] & 0x40),
             "ll_damp": bool(rec["flags"] & 0x80),
             "step_move": bool(rec["flags"] & 0x100),
+            "dfd_micro": bool(rec["flags"] & 0x200),
+            "dfd_macro": bool(rec["flags"] & 0x400),
+            "dfd_rev": bool(rec["flags"] & 0x800),
         }
         for wi in range(WIN_TUPLES):
             to = FRAME_SUMMARY + wi * WIN_TUPLE_BYTES
@@ -603,6 +790,54 @@ def print_report(path: pathlib.Path, rep: dict) -> None:
         ll = h["leadlag"]
         print(f"LeadLag: lead={ll['lead_frames']} "
               f"brake={ll['brake_frames']} damp={ll['damp_frames']}")
+    s1 = h.get("s1ey")
+    if s1:
+        f_open = (f" f_open={s1['f_open_q8'] / 256.0:.2f}"
+                  if s1["f_open_q8"] > 0 else "")
+        print(f"S1EY (S1-W eye fusion): magic={s1['magic']} "
+              f"calls={s1['calls']} applied_eye={s1['applied_eye']} "
+              f"applied_head={s1['applied_head']} byp_sp={s1['byp_sp']} "
+              f"byp_nobox={s1['byp_nobox']} fb_st={s1['fb_st']} "
+              f"fb_inv={s1['fb_inv']} delta_abs_sum={s1['delta_abs_sum']} "
+              f"fused_multi={s1['fused_multi']} "
+              f"row_shift_mask=0x{s1['row_shift_mask']:02x}"
+              f"{s1['row_shift_bits']}{f_open}")
+    p23 = h.get("p23")
+    if p23:
+        print(f"P23P (v4.1): eye_guided={p23['eye_guided_frames']} "
+              f"temp_prior={p23['temp_prior_frames']} "
+              f"temp_reset={p23['temp_reset_frames']}")
+    td3 = h.get("td3")
+    if td3:
+        def td3_mode_str(m: dict) -> str:
+            return (f"d0={m['d0_mode']} cfg={m['cfg_mode']} "
+                    f"area={m['area_sel']} subj={m['subj_mode']}")
+
+        def td3_box_str(b: dict) -> str:
+            return (f"d0_wh={b['d0_wh']['w']}x{b['d0_wh']['h']} "
+                    f"d0_cxy=({b['d0_cxy']['cx']},{b['d0_cxy']['cy']}) "
+                    f"cfg=({b['cfg_xy1']['x1']},{b['cfg_xy1']['y1']})-"
+                    f"({b['cfg_xy2']['x2']},{b['cfg_xy2']['y2']}) "
+                    f"cx_mm=[{b['cx_mm']['min']},{b['cx_mm']['max']}] "
+                    f"cy_mm=[{b['cy_mm']['min']},{b['cy_mm']['max']}]")
+
+        print(f"3DPR (3D-Tracking Probe): samples={td3['samples']} "
+              f"hits=idle:{td3['idle_hits']}/act:{td3['active_hits']} "
+              f"d0_mask=0x{td3['d0_mode_mask']:08x} "
+              f"cfg_mask=0x{td3['cfg_mode_mask']:08x} "
+              f"area_mask=0x{td3['area_sel_mask']:08x}")
+        print(f"  idle: modes({td3_mode_str(td3['idle']['modes'])}) "
+              f"{td3_box_str(td3['idle'])}")
+        print(f"  act:  modes({td3_mode_str(td3['active']['modes'])}) "
+              f"{td3_box_str(td3['active'])}")
+    dfd = h.get("dfd")
+    if dfd:
+        print(f"DFD1 (fallback): micro={dfd['micro_frames']} "
+              f"macro={dfd['macro_frames']} converge={dfd['converge_frames']} "
+              f"reverse={dfd['reverse_frames']} "
+              f"pullback={dfd['peak_pullback_frames']} "
+              f"seed={dfd['probe_seed_frames']} vgrad={dfd['vgrad_frames']} "
+              f"cooldown={dfd['cooldown_yields']}")
     p = h.get("np2k_ipu")
     if p:
         def names(items: list[str]) -> str:

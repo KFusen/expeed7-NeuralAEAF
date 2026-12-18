@@ -265,12 +265,12 @@ _Static_assert(sizeof(z8p_np2k_up73_stats_t) == 20u,
 typedef struct z8p_np2k_sp74 {
     uint32_t magic;          /* 0x00 "SP74"                                  */
     uint32_t flags;          /* 0x04 bit0 latch, bit1 one-shot, bit2 p_self,
-                              *      bit3 BKT-B2 buckets pointer matched     */
+                              *      bit3 DSH-B2 buckets pointer matched     */
     uint64_t buf2_va;        /* 0x08 validated Stage-2 descriptor +0x18 VA   */
     uint64_t p_self_ptr;     /* 0x10 *(u64*)(0xA03870C80 + 0x8B178)          */
     uint16_t box[6];         /* 0x18 winning 0x1F eye (or lb[0])             */
     uint32_t s2_skip_cnt;    /* 0x24 HZ60 h1_ppl_60hz_skips                  */
-    uint32_t bkt_mismatch;   /* 0x28 BKT-B2 bucket pointer mismatches        */
+    uint32_t bkt_mismatch;   /* 0x28 DSH-B2 bucket pointer mismatches        */
     uint32_t h1_vsync_saves; /* 0x2C H1 60 Hz VSync-safe 0x1F saves          */
     uint8_t  buf2[208];      /* 0x30..0xFF raw Stage-2 / CDNN tensor probe   */
 } z8p_np2k_sp74_t;
@@ -325,9 +325,14 @@ typedef struct z8p_np2k_live {
     uint64_t cv_1f;                    /* 0x010 z8p_read_cv() stamp */
     uint32_t n_1f;                     /* 0x018 fresh 0x1F box count */
     uint16_t boxes_1f[Z8P_NP2K_MAX_BOXES][6]; /* 0x01C {x,y,w,h,score,cls} */
+    /* Low 32 bits of (cv >> 8) for fuse.ppl_last_eye_xy.  Lives in former
+     * alignment padding: the struct is full (0x700), nothing can be appended.
+     * Wraps after ~12 h at 24 MHz.  Valid only while the xy word != 0. */
+    uint32_t ppl_last_eye_cv;          /* 0x0DC */
     uint64_t cv_20;                    /* 0x0E0 z8p_read_cv() stamp */
     uint32_t n_20;                     /* 0x0E8 fresh 0x20 box count */
     uint16_t boxes_20[Z8P_NP2K_MAX_BOXES][6]; /* 0x0EC */
+    uint32_t bird_last_eye_cv;         /* 0x1AC same encoding, Bird */
     uint64_t saved_ppl_cv;             /* 0x1B0 prototype timestamp */
     uint32_t saved_ppl_valid;          /* 0x1B8 */
     uint32_t saved_ppl_bridge_run;     /* 0x1BC 0..29 used, max 30 drops */
@@ -377,7 +382,7 @@ typedef struct z8p_np2k_live {
     uint8_t  up_vel_sx;
     uint8_t  up_vel_sy;
     uint8_t  up_vel_valid;
-    uint8_t  up_pad1;
+    uint8_t  up_cold_streak;    /* 05.29 cold-start frames within 32 px       */
     z8p_np2k_up73_stats_t up73;
     /* 04.74 smart-eye: 2-frame lone tree-peek eye confirmation, steady 0x1F
      * eye lock (Hook #13) and the one-shot Stage-2 SP74 latch. */
@@ -393,7 +398,8 @@ typedef struct z8p_np2k_live {
     uint32_t sp74_bkt_mismatch;
     uint64_t sp74_buf2_va;
     uint16_t sp74_box[6];
-    uint8_t  sp74_pad1[4];
+    uint16_t up_cold_x;         /* 05.29 cold-start candidate x (384x256)     */
+    uint16_t up_cold_y;         /* 05.29 cold-start candidate y (384x256)     */
     uint8_t  sp74_buf2[208];
     /* 04.76 native-fast-lock: H1 60 Hz VSync-safe multiplexing freshness + cadence.
      * Appended so every previously asserted live offset is unchanged. */
@@ -409,7 +415,7 @@ typedef struct z8p_np2k_live {
     uint32_t h1_mask_or;         /* OR of every H1 People-mode ctx_mask      */
     uint32_t h1_d2_on_hits;      /* H1 frames with D[2]+0x44 != 0            */
     uint32_t h1_d2_mask80_hits;  /* those with mask & 0x80 (IPU-760) set     */
-    uint32_t h1_pad78;           /* reserved, always 0                       */
+    uint32_t h1_pad78;           /* Bird UPIN cold confirm / warm lock xy (384x256) */
     /* 04.79 clean-merge-af hardware latency profiling (appended so every
      * previously asserted live offset is unchanged).  All deltas are
      * zero-division 32-bit low CNTPCT ticks (24 MHz on real Z8). */
@@ -435,6 +441,10 @@ typedef struct z8p_np2k_live {
     uint64_t up_pend_fctx;       /* exact frame_ctx of deferred 0x1F frame   */
     uint32_t up_pend_n;          /* exact box count 1..MAX of boxes_1f       */
     uint32_t up_d0_relays;       /* deferred d0_0 frames injected at H13     */
+    /* 05.29 anti-FP People/Eye guard: separate native IPU-700 confirmation
+     * from UPIN self-lock, plus 2-frame cold-start temporal confirmation. */
+    uint64_t up_native_seen_cv;  /* last State-0 native IPU-700 Face/Head cv */
+    uint64_t up_cold_cv;         /* last cold-start candidate cv             */
 } z8p_np2k_live_t;
 
 /* 05.14 IPU vs NeuPro-S hardware routing & H2/H3 guard probe
@@ -469,6 +479,10 @@ _Static_assert(__builtin_offsetof(z8p_np2k_live_t, saved_ppl_rec) == 0x1C4u,
                "NP2K live People prototype offset");
 _Static_assert(__builtin_offsetof(z8p_np2k_live_t, fuse) == 0x2C4u,
                "NP2K live fuse telemetry offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_live_t, ppl_last_eye_cv) == 0x0DCu,
+               "NP2K live People eye stamp offset");
+_Static_assert(__builtin_offsetof(z8p_np2k_live_t, bird_last_eye_cv) == 0x1ACu,
+               "NP2K live Bird eye stamp offset");
 
 /* ---- the 2,048-byte file image (naturally aligned) ----------------- */
 typedef struct z8p_np2k_file {
@@ -563,8 +577,63 @@ typedef struct z8p_np2k_state {
     uint32_t pad0;
     uint64_t first_live;
     uint64_t last_write_cv;
-    uint64_t pad1[15];
+    uint64_t pad1[4];
 } z8p_np2k_state_t;
+
+/* Rev14 live Bird/People guard telemetry + atomic AF ROI word.  Lives at
+ * DMA+0x7840, directly after the (now 0x40-byte) writer state and before the
+ * C30 H1 ctx ring at 0x7898. */
+#define Z8P_NP2K_REV14_OFF   0x7840u
+#define Z8P_NP2K_REV14_BYTES 0x0058u
+#define Z8P_NP2K_REV14_MAGIC 0x34315652u  /* "RV14" */
+
+typedef struct z8p_np2k_rev14 {
+    uint32_t magic;              /* +0x00: "RV14", written LAST after dmb in reset/H1 */
+    uint32_t bird_last_rseq;     /* +0x04 */
+    uint32_t bird_last_s20;      /* +0x08 */
+    uint32_t bird_s20_reuse;     /* +0x0C */
+    uint32_t ppl_last_rseq;      /* +0x10 */
+    uint32_t ppl_last_s1f;       /* +0x14 */
+    uint32_t ppl_s1f_reuse;      /* +0x18 */
+    uint8_t  bird_s0_ver_cnt;    /* +0x1C */
+    uint8_t  bird_cold_hold;     /* +0x1D */
+    uint8_t  bird_cold_miss;     /* +0x1E */
+    uint8_t  slave_out_nat_cnt;  /* +0x1F */
+    uint16_t bird_s0_ver_x;      /* +0x20 */
+    uint16_t bird_s0_ver_y;      /* +0x22 */
+    uint8_t  bird_status;        /* +0x24: telemetry-only mirror */
+    uint8_t  ppl_slave_out_cnt;  /* +0x25: consecutive SLAVE 3D out-of-ROI frames */
+    uint8_t  pad0[2];            /* +0x26..+0x27 */
+    uint64_t af_roi_pack;        /* +0x28: single 8-byte aligned atomic ROI word */
+    uint64_t bird_s0_fctx;       /* +0x30: last frame_ctx advancing bird_s0_ver_cnt */
+    uint64_t bird_s0_ver_cv;     /* +0x38: timestamp of bird_s0_ver_cnt */
+} z8p_np2k_rev14_t;
+
+_Static_assert(sizeof(z8p_np2k_rev14_t) <= Z8P_NP2K_REV14_BYTES,
+               "NP2K Rev14 block fits 0x58 bytes");
+_Static_assert((__builtin_offsetof(z8p_np2k_rev14_t, af_roi_pack) & 7u) == 0u,
+               "NP2K Rev14 atomic ROI word is 8-byte aligned");
+
+#define Z8P_NP2K_H1_RING_OFF   0x7898u  /* 40 B C30 H1 ctx ring before IPU probe */
+#define Z8P_NP2K_H1_RING_BYTES 0x0028u
+#define Z8P_NP2K_H1_RING_MAGIC 0x31524831u /* "1HR1" */
+
+typedef struct z8p_np2k_h1_ring {
+    uint32_t magic;
+    uint32_t idx;
+    uint64_t ctx[4];               /* recent H1 frame_ctx (60 Hz pipeline)  */
+} z8p_np2k_h1_ring_t;
+
+_Static_assert(sizeof(z8p_np2k_h1_ring_t) <= Z8P_NP2K_H1_RING_BYTES,
+               "NP2K H1 ring size");
+_Static_assert(Z8P_NP2K_STATE_OFF + sizeof(z8p_np2k_state_t) <= Z8P_NP2K_H1_RING_OFF,
+               "NP2K state and H1 ring must not overlap");
+_Static_assert(Z8P_NP2K_H1_RING_OFF + sizeof(z8p_np2k_h1_ring_t) <= Z8P_NP2K_IPU_PROBE_OFF,
+               "NP2K H1 ring and IPU probe must not overlap");
+_Static_assert(Z8P_NP2K_STATE_OFF + sizeof(z8p_np2k_state_t) <= Z8P_NP2K_REV14_OFF,
+               "NP2K state and Rev14 block must not overlap");
+_Static_assert(Z8P_NP2K_REV14_OFF + Z8P_NP2K_REV14_BYTES <= Z8P_NP2K_H1_RING_OFF,
+               "NP2K Rev14 block and H1 ring must not overlap");
 
 #define Z8P_NP2K_STATE_MAGIC  0x4B324E50u   /* "PN2K" */
 
@@ -651,6 +720,7 @@ uint32_t z8p_np2k_build(uint8_t *dst, uint8_t *state);
 void z8p_np2k_poll(struct z8p_control *c);
 void z8p_np2k_reset(struct z8p_control *c);
 z8p_np2k_live_t *z8p_np2k_live(void);
+z8p_np2k_rev14_t *z8p_np2k_rev14(void);
 z8p_np2k_ipu_probe_t *z8p_np2k_ipu_probe(void);
 uint32_t z8p_s2_should_skip(uint64_t frame_ctx);
 uint32_t z8p_np2k_map_x(uint32_t x);
@@ -670,6 +740,7 @@ static inline uint32_t z8p_np2k_build(uint8_t *d, uint8_t *s)
 static inline void z8p_np2k_poll(struct z8p_control *c) { (void)c; }
 static inline void z8p_np2k_reset(struct z8p_control *c) { (void)c; }
 static inline z8p_np2k_live_t *z8p_np2k_live(void) { return 0; }
+static inline z8p_np2k_rev14_t *z8p_np2k_rev14(void) { return 0; }
 static inline z8p_np2k_ipu_probe_t *z8p_np2k_ipu_probe(void) { return 0; }
 static inline uint32_t z8p_s2_should_skip(uint64_t frame_ctx)
 { (void)frame_ctx; return 0u; }

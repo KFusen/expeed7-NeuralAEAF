@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""05.23.00 NPD-Shadow final independent checks.
+"""05.29.00 NPD-Shadow final independent checks.
 
 Reads the packed image, linked probe, audits, host logs and optional QEMU
 Part C report and asserts every acceptance gate.  The deterministic re-pack is
@@ -21,8 +21,8 @@ ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 from r20_clean_pkg import open_package  # noqa: E402
 
-DIST = ROOT / "dist-probe-0523-npdnet-v3"
-PKG = DIST / "Z_8_0523.bin"
+DIST = ROOT / "dist-probe-0529-s1-eye"
+PKG = DIST / "Z_8_0529.bin"
 MANIFEST = DIST / "MANIFEST.json"
 AUDIT = DIST / "packer_audit.json"
 SUMS = DIST / "SHA256SUMS.txt"
@@ -31,13 +31,13 @@ BUILD = HERE.parent / "build_rel0512_npd_clean_rescue"
 
 EG_LEN = 81_807_711
 PACKAGE_BYTES = 99_051_117
-EG_NAME = "eg2070_052300.bi"
-IDENTITY = "05.23.00"
-PUBLIC = "05.17"
+EG_NAME = "eg2070_052900.bi"
+IDENTITY = "05.29.00"
+PUBLIC = "05.29"
 RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
-HOOK_COUNT = 15
+HOOK_COUNT = 16
 HOOK14_SITE = 0x40E2C1A4
 HOOK14_STOCK = 0x97FC0530
 NPDSHD_FILE_BYTES = 62_472
@@ -45,6 +45,12 @@ NPDSHD_HEADER_BYTES = 1_024
 NPDSHD_RING_SLOTS = 320
 NPDSHD_FRAME_BYTES = 192
 NPDSHD_WINDOWS = 16
+
+# ---- Rev13: IPU-744 Bird stays at LIVE_0529_744 ----------------------------
+IPU744_OFF = 0x021B00B0
+IPU744_BYTES = 1_543_726
+IPU744_TAIL_OFF = 0x02328EDE
+EXPECTED_IPU744_LIVE_SHA = "fe7c33deec249b6f3d8d977152acb33df758007cb5bc49d2c38f3d16299f94db"
 
 
 def sha(b: bytes) -> str:
@@ -81,7 +87,7 @@ def main() -> int:
     ck("package_bytes", len(raw) == PACKAGE_BYTES)
     pkg_sha = sha(raw)
     ck("package_sha256_manifest",
-       man.get("outputs", {}).get("Z_8_0523.bin", {}).get("sha256") == pkg_sha)
+       man.get("outputs", {}).get("Z_8_0529.bin", {}).get("sha256") == pkg_sha)
     ck("package_sums", pkg_sha in SUMS.read_text(encoding="utf-8"))
     ck("eg_bytes", len(eg) == EG_LEN)
     ck("eg_name", pkg.modules[2]["name"] == EG_NAME)
@@ -95,10 +101,10 @@ def main() -> int:
     ck("manifest_identity", man.get("identity") == IDENTITY)
     ck("manifest_eg_name",
        man.get("eg_module", {}).get("name") == EG_NAME)
-    ck("manifest_output", "Z_8_0523.bin" in (man.get("outputs") or {}))
+    ck("manifest_output", "Z_8_0529.bin" in (man.get("outputs") or {}))
     ck("packer_audit_pass", aud.get("package_sha256") == pkg_sha)
     ck("notes_identity", IDENTITY in NOTES.read_text(encoding="utf-8"))
-    ck("notes_public_5_23", "05.23" in NOTES.read_text(encoding="utf-8"))
+    ck("notes_public_5_29", "05.29" in NOTES.read_text(encoding="utf-8"))
 
     # ---- probe / cave / control --------------------------------------
     probe = (BUILD / "z8_probe_linked.bin").read_bytes()
@@ -128,9 +134,19 @@ def main() -> int:
         s["name"] in (".data", ".bss") and s["bytes"] for s in link["sections"]))
     ck("link_audit_pass", lnk.get("status") == "PASS")
     ck("probe_spare_ge_2048", lnk["probe"]["spare_bytes"] >= 2048)
-    ck("fourteen_hooks", lnk["checks"].get(
-        "all_fourteen_trampolines") is True and
-       lnk["checks"].get("fourteen_distinct_trampolines") is True)
+    ck("fifteen_trampolines", lnk["checks"].get(
+        "all_fifteen_trampolines") is True and
+       lnk["checks"].get("fifteen_distinct_trampolines") is True)
+    e530_va = int(link["symbols"].get(
+        "z8_probe_servo_op3_e530_trampoline", {}).get("va", "0"), 16)
+    for site in (0x40E0EB30, 0x40E0F570):
+        word = u32(eg, site - 0x40160000)
+        imm = word & 0x03FFFFFF
+        imm -= (imm & 0x02000000) << 1
+        ck(f"servo_e530_bl_{site:08x}",
+           (word & 0xFC000000) == 0x94000000 and site + imm * 4 == e530_va)
+    ck("retired_hook4_site_stock",
+       u32(eg, 0x40E0E810 - 0x40160000) == 0x710B513F)
     ck("hook14_bl_site",
        (u32(eg, HOOK14_SITE - 0x40160000) & 0xFC000000) == 0x94000000)
     ck("hook14_present_in_manifest",
@@ -138,9 +154,16 @@ def main() -> int:
            r.get("stock_word") == f"{HOOK14_STOCK:08x}" and
            r.get("symbol") == "z8_probe_npd_trampoline" and
            r.get("instruction") == "bl" for r in aud.get("hooks", [])))
-    ck("hook_count_14_manifest", man["hooks"]["count"] == HOOK_COUNT and
+    ck("hook_count_16_manifest",man["hooks"]["count"] == HOOK_COUNT and
        aud.get("hook_count") == HOOK_COUNT and
        aud.get("hook_count_exact") is True)
+
+    # ---- Rev13: IPU-744 Bird stays at LIVE_0529_744 -------------------
+    ck("ipu744_live_0529_sha",
+       sha(eg[IPU744_OFF:IPU744_OFF + IPU744_BYTES]) ==
+       EXPECTED_IPU744_LIVE_SHA)
+    ck("ipu744_tail_zero",
+       eg[IPU744_TAIL_OFF:IPU744_TAIL_OFF + 2] == b"\x00\x00")
 
     # ---- NPD-only card contract --------------------------------------
     ck("probe_no_legacy_card_strings",
@@ -209,6 +232,19 @@ def main() -> int:
         "zero_division_np2k_object") is True)
     ck("asm_zero_npd_div", asm["checks"].get(
         "zero_division_npd_object") is True)
+    ck("asm_zero_simd_fp_s1_object", asm["checks"].get(
+        "zero_simd_fp_s1_object") is True)
+    ck("asm_hook_s1_eye_structural", asm["checks"].get(
+        "hook_s1_eye_structural") is True and
+       asm["checks"].get("zero_simd_fp_hook_s1_eye") is True)
+    ck("asm_s1_stack_lt_1024", asm["checks"].get(
+        "s1_stack_lt_1024") is True)
+    ck("probe_s1_symbols",
+       all(n in link["symbols"] for n in (
+           "z8_probe_s1_trampoline", "z8p_s1_on_traw_done")) and
+       not any(n in link["symbols"] for n in (
+           "z8_probe_static_servo_trampoline",
+           "z8_probe_rev_brake_trampoline")))
     ck("asm_hook_s2_structural", asm["checks"].get(
         "hook_s2_structural") is True)
     ck("asm_hook_npd_structural", asm["checks"].get(
@@ -249,6 +285,8 @@ def main() -> int:
     ck("host_p0_pass", "failures=0 PASS" in log("p0_test.log"))
     ck("host_r20_pass", "failures=0 PASS" in log("r20_test.log") and
        "Static AF-C servo PASS" in log("r20_test.log"))
+    # Host-only: z8_probe_rev.c is kept for the standalone host test; the
+    # firmware blob omits it (Hook #9 retired in 05.29.00).
     ck("host_reversal_brake_pass",
        "Reversal Brake PASS" in log("rev_test.log") and
        "failures=0 PASS" in log("rev_test.log"))
@@ -324,8 +362,7 @@ def main() -> int:
         ck("partC_pass", pc.get("status") == "PASS" and
            pc.get("failed") == [])
         ck("partC_zero_z8br_files", pcc.get("zero_z8br_card_files") is True)
-        ck("partC_fourteen_hooks", pcc.get("fourteen_hooks_exact") is True or
-           pcc.get("hooks_exact") is True)
+        ck("partC_sixteen_hooks", pcc.get("sixteen_hooks_exact") is True)
         details["qemu_partC"] = {"status": pc.get("status"),
                                  "passed": pc.get("passed"),
                                  "total": pc.get("total")}
@@ -334,14 +371,14 @@ def main() -> int:
     repack_root = BUILD / "repack_check"
     if repack_root.exists():
         shutil.rmtree(repack_root)
-    tgt = repack_root / "dist-probe-0523-npdnet-v3"
+    tgt = repack_root / "dist-probe-0529-s1-eye"
     tgt.mkdir(parents=True)
     r = subprocess.run([sys.executable, str(HERE / "pack_0512_npd_clean_rescue.py"),
                         "--out-dir", str(tgt)],
                        capture_output=True, text=True)
     ck("repack_rc", r.returncode == 0)
-    ck("repack_byte_identical", (tgt / "Z_8_0523.bin").is_file() and
-       (tgt / "Z_8_0523.bin").read_bytes() == raw)
+    ck("repack_byte_identical", (tgt / "Z_8_0529.bin").is_file() and
+       (tgt / "Z_8_0529.bin").read_bytes() == raw)
     shutil.rmtree(repack_root, ignore_errors=True)
 
     failed = sorted(k for k, v in checks.items() if not v)

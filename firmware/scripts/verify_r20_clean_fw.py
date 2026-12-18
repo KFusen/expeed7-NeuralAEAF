@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Independent 05.23.00 (`C 4.85`) NPD-Shadow dual-skeleton firmware audit.
+"""Independent 05.29.00 (`C 5.25`) NPD-Shadow dual-skeleton firmware audit.
 
 Re-derives every release, contract, 15-hook, cave, sanitizer, embedded qdata
 and NPD-shadow-only card/writer invariant directly from
-`dist-probe-0523-npdnet-v3/Z_8_0523.bin`, official `Z_8_0311.bin`, and
+`dist-probe-0529-s1-eye/Z_8_0529.bin`, official `Z_8_0311.bin`, and
 proven real-Z8 base `Z_8_0464.bin`.
 """
 from __future__ import annotations
@@ -31,10 +31,10 @@ from z8prores.package import (Package, transform, AUTH_APPEND,  # noqa: E402
                               OUTER_FIELD)
 from z8patch.contract import verify_contract  # noqa: E402
 
-FINAL = ROOT / "dist-probe-0523-npdnet-v3" / "Z_8_0523.bin"
-FINAL_MANIFEST = ROOT / "dist-probe-0523-npdnet-v3" / "MANIFEST.json"
-SUMS = ROOT / "dist-probe-0523-npdnet-v3" / "SHA256SUMS.txt"
-PACKER_AUDIT = ROOT / "dist-probe-0523-npdnet-v3" / "packer_audit.json"
+FINAL = ROOT / "dist-probe-0529-s1-eye" / "Z_8_0529.bin"
+FINAL_MANIFEST = ROOT / "dist-probe-0529-s1-eye" / "MANIFEST.json"
+SUMS = ROOT / "dist-probe-0529-s1-eye" / "SHA256SUMS.txt"
+PACKER_AUDIT = ROOT / "dist-probe-0529-s1-eye" / "packer_audit.json"
 BASE_0464 = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
@@ -63,9 +63,9 @@ RUNTIME_ID_OFF = 0x14EAA90
 TRAILER_ID_OFF = EG_LEN - 11
 PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
-IDENTITY = "05.23.00"
-PUBLIC = "05.17"
-EG_NAME = "eg2070_052300.bi"
+IDENTITY = "05.29.00"
+PUBLIC = "05.29"
+EG_NAME = "eg2070_052900.bi"
 PEOPLE_OFF = 0x1CAF7E0
 PEOPLE_BYTES = 1_083_248
 PEOPLE_CONVS = 16
@@ -76,9 +76,17 @@ SLIM_BYTES = 41096
 VETO_BYTES = 23488
 EXPECTED_OFFICIAL_SHA = "d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96"
 EXPECTED_0464_SHA = "df51d5fdd7fc7d0258ec3116d2195f89e14f733619fefab58d938b4319232ab8"
-EXPECTED_PEOPLE_SHA = "7bbef8776c02d1a8b8c287b0991b7769134e08210fbd9a23ef36774be08ef1cb"
-EXPECTED_BIRD_SHA = "f3bcf0e6ca2003a7e3645a23443d6a15b1521d0dbe75e7510956e8aec5c6eaeb"
+EXPECTED_PEOPLE_SHA = "9a38bc8dc596cf5af81d088aaad05614760cc1337f8f35482b5424039f47c78d"
+EXPECTED_BIRD_SHA = "d5fd214cae095853d6f8860e6b17d95f4b4c350d7570e9f057ba083ac1cd6304"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
+
+# ---- Rev13: IPU-744 Bird stays at the proven LIVE_0529_744 body -----------
+# Hardcoded on purpose: this audit must not trust the packer or its manifest.
+IPU744_RES_OFF = 0x021B0000
+IPU744_OFF = 0x021B00B0
+IPU744_BYTES = 1_543_726
+IPU744_TAIL_OFF = 0x02328EDE
+EXPECTED_IPU744_LIVE_SHA = "fe7c33deec249b6f3d8d977152acb33df758007cb5bc49d2c38f3d16299f94db"
 
 # ---- 04.68 ELF3 post-process calibration tables (independent copy) --------
 ELF3_OFF = 0x01635120
@@ -116,9 +124,9 @@ ANI_EFF_NEW = struct.pack("<10H", *([240] * 10))
 ANI_REF_NEW = struct.pack("<10H", *([180] * 10))
 ANI_THR_NEW = struct.pack("<3f", 0.18, 0.24, 0.70)
 ANI_CVIDX_NEW = bytes((
-    0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x02,
-    0x00, 0x03, 0x00, 0x04, 0x01, 0x05, 0x01, 0x06,
-    0x00, 0x07, 0x00, 0x08, 0x01, 0x09, 0x12, 0x09,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x01, 0x03,
+    0x12, 0x03, 0x01, 0x04, 0x01, 0x05, 0x01, 0x06,
+    0x01, 0x07, 0x01, 0x08, 0x01, 0x09, 0x12, 0x09,
 ))
 VEH_EFF_NEW = struct.pack("<8H", 340, 340, 340, 340, 340, 340, 480, 340)
 VEH_REF_NEW = struct.pack("<8H", *([240] * 8))
@@ -144,23 +152,24 @@ ELF3_UNTOUCHED = (
 )
 ELF3_SPANS = tuple((off, off + len(new)) for _n, off, _s, new in ELF3_TABLES)
 
-REV_BRAKE_VA = 0x40E0EB30
+S1_EYE_VA = 0x40E15FBC
 HOOKS = (
     (0x40DFF680, "b",  "z8_probe_result_trampoline"),
     (0x40DB56E0, "b",  "z8_probe_publish_trampoline"),
     (0x403805BC, "b",  "z8_probe_spawn_trampoline"),
-    (0x40E0E810, "b",  "z8_probe_static_servo_trampoline"),
     (0x40DFF66C, "b",  "z8_probe_mode_tap_trampoline"),
     (0x410F2F38, "b",  "z8_probe_cand_tap_trampoline"),
     (0x40E1F854, "b",  "z8_probe_r19_vote_trampoline"),
     (0x40DFFC78, "b",  "z8_probe_r19_err_trampoline"),
-    (0x40E0EB30, "bl", "z8_probe_rev_brake_trampoline"),
     (0x40FE76A8, "b",  "z8_probe_h2_trampoline"),
     (0x40FE7E68, "b",  "z8_probe_h3_trampoline"),
     (0x40FEBA20, "b",  "z8_probe_h1_trampoline"),
     (0x40FEA1E0, "bl", "z8_probe_s2_trampoline"),
     (0x40E2C1A4, "bl", "z8_probe_npd_trampoline"),
     (0x40E0FCA0, "bl", "z8_probe_servo_op3_trampoline"),
+    (0x40E15FBC, "b",  "z8_probe_s1_trampoline"),
+    (0x40E0EB30, "bl", "z8_probe_servo_op3_e530_trampoline"),
+    (0x40E0F570, "bl", "z8_probe_servo_op3_e530_trampoline"),
 )
 STOCK_SITES = {
     0x40E06CA8: 0xB9005AF9,
@@ -174,6 +183,7 @@ STOCK_SITES = {
     0x410FD2F4: 0x9100C2E9,
     0x40DFBD6C: 0x531C6DB4,
     0x40FE8CE0: 0xF94116C8,  # ensure abandoned H1 candidate stays 100% stock!
+    0x40E0E810: 0x710B513F,  # retired Hook #4 (static servo) stays stock
 }
 CARD_STRINGS = (b"Z8BRB2P6", b"Z8R5REID", b"R19T", b"Z8BRL2AF", b"Z8BRAF6B",
                 b"Z8BRBOT.BIN", b"Z8BRAF.BIN", b"Z8BRL2.BIN",
@@ -383,6 +393,7 @@ def main() -> int:
         (PUB_VER_OFF, PUB_VER_END),
         (TRAILER_ID_OFF, EG_LEN),
     ] + [(va - BASE_VA, va - BASE_VA + 4) for va, _k, _s in HOOKS] \
+      + [(va - BASE_VA, va - BASE_VA + 4) for va in (0x40E0E810,)] \
       + list(ELF3_SPANS)
     # Adjacent allowed spans (the 04.68 ELF3 tables are contiguous) must be
     # merged before the contiguous-diff-run containment test below.
@@ -432,7 +443,7 @@ def main() -> int:
         _pos = _i + 4
     check("release_only_z8npdshd_bin_strings", _other_bin)
 
-    # All 14 hooks verified
+    # All 16 hooks verified
     symbols = link["symbols"]
     check("release_z8p_card_emit_present",
           "z8p_card_emit" in symbols)
@@ -459,9 +470,25 @@ def main() -> int:
             "va": hex(va), "kind": kind, "symbol": name,
             "target_va": hex(target), "final_word": f"{final_word:08x}", "ok": ok,
         })
-    check("fourteen_hooks_exact", len(HOOKS) == 15 and hook_ok, hook_records)
-    check("fourteen_distinct_targets",
+    check("sixteen_hooks_exact", len(HOOKS) == 16 and hook_ok, hook_records)
+    check("fifteen_distinct_targets",
           len({int(symbols[n]["va"], 16) for _v, _k, n in HOOKS}) == 15)
+    check("servo_e530_guard_symbol",
+          "z8p_servo_op3_guard_e530_hook" in symbols)
+    s1_word = u32(eg, S1_EYE_VA - BASE_VA)
+    check("s1_eye_site_b_trampoline",
+          (s1_word >> 26) == 0x05 and
+          branch_target(s1_word, S1_EYE_VA) ==
+          int(symbols["z8_probe_s1_trampoline"]["va"], 16) and
+          u32(official_eg, S1_EYE_VA - BASE_VA) == 0x320003E0,
+          f"{s1_word:08x}")
+    check("retired_hook4_site_stock",
+          u32(eg, 0x40E0E810 - BASE_VA) == 0x710B513F)
+    e530_va = int(symbols["z8_probe_servo_op3_e530_trampoline"]["va"], 16)
+    check("servo_e530_exit_sites_bl", all(
+        (u32(eg, va - BASE_VA) & 0xFC000000) == 0x94000000 and
+        branch_target(u32(eg, va - BASE_VA), va) == e530_va
+        for va in (0x40E0EB30, 0x40E0F570)))
 
     # Retired & stock sites untouched
     stock_ok = all(
@@ -482,6 +509,19 @@ def main() -> int:
           p_info["sha256"])
     check("embedded_bird_sha_exact", b_info["sha256"] == EXPECTED_BIRD_SHA,
           b_info["sha256"])
+
+    # ---- Rev13: IPU-744 Bird must still be the proven LIVE_0529_744 -----
+    check("base_0464_ipu744_live_0529_sha",
+          sha(base_eg[IPU744_OFF:IPU744_OFF + IPU744_BYTES]) ==
+          EXPECTED_IPU744_LIVE_SHA)
+    ipu744_actual_sha = sha(eg[IPU744_OFF:IPU744_OFF + IPU744_BYTES])
+    check("embedded_ipu744_live_0529_sha",
+          ipu744_actual_sha == EXPECTED_IPU744_LIVE_SHA, ipu744_actual_sha)
+    check("embedded_ipu744_header_stock",
+          eg[IPU744_RES_OFF:IPU744_OFF] ==
+          official_eg[IPU744_RES_OFF:IPU744_OFF])
+    check("embedded_ipu744_tail_zero",
+          eg[IPU744_TAIL_OFF:IPU744_TAIL_OFF + 2] == b"\x00\x00")
 
     # Audits + host/QEMU test evidence
     asm = json.loads(PROBE_ASM.read_text(encoding="utf-8"))
@@ -553,7 +593,7 @@ def main() -> int:
     man = json.loads((fw_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     pa = json.loads((fw_dir / "packer_audit.json").read_text(encoding="utf-8"))
     check("manifest_package_sha",
-          man["outputs"]["Z_8_0523.bin"]["sha256"] == sha(raw))
+          man["outputs"]["Z_8_0529.bin"]["sha256"] == sha(raw))
     check("manifest_npd_shadow",
           man.get("npd_shadow", {}).get("enabled") is True
           and man.get("npd_shadow", {}).get("npd_shadow_enabled") == 1
@@ -597,7 +637,7 @@ def main() -> int:
               for n, r in elf3_records.items()))
     check("packer_audit_match",
           pa["package_sha256"] == sha(raw)
-          and pa["hook_count"] == 15
+          and pa["hook_count"] == 16
           and pa["hook_count_exact"] is True
           and pa["second_cave_zero"] is True
           and pa["elf3_tables_verified"] is True

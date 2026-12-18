@@ -61,6 +61,9 @@
         .global fw_s2_orig
         .global z8_probe_npd_trampoline
         .global fw_npd_stock
+        .global z8_probe_s1_trampoline
+        .global fw_s1_resume
+        .global fw_conv_defocus_q8
 
 /* R7 GPR-only frame: 0x100 bytes, 16-byte aligned.
  *   0x000..0x0EF  x0..x29
@@ -193,6 +196,7 @@ z8_probe_spawn_trampoline:
         b       \target
         .endm
 
+        .section .text.retired_h4_h9,"ax",%progbits
         .balign 16
         .global z8_probe_static_servo_trampoline
         .type   z8_probe_static_servo_trampoline,%function
@@ -272,6 +276,7 @@ z8_probe_rev_brake_trampoline:
 
 /* 05.20.00 fifteenth hook: main AF-C servo (0x40E0F660) op==3 guard.
  * Site 0x40E0FCA0 is stock `bl 0x40E0F0D8` (0x97FFFD0E). */
+        .section .text,"ax",%progbits
         .balign 16
         .global z8_probe_servo_op3_trampoline
         .type   z8_probe_servo_op3_trampoline,%function
@@ -283,6 +288,20 @@ z8_probe_servo_op3_trampoline:
         ldp     x29, x30, [sp], #0x20
         b       fw_soft_limit_clamp     /* 0x40E0F0D8 */
         .size   z8_probe_servo_op3_trampoline, .-z8_probe_servo_op3_trampoline
+
+/* Same guard for the 0x40E0E530 (site 0x40E0EB30) and 0x40E0F258 (site
+ * 0x40E0F570) servo exits, whose arg->cmd is only 24 bytes. */
+        .balign 16
+        .global z8_probe_servo_op3_e530_trampoline
+        .type   z8_probe_servo_op3_e530_trampoline,%function
+z8_probe_servo_op3_e530_trampoline:
+        stp     x29, x30, [sp, #-0x20]!
+        str     x0, [sp, #0x10]
+        bl      z8p_servo_op3_guard_e530_hook
+        ldr     x0, [sp, #0x10]
+        ldp     x29, x30, [sp], #0x20
+        b       fw_soft_limit_clamp     /* 0x40E0F0D8 */
+        .size   z8_probe_servo_op3_e530_trampoline, .-z8_probe_servo_op3_e530_trampoline
 
 /* Stage B2-2 fifth hook: People/Animal mode tap.
  *
@@ -669,6 +688,55 @@ z8_probe_npd_trampoline:
         b       fw_npd_stock            /* 0x40D2D664 with x30 = 0x40E2C1A8 */
         .size   z8_probe_npd_trampoline, .-z8_probe_npd_trampoline
 
+/* 05.29.00 S1 Active Eye-Center Single-Cell Selection @ 0x40E15FBC.
+ *
+ *   0x40E15FBC  320003e0  mov w0, #1   <- displaced (patched with B)
+ *   0x40E15FC0  ...                    <- clean resume
+ *
+ * Live-in: x19 = pkt, x21 = lens_desc, x24 = 0xA037DF350, caller
+ * [sp + 0x0C] = lead_q8.  GPR-only (0 SIMD/FP).  Frame 0xB0:
+ *   0x00..0x8F x0..x17, 0x90 x18, 0x98 x29, 0xA0 x30, 0xA8 NZCV.
+ * lead_q8 = [entry_sp + 0x0C] = [sp + 0xB0 + 0x0C] = [sp + 0xBC]. */
+        .balign 16
+        .type   z8_probe_s1_trampoline,%function
+z8_probe_s1_trampoline:
+        sub     sp, sp, #0xB0
+        stp     x0,  x1,  [sp, #0x00]
+        stp     x2,  x3,  [sp, #0x10]
+        stp     x4,  x5,  [sp, #0x20]
+        stp     x6,  x7,  [sp, #0x30]
+        stp     x8,  x9,  [sp, #0x40]
+        stp     x10, x11, [sp, #0x50]
+        stp     x12, x13, [sp, #0x60]
+        stp     x14, x15, [sp, #0x70]
+        stp     x16, x17, [sp, #0x80]
+        stp     x18, x29, [sp, #0x90]
+        str     x30,      [sp, #0xA0]
+        mrs     x9, nzcv
+        str     x9,       [sp, #0xA8]
+        ldr     w3, [sp, #0xBC]         /* lead_q8 (caller sp + 0x0C) */
+        mov     x0, x19                 /* pkt */
+        mov     x1, x21                 /* lens_desc */
+        mov     x2, x24                 /* ctx24 */
+        bl      z8p_s1_on_traw_done
+        ldr     x9,       [sp, #0xA8]
+        msr     nzcv, x9
+        ldr     x30,      [sp, #0xA0]
+        ldp     x18, x29, [sp, #0x90]
+        ldp     x16, x17, [sp, #0x80]
+        ldp     x14, x15, [sp, #0x70]
+        ldp     x12, x13, [sp, #0x60]
+        ldp     x10, x11, [sp, #0x50]
+        ldp     x8,  x9,  [sp, #0x40]
+        ldp     x6,  x7,  [sp, #0x30]
+        ldp     x4,  x5,  [sp, #0x20]
+        ldp     x2,  x3,  [sp, #0x10]
+        ldp     x0,  x1,  [sp, #0x00]
+        add     sp, sp, #0xB0
+        orr     w0, wzr, #1             /* displaced: mov w0, #1 (0x320003e0) */
+        b       fw_s1_resume            /* 0x40E15FC0 */
+        .size   z8_probe_s1_trampoline, .-z8_probe_s1_trampoline
+
 
 /* ABS values are defined after their uses so GAS emits R_AARCH64_JUMP26
  * relocations instead of trying to fit a local absolute branch. */
@@ -693,6 +761,8 @@ z8_probe_npd_trampoline:
         .set    fw_h3_resume, 0x40FE7E6C
         .set    fw_s2_orig, 0x40FE6DF0
         .set    fw_npd_stock, 0x40D2D664
+        .set    fw_s1_resume, 0x40E15FC0
+        .set    fw_conv_defocus_q8, 0x40DB76B0
 
 
         .text

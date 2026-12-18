@@ -1,0 +1,319 @@
+{
+  "qdata": {
+    "v3": "exports/people_skeleton_0x1f_v3.bin",
+    "v4": "exports/people_skeleton_0x1f_v4.bin"
+  },
+  "spine_k": 0.42,
+  "v3": {
+    "coco": {
+      "n": 500,
+      "gt_17pt_rate": 0.886,
+      "eye_recall_15px": 0.6582,
+      "eye_med_px": 2.667,
+      "head_recall_iou50": 0.426,
+      "head_mean_iou": 0.3604,
+      "body_box_recall_iou50": null,
+      "points": {
+        "nose": {
+          "n": 310,
+          "recall_15px": 0.6516,
+          "med_px": 3.88
+        },
+        "ear": {
+          "n": 497,
+          "recall_15px": 0.6821,
+          "med_px": 4.442
+        },
+        "shoulder": {
+          "n": 810,
+          "recall_15px": 0.5802,
+          "med_px": 8.4
+        },
+        "elbow": {
+          "n": 690,
+          "recall_15px": 0.3667,
+          "med_px": 14.917
+        },
+        "neck_base": {
+          "n": 0,
+          "recall_15px": null,
+          "med_px": null
+        },
+        "chest_mid": {
+          "n": 0,
+          "recall_15px": null,
+          "med_px": null
+        },
+        "pelvis_mid": {
+          "n": 0,
+          "recall_15px": null,
+          "med_px": null
+        }
+      }
+    },
+    "back_view": {
+      "n": 184,
+      "head_recall_iou50": 0.1141,
+      "head_mean_iou": 0.1429,
+      "shoulder_recall_15px": 0.4519
+    },
+    "profile_view": {
+      "n": 83,
+      "eye_recall_15px": 0.4578,
+      "head_recall_iou50": 0.3133
+    },
+    "head_centre": {
+      "all": {
+        "head_box": {
+          "n": 500,
+          "solved_rate": 0.788,
+          "hit_rate": 0.492,
+          "med_px": 7.419
+        },
+        "spine": {
+          "n": 500,
+          "solved_rate": 0.0,
+          "hit_rate": 0.0,
+          "med_px": null
+        },
+        "head_box_else_spine": {
+          "n": 500,
+          "solved_rate": 0.788,
+          "hit_rate": 0.492,
+          "med_px": 7.419
+        }
+      },
+      "back": {
+        "head_box": {
+          "n": 184,
+          "solved_rate": 0.6087,
+          "hit_rate": 0.2283,
+          "med_px": 64.723
+        },
+        "spine": {
+          "n": 184,
+          "solved_rate": 0.0,
+          "hit_rate": 0.0,
+          "med_px": null
+        },
+        "head_box_else_spine": {
+          "n": 184,
+          "solved_rate": 0.6087,
+          "hit_rate": 0.2283,
+          "med_px": 64.723
+        }
+      }
+    },
+    "gt_spine_k_median": 0.348,
+    "bark_stress": {
+      "n": 25,
+      "visible_eye_recall_15px": 0.12,
+      "visible_eye_med_px": 3.418,
+      "occluded_eye_fp_rate": 0.12,
+      "head_centre": {
+        "head_box": {
+          "n": 25,
+          "solved_rate": 0.76,
+          "hit_rate": 0.32,
+          "med_px": 39.732
+        },
+        "spine": {
+          "n": 25,
+          "solved_rate": 0.0,
+          "hit_rate": 0.0,
+          "med_px": null
+        },
+        "head_box_else_spine": {
+          "n": 25,
+          "solved_rate": 0.76,
+          "hit_rate": 0.32,
+          "med_px": 39.732
+        }
+      }
+    },
+    "neg_coco": {
+      "n": 300,
+      "any_fp@0.25": 0.1167,
+      "eye_fp@0.25": 0.0567,
+      "head_fp@0.25": 0.0733,
+      "any_fp@0.30": 0.0833,
+      "eye_fp@0.30": 0.0367,
+      "head_fp@0.30": 0.0367,
+      "any_fp@0.35": 0.0367,
+      "eye_fp@0.35": 0.02,
+      "head_fp@0.35": 0.0233
+    },
+    "neg_tree": {
+      "n": 300,
+      "any_fp@0.25": 0.0233,
+      "eye_fp@0.25": 0.0033,
+      "head_fp@0.25": 0.0133,
+      "any_fp@0.30": 0.01,
+      "eye_fp@0.30": 0.0033,
+      "head_fp@0.30": 0.0033,
+      "any_fp@0.35": 0.0033,
+      "eye_fp@0.35": 0.0,
+      "head_fp@0.35": 0.0033
+    },
+    "wraps": 0
+  },
+  "v4": {
+    "coco": {
+      "n": 500,
+      "gt_17pt_rate": 0.886,
+      "eye_recall_15px": 0.7025,
+      "eye_med_px": 2.882,
+      "head_recall_iou50": 0.358,
+      "head_mean_iou": 0.3179,
+      "body_box_recall_iou50": 0.7133,
+      "points": {
+        "nose": {
+          "n": 310,
+          "recall_15px": 0.6,
+          "med_px": 5.103
+        },
+        "ear": {
+          "n": 497,
+          "recall_15px": 0.66,
+          "med_px": 5.217
+        },
+        "shoulder": {
+          "n": 810,
+          "recall_15px": 0.5938,
+          "med_px": 8.617
+        },
+        "elbow": {
+          "n": 690,
+          "recall_15px": 0.4087,
+          "med_px": 13.274
+        },
+        "neck_base": {
+          "n": 388,
+          "recall_15px": 0.5773,
+          "med_px": 6.526
+        },
+        "chest_mid": {
+          "n": 333,
+          "recall_15px": 0.4895,
+          "med_px": 8.301
+        },
+        "pelvis_mid": {
+          "n": 353,
+          "recall_15px": 0.3116,
+          "med_px": 9.897
+        }
+      }
+    },
+    "back_view": {
+      "n": 184,
+      "head_recall_iou50": 0.0924,
+      "head_mean_iou": 0.1338,
+      "shoulder_recall_15px": 0.4808
+    },
+    "profile_view": {
+      "n": 83,
+      "eye_recall_15px": 0.5783,
+      "head_recall_iou50": 0.2651
+    },
+    "head_centre": {
+      "all": {
+        "head_box": {
+          "n": 500,
+          "solved_rate": 0.798,
+          "hit_rate": 0.448,
+          "med_px": 11.307
+        },
+        "spine": {
+          "n": 500,
+          "solved_rate": 0.328,
+          "hit_rate": 0.13,
+          "med_px": 14.04
+        },
+        "head_box_else_spine": {
+          "n": 500,
+          "solved_rate": 0.808,
+          "hit_rate": 0.454,
+          "med_px": 11.285
+        }
+      },
+      "back": {
+        "head_box": {
+          "n": 184,
+          "solved_rate": 0.6413,
+          "hit_rate": 0.2283,
+          "med_px": 54.085
+        },
+        "spine": {
+          "n": 184,
+          "solved_rate": 0.337,
+          "hit_rate": 0.1304,
+          "med_px": 30.862
+        },
+        "head_box_else_spine": {
+          "n": 184,
+          "solved_rate": 0.6685,
+          "hit_rate": 0.2446,
+          "med_px": 51.041
+        }
+      }
+    },
+    "gt_spine_k_median": 0.348,
+    "bark_stress": {
+      "n": 25,
+      "visible_eye_recall_15px": 0.08,
+      "visible_eye_med_px": 3.892,
+      "occluded_eye_fp_rate": 0.0,
+      "head_centre": {
+        "head_box": {
+          "n": 25,
+          "solved_rate": 0.68,
+          "hit_rate": 0.2,
+          "med_px": 112.269
+        },
+        "spine": {
+          "n": 25,
+          "solved_rate": 0.2,
+          "hit_rate": 0.0,
+          "med_px": 144.7
+        },
+        "head_box_else_spine": {
+          "n": 25,
+          "solved_rate": 0.68,
+          "hit_rate": 0.2,
+          "med_px": 112.269
+        }
+      }
+    },
+    "neg_coco": {
+      "n": 300,
+      "any_fp@0.25": 0.2433,
+      "eye_fp@0.25": 0.1,
+      "head_fp@0.25": 0.09,
+      "body_fp@0.25": 0.0933,
+      "any_fp@0.30": 0.13,
+      "eye_fp@0.30": 0.0633,
+      "head_fp@0.30": 0.03,
+      "body_fp@0.30": 0.0533,
+      "any_fp@0.35": 0.0633,
+      "eye_fp@0.35": 0.04,
+      "head_fp@0.35": 0.0133,
+      "body_fp@0.35": 0.0233
+    },
+    "neg_tree": {
+      "n": 300,
+      "any_fp@0.25": 0.0233,
+      "eye_fp@0.25": 0.0133,
+      "head_fp@0.25": 0.0133,
+      "body_fp@0.25": 0.0133,
+      "any_fp@0.30": 0.0167,
+      "eye_fp@0.30": 0.01,
+      "head_fp@0.30": 0.0033,
+      "body_fp@0.30": 0.0067,
+      "any_fp@0.35": 0.0033,
+      "eye_fp@0.35": 0.0,
+      "head_fp@0.35": 0.0,
+      "body_fp@0.35": 0.0033
+    },
+    "wraps": 0
+  }
+}

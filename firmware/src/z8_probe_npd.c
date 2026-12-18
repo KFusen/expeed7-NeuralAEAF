@@ -92,7 +92,9 @@ typedef struct npd_probe_aux {
     int32_t nvals[16];           /*  64 B */
     int32_t nnvals[16];          /*  64 B */
     uint8_t rec[Z8P_NPD_SHADOW_FRAME_BYTES]; /* 192 B */
-    uint8_t pad[64];             /*  64 B -> 1,024 B */
+    uint8_t sel_r[16];           /*  16 B grid row of each window */
+    uint8_t sel_c[16];           /*  16 B grid col of each window */
+    uint8_t pad[32];             /*  32 B -> 1,024 B */
 } npd_probe_aux_t;
 
 _Static_assert(sizeof(npd_win_meta_t) == 36u, "npd win meta size");
@@ -169,6 +171,7 @@ typedef struct npd_lens_profile {
 typedef struct npd_lens_obs {
     uint32_t profile_id;
     uint32_t f_num_q8;
+    uint32_t f_open_q8;
     uint32_t mount_prop;
     int32_t  disp_bias_q8;
     uint32_t detect_flags;
@@ -508,6 +511,7 @@ static int npd_sel_has(const uint16_t *sel, uint32_t n, uint16_t k)
 
 static int npd_select_windows(uint64_t ctx, const npd_ctx_info_t *ci,
                               uint16_t sel_k[16], uint16_t sel_g[16],
+                              uint8_t sel_r[16], uint8_t sel_c[16],
                               uint32_t *out_n_win, uint32_t *out_n_valid)
 {
     int32_t c_mid = ((int32_t)ci->roi[0] + (int32_t)ci->roi[2] - 1) >> 1;
@@ -547,6 +551,8 @@ static int npd_select_windows(uint64_t ctx, const npd_ctx_info_t *ci,
         if (rc != (uint16_t)c || rr != (uint16_t)r) continue;
         sel_k[n] = k;
         sel_g[n] = (uint16_t)gidx;
+        sel_r[n] = (uint8_t)gr;
+        sel_c[n] = (uint8_t)c;
         n++;
     }
 
@@ -555,6 +561,7 @@ static int npd_select_windows(uint64_t ctx, const npd_ctx_info_t *ci,
     while (n < nmax) {
         uint32_t best_dist = 0xFFFFFFFFu;
         uint16_t best_k = 0u, best_g = 0u;
+        uint8_t best_r = 0u, best_c = 0u;
         int found = 0;
         uint32_t kk;
 
@@ -585,11 +592,15 @@ static int npd_select_windows(uint64_t ctx, const npd_ctx_info_t *ci,
                 best_dist = dist;
                 best_k = (uint16_t)kk;
                 best_g = (uint16_t)gidx;
+                best_r = (uint8_t)gr;
+                best_c = (uint8_t)rc;
             }
         }
         if (found == 0) break;
         sel_k[n] = best_k;
         sel_g[n] = best_g;
+        sel_r[n] = best_r;
+        sel_c[n] = best_c;
         n++;
     }
 
@@ -829,23 +840,110 @@ static void npd_sanitize_ascii(uint8_t *buf, uint32_t cap)
     buf[cap - 1u] = 0u;
 }
 
-/* Read live EXIF LensMake/LensModel + AF aperture F_Q8 + Z-mount lens root
- * (all byte-verified in C 3.11 eg311.bin, strictly aperture-checked). */
+/* 1 only if the model string itself names a fast aperture / fast line. */
+static int npd_model_is_fast_prime(const uint8_t *m)
+{
+    return npd_str_has_ci(m, 48u, "f/1.2") != 0 ||
+           npd_str_has_ci(m, 48u, "f/1.4") != 0 ||
+           npd_str_has_ci(m, 48u, "f/1.7") != 0 ||
+           npd_str_has_ci(m, 48u, "f/1.8") != 0 ||
+           npd_str_has_ci(m, 48u, "/1.2") != 0 ||
+           npd_str_has_ci(m, 48u, "/1.4") != 0 ||
+           npd_str_has_ci(m, 48u, "/1.7") != 0 ||
+           npd_str_has_ci(m, 48u, "/1.8") != 0 ||
+           npd_str_has_ci(m, 48u, "1.2 ") != 0 ||
+           npd_str_has_ci(m, 48u, "1.4 ") != 0 ||
+           npd_str_has_ci(m, 48u, "1.8 ") != 0 ||
+           npd_str_has_ci(m, 48u, "f1.2") != 0 ||
+           npd_str_has_ci(m, 48u, "f1.4") != 0 ||
+           npd_str_has_ci(m, 48u, "f1.7") != 0 ||
+           npd_str_has_ci(m, 48u, "f1.8") != 0 ||
+           npd_str_has_ci(m, 48u, " lab") != 0 ||
+           npd_str_has_ci(m, 48u, "vcm") != 0;
+}
+
+/* 1 if the model names a focal range: "NN-N..." or "N-N[.N]mm".  Aperture
+ * ranges such as f/2-2.8 or f/4.5-6.3 match neither form. */
+static int npd_model_is_zoom(const uint8_t *m, uint32_t cap)
+{
+    uint32_t i, j;
+    for (i = 1u; i + 1u < cap && m[i] != 0u; i++) {
+        if (m[i] != '-' || m[i - 1u] < '0' || m[i - 1u] > '9' ||
+            m[i + 1u] < '0' || m[i + 1u] > '9') continue;
+        if (i >= 2u && m[i - 2u] >= '0' && m[i - 2u] <= '9') return 1;
+        for (j = i + 1u; j < cap && ((m[j] >= '0' && m[j] <= '9') ||
+                                     m[j] == '.'); j++) {
+        }
+        if (j + 1u < cap && npd_ascii_lower(m[j]) == 'm' &&
+            npd_ascii_lower(m[j + 1u]) == 'm') return 1;
+    }
+    return 0;
+}
+
+/* LensModel/LensMake from the committed Z-mount handshake bank.  Valid from
+ * lens attach, so no exposure is needed and a lens swap updates it. */
+static void npd_read_zmount_name(npd_lens_obs_t *obs)
+{
+    uint32_t gen = 0u, idx = 0u;
+    uint64_t bank, model_va, make_va;
+
+    if (npd_ld32(Z8P_NPD_ZMOUNT_GEN_VA, &gen) == 0 ||
+        npd_ld32(Z8P_NPD_ZMOUNT_IDX_VA, &idx) == 0) return;
+    idx &= 1u;
+    if (gen == 2u) {
+        bank = Z8P_NPD_ZMOUNT_BANK_BASE_VA +
+               (uint64_t)idx * Z8P_NPD_ZMOUNT_GEN2_STRIDE;
+        model_va = bank + Z8P_NPD_ZMOUNT_GEN2_MODEL;
+        make_va = bank + Z8P_NPD_ZMOUNT_GEN2_MAKE;
+    } else if (gen == 1u) {
+        bank = Z8P_NPD_ZMOUNT_BANK_BASE_VA +
+               (uint64_t)idx * Z8P_NPD_ZMOUNT_GEN1_STRIDE;
+        model_va = bank + Z8P_NPD_ZMOUNT_GEN1_MODEL;
+        make_va = bank + Z8P_NPD_ZMOUNT_GEN1_MAKE;
+    } else {
+        return;
+    }
+    if (npd_cp_m(obs->make, make_va, 5u, 0ull) != 0) {
+        npd_sanitize_ascii(obs->make, 8u);
+        if (obs->make[0] != 0u)
+            obs->detect_flags |= Z8P_NPD_LDET_EXIF_MAKE |
+                                 Z8P_NPD_LDET_ZMOUNT_STR;
+    }
+    if (npd_cp_m(obs->model, model_va, 47u, 0ull) != 0) {
+        npd_sanitize_ascii(obs->model, 48u);
+        if (obs->model[0] != 0u)
+            obs->detect_flags |= Z8P_NPD_LDET_EXIF_MODEL |
+                                 Z8P_NPD_LDET_ZMOUNT_STR;
+    }
+}
+
+/* Read live Z-mount (EXIF fallback) LensMake/LensModel + AF aperture F_Q8 +
+ * Z-mount lens root (strictly aperture-checked). */
 static void npd_detect_lens(npd_lens_obs_t *obs)
 {
     uint64_t p_x10 = 0ull, p_x9 = 0ull, p_root = 0ull;
     uint32_t pid = Z8P_NPD_LENS_PROF_NIKKOR;
+    int is_fast_fnum;
     int is_nikkor = 0;
 
     npd_memzero(obs, (uint32_t)sizeof(*obs));
 
-    if (npd_cp_m(obs->make, Z8P_NPD_EXIF_LENS_MAKE_VA, 6u, 0ull) != 0) {
-        npd_sanitize_ascii(obs->make, 8u);
-        if (obs->make[0] != 0u) obs->detect_flags |= Z8P_NPD_LDET_EXIF_MAKE;
-    }
-    if (npd_cp_m(obs->model, Z8P_NPD_EXIF_LENS_MODEL_VA, 47u, 0ull) != 0) {
-        npd_sanitize_ascii(obs->model, 48u);
-        if (obs->model[0] != 0u) obs->detect_flags |= Z8P_NPD_LDET_EXIF_MODEL;
+    npd_read_zmount_name(obs);
+
+    /* EXIF scratch is only filled by a JPEG/NEF write: fallback only when the
+     * live bank has no model (else a stale make could describe another lens). */
+    if (obs->model[0] == 0u) {
+        if (obs->make[0] == 0u &&
+            npd_cp_m(obs->make, Z8P_NPD_EXIF_LENS_MAKE_VA, 6u, 0ull) != 0) {
+            npd_sanitize_ascii(obs->make, 8u);
+            if (obs->make[0] != 0u)
+                obs->detect_flags |= Z8P_NPD_LDET_EXIF_MAKE;
+        }
+        if (npd_cp_m(obs->model, Z8P_NPD_EXIF_LENS_MODEL_VA, 47u, 0ull) != 0) {
+            npd_sanitize_ascii(obs->model, 48u);
+            if (obs->model[0] != 0u)
+                obs->detect_flags |= Z8P_NPD_LDET_EXIF_MODEL;
+        }
     }
 
     if (npd_ld64(Z8P_NPD_AF_LENS_INFO_VA + 0x28ull, &p_x10) != 0 &&
@@ -861,9 +959,17 @@ static void npd_detect_lens(npd_lens_obs_t *obs)
     if (npd_ld64(Z8P_NPD_AF_LENS_INFO_VA + 0x30ull, &p_x9) != 0 &&
         p_x9 != 0ull) {
         uint16_t fq8 = 0u;
+        uint16_t fq_open = 0u;
         if (npd_ld16(p_x9 + 0x02ull, &fq8) != 0) {
             obs->f_num_q8 = (uint32_t)fq8;
             obs->detect_flags |= Z8P_NPD_LDET_AF_FNUM;
+        }
+        /* Full-open aperture (unaffected by stop-down).  The range rejects
+         * the 0x80 (invalid) and 0x100 (f/1.00) sentinels. */
+        if (npd_ld16(p_x9 + 0x04ull, &fq_open) != 0 &&
+            fq_open >= 0x120u && fq_open <= 0x1000u) {
+            obs->f_open_q8 = (uint32_t)fq_open;
+            obs->detect_flags |= Z8P_NPD_LDET_OPEN_FNUM;
         }
     }
     if (npd_ld64(Z8P_NPD_AF_LENS_ROOT_VA, &p_root) != 0 && p_root != 0ull) {
@@ -881,34 +987,30 @@ static void npd_detect_lens(npd_lens_obs_t *obs)
     }
 
     is_nikkor = (npd_str_has_ci(obs->model, 48u, "nikkor") != 0 ||
-                 npd_str_has_ci(obs->make, 8u, "nikon") != 0) ? 1 : 0;
+                 npd_str_has_ci(obs->make, 8u, "nikon") != 0 ||
+                 npd_str_has_ci(obs->model, 48u, "nikon") != 0) ? 1 : 0;
+    /* Either aperture may qualify; f_open never overrides a fast f_num. */
+    is_fast_fnum =
+        ((obs->f_num_q8 >= 0x120u && obs->f_num_q8 <= 0x210u) ||
+         (obs->f_open_q8 >= 0x120u && obs->f_open_q8 <= 0x210u));
 
     if (obs->model[0] != 0u) {
-        if (npd_str_has_ci(obs->model, 48u, "viltrox") != 0 &&
-            npd_str_has_ci(obs->model, 48u, "135") != 0) {
-            pid = Z8P_NPD_LENS_PROF_VILTROX_135;
-        } else if (is_nikkor == 0 &&
-                   (npd_str_has_ci(obs->model, 48u, "135/1.8") != 0 ||
-                    npd_str_has_ci(obs->model, 48u, "135mm f/1.8") != 0)) {
-            pid = Z8P_NPD_LENS_PROF_VILTROX_135;
-        } else if (is_nikkor != 0) {
+        if (is_nikkor != 0) {
             pid = Z8P_NPD_LENS_PROF_NIKKOR;
-        } else if (npd_str_has_ci(obs->model, 48u, "viltrox") != 0 ||
-                   npd_str_has_ci(obs->model, 48u, "sigma") != 0 ||
-                   npd_str_has_ci(obs->model, 48u, "tamron") != 0 ||
-                   npd_str_has_ci(obs->model, 48u, "ttartisan") != 0 ||
-                   npd_str_has_ci(obs->model, 48u, "sirui") != 0 ||
-                   npd_str_has_ci(obs->model, 48u, "samyang") != 0 ||
-                   npd_str_has_ci(obs->model, 48u, "meike") != 0 ||
-                   npd_str_has_ci(obs->model, 48u, "laowa") != 0 ||
-                   npd_str_has_ci(obs->model, 48u, "7artisans") != 0 ||
-                   npd_str_has_ci(obs->model, 48u, "yongnuo") != 0) {
-            pid = Z8P_NPD_LENS_PROF_3RDPARTY_FAST;
-        } else if (obs->f_num_q8 >= 0x100u && obs->f_num_q8 <= 0x200u) {
+        } else if ((npd_str_has_ci(obs->model, 48u, "viltrox") != 0 &&
+                    npd_str_has_ci(obs->model, 48u, "135") != 0) ||
+                   npd_str_has_ci(obs->model, 48u, "135/1.8") != 0 ||
+                   npd_str_has_ci(obs->model, 48u, "135mm f/1.8") != 0) {
+            pid = Z8P_NPD_LENS_PROF_VILTROX_135;
+        } else if (npd_model_is_fast_prime(obs->model) != 0 ||
+                   (is_fast_fnum != 0 &&
+                    npd_model_is_zoom(obs->model, 48u) == 0)) {
             pid = Z8P_NPD_LENS_PROF_3RDPARTY_FAST;
         }
-    } else if (obs->f_num_q8 >= 0x180u && obs->f_num_q8 <= 0x1F8u) {
-        /* EXIF LensModel not yet populated; fast ~f/1.8 prime fallback. */
+    } else if (is_nikkor == 0 &&
+               ((obs->f_num_q8 >= 0x160u && obs->f_num_q8 <= 0x210u) ||
+                (obs->f_open_q8 >= 0x160u && obs->f_open_q8 <= 0x210u))) {
+        /* No LensModel from either source: f/1.38..f/2.06 fallback. */
         pid = Z8P_NPD_LENS_PROF_3RDPARTY_FAST;
     }
 
@@ -1483,6 +1585,7 @@ static void npd_active_writeback(uint64_t ctx_va, const z8_npd_workspace_t *ws,
         }
     }
 }
+
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -1583,6 +1686,7 @@ static void npd_score_apply(z8p_npd_shadow_state_t *st, const npd_fs_t *fs,
             uint32_t li;
             st->lens_profile_id = lobs->profile_id;
             st->lens_f_num_q8 = lobs->f_num_q8;
+            st->s1_f_open_q8 = lobs->f_open_q8;
             st->lens_mount_prop = lobs->mount_prop;
             st->lens_disp_bias_q8 = lobs->disp_bias_q8;
             st->lens_detect_flags = lobs->detect_flags;
@@ -1715,6 +1819,174 @@ static void npd_ring_try_append(z8p_npd_shadow_state_t *st, uint8_t *img,
 #endif /* Z8P_NPD_CARD_LOG_ENABLED */
 
 /* ------------------------------------------------------------------ */
+/* v4.1: eye-guided window weights (#2) + temporal soft prior (#3)    */
+/* ------------------------------------------------------------------ */
+__attribute__((noinline, optimize("no-tree-loop-distribute-patterns")))
+static void npd_build_prior(z8p_npd_shadow_state_t *st,
+                            const npd_probe_aux_t *aux, uint32_t n_win,
+                            uint64_t now, uint64_t f, uint32_t shoot_mode,
+                            int lens_ok, int32_t lens_pos,
+                            z8_npd_prior_t *pr, int *out_eye_fresh,
+                            int *out_reset_counted)
+{
+    int eye_fresh;
+    uint32_t i;
+    uint32_t eye_r = 0u, eye_c = 0u, eye_src = 0u;
+
+    npd_memzero(pr, (uint32_t)sizeof(*pr));
+    *out_reset_counted = 0;
+
+    eye_fresh = (st->s1_eye_src != 0u && now >= st->s1_eye_ts &&
+                 (now - st->s1_eye_ts) <= npd_ms_ticks(f, 120u)) ? 1 : 0;
+    *out_eye_fresh = eye_fresh;
+
+    if (eye_fresh != 0) {
+        eye_r = st->s1_eye_r;
+        eye_c = st->s1_eye_c;
+        eye_src = st->s1_eye_src;
+    } else {
+        /* No fresh S1-W cell: take the v4 skeleton eye/head directly.  It
+         * only drives window weights; out_eye_fresh and the temporal eye
+         * history stay S1-only. */
+        const z8p_control_t *c = z8p_get_control();
+        const z8p_np2k_live_t *live = z8p_np2k_live();
+        if (c != 0 && live != 0 && live->magic == Z8P_NP2K_LIVE_MAGIC) {
+            uint32_t mode = c->np2k_dual.mode_2c94;
+            uint32_t xy = 0u, stamp = 0u;
+            if (mode == 5u) {
+                xy = live->fuse.bird_last_eye_xy;
+                stamp = live->bird_last_eye_cv;
+            } else if (mode == 2u) {
+                xy = live->fuse.ppl_last_eye_xy;
+                stamp = live->ppl_last_eye_cv;
+            }
+            if (xy != 0u && (uint32_t)(now >> 8) - stamp <=
+                            (uint32_t)(npd_ms_ticks(f, 120u) >> 8)) {
+                eye_c = ((xy & 0xFFFFu) * 230u) >> 16;
+                eye_r = ((xy >> 16) * 202u) >> 16;
+                if (eye_c > 28u) eye_c = 28u;
+                if (eye_r > 16u) eye_r = 16u;
+                eye_src = 2u;       /* may be a head: use the softer weights */
+            }
+        }
+    }
+
+    if (eye_src != 0u) {
+        int32_t min_d2 = 0x7FFFFFFF;
+        for (i = 0u; i < n_win; i++) {
+            int32_t dr = (int32_t)aux->sel_r[i] - (int32_t)eye_r;
+            int32_t dc = (int32_t)aux->sel_c[i] - (int32_t)eye_c;
+            int32_t d2 = dr * dr + dc * dc;
+            if (d2 < min_d2) min_d2 = d2;
+        }
+        /* Only when the eye actually lies on/next to the probed patch. */
+        if (min_d2 <= 4) {
+            const int head = (eye_src == 2u);
+            pr->use_win_weight = 1u;
+            for (i = 0u; i < 16u; i++) {
+                uint8_t wt = 128u;
+                if (i < n_win) {
+                    int32_t dr = (int32_t)aux->sel_r[i] - (int32_t)eye_r;
+                    int32_t dc = (int32_t)aux->sel_c[i] - (int32_t)eye_c;
+                    int32_t d2 = dr * dr + dc * dc;
+                    if (d2 == 0) wt = head ? 192u : 224u;
+                    else if (d2 == 1) wt = head ? 168u : 192u;
+                    else if (d2 == 2) wt = head ? 144u : 160u;
+                    else if (d2 <= 5) wt = 112u;
+                    else wt = head ? 88u : 80u;
+                }
+                pr->win_weight_q7[i] = wt;
+            }
+        }
+    }
+
+    if (st->tp_valid != 0u) {
+        int reset = 0;
+
+        /* (1) stale, (2) idle */
+        if (now < st->tp_prev_ts ||
+            (now - st->tp_prev_ts) > npd_ms_ticks(f, 80u)) reset = 1;
+        if (shoot_mode == 0x200u) reset = 1;
+        /* (3) eye jump */
+        if (eye_fresh != 0 && st->tp_have_eye != 0u) {
+            int32_t dr = (int32_t)st->s1_eye_r - (int32_t)st->tp_prev_eye_r;
+            int32_t dc = (int32_t)st->s1_eye_c - (int32_t)st->tp_prev_eye_c;
+            if (dr < 0) dr = -dr;
+            if (dc < 0) dc = -dc;
+            if (dr + dc >= 3) reset = 1;
+        }
+        /* (4) sharp lens step */
+        if (lens_ok != 0 && st->tp_have_lens != 0u) {
+            int64_t dl = (int64_t)lens_pos - (int64_t)st->tp_prev_lens_pos;
+            if (dl < 0) dl = -dl;
+            if (dl > 250) reset = 1;
+        }
+
+        if (reset != 0) {
+            st->tp_valid = 0u;
+            st->tp_vel_q8 = 0;
+            *out_reset_counted = 1;
+        } else {
+            int32_t pred_q8 = st->tp_prev_disp_q8 + (st->tp_vel_q8 >> 1);
+            /* rounded inverse of disp_q8 = 512 * (lag - 32) */
+            int32_t lag = (pred_q8 + 16384 + 256) >> 9;
+            if (lag < 0) lag = 0;
+            if (lag > 64) lag = 64;
+            pr->use_temp_prior = 1u;
+            pr->temp_lag_idx = (uint8_t)lag;
+            pr->temp_strength = 24u;
+            pr->temp_halfwidth = 6u;
+        }
+    }
+
+    if (pr->use_win_weight != 0u || pr->use_temp_prior != 0u)
+        pr->magic = Z8_NPD_PRIOR_MAGIC;
+}
+
+/* Call on raw sensor-lag disparities (before the lens bias is applied). */
+__attribute__((noinline))
+static void npd_update_temporal(z8p_npd_shadow_state_t *st,
+                                const z8_npd_workspace_t *ws, uint32_t n_win,
+                                uint64_t now, uint64_t f, int lens_ok,
+                                int32_t lens_pos, int eye_fresh)
+{
+    int32_t vals[16];
+    int32_t med_q8;
+    uint32_t i, cnt = 0u;
+
+    for (i = 0u; i < n_win && i < 16u; i++) {
+        if (ws->out.valid[i] >= 128u && ws->out.quality[i] > 0u)
+            vals[cnt++] = ws->out.disp_fused_q8[i];
+    }
+    if (!(cnt >= 3u || (cnt >= 2u && n_win <= 4u))) return;
+    med_q8 = npd_median(vals, cnt);
+
+    if (st->tp_valid != 0u && now >= st->tp_prev_ts &&
+        (now - st->tp_prev_ts) <= npd_ms_ticks(f, 80u) &&
+        ws->prior.temp_bypassed == 0u) {
+        int32_t dv = med_q8 - st->tp_prev_disp_q8;
+        if (dv < -2048) dv = -2048;
+        if (dv > 2048) dv = 2048;
+        st->tp_vel_q8 = (st->tp_vel_q8 + dv) >> 1;
+    } else {
+        st->tp_vel_q8 = 0;
+    }
+
+    st->tp_prev_disp_q8 = med_q8;
+    st->tp_prev_ts = now;
+    st->tp_valid = 1u;
+    if (lens_ok != 0) {
+        st->tp_have_lens = 1u;
+        st->tp_prev_lens_pos = lens_pos;
+    }
+    if (eye_fresh != 0) {
+        st->tp_have_eye = 1u;
+        st->tp_prev_eye_r = (int16_t)st->s1_eye_r;
+        st->tp_prev_eye_c = (int16_t)st->s1_eye_c;
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* Public Hook #14 handler                                            */
 /* ------------------------------------------------------------------ */
 void z8p_npd_on_grid_done(uint64_t ctx_va)
@@ -1764,6 +2036,7 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
 
     if (npd_ctx_read(ctx_va, &ci) != 0 &&
         npd_select_windows(ctx_va, &ci, aux->sel_k, aux->sel_g,
+                           aux->sel_r, aux->sel_c,
                            &n_win, &n_valid_raw) != 0) {
         uint32_t i;
         ok = 1;
@@ -1871,13 +2144,32 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
                 servo_vel_u = sv_u;
         }
     }
+    /* Prefer the drive_op recorded by the servo guards: 0x40E0E530/F258 never
+     * publish it to 0xA037DB94C. */
+    if (h9_seq_now == 0u && st->last_servo_ts != 0ull &&
+        now >= st->last_servo_ts &&
+        (now - st->last_servo_ts) <= npd_ms_ticks(f, 60u)) {
+        servo_op_now = st->last_servo_op & 0x0Fu;
+    }
 
     if (have_win != 0) {
         uint32_t wi;
+        int eye_fresh = 0, reset_counted = 0;
+        uint8_t used_eye, used_temp;
+        npd_build_prior(st, aux, n_win, now, f, shoot_mode, lens_ok, lens_pos,
+                        &ws->prior, &eye_fresh, &reset_counted);
+        used_eye = ws->prior.use_win_weight;
+        used_temp = ws->prior.use_temp_prior;
         t_infer0 = z8p_read_cv();
         norm_ticks = (t_infer0 >= t_hook0) ? (t_infer0 - t_hook0) : 0ull;
         z8_npd_infer_q7_neon(ws->q7, &ws->out, ws);
         z8_npd_apply_support_mask(ws->q7, &ws->out);
+        if (used_eye != 0u) st->npd_eye_guided_frames++;
+        if (used_temp != 0u) st->npd_temp_prior_frames++;
+        if (reset_counted != 0 || ws->prior.temp_bypassed != 0u)
+            st->npd_temp_reset_frames++;
+        npd_update_temporal(st, ws, n_win, now, f, lens_ok, lens_pos,
+                            eye_fresh);
         if (lobs.disp_bias_q8 != 0) {
             for (wi = 0u; wi < n_win; wi++) {
                 if (ws->out.valid[wi] != 0u) {
@@ -1970,8 +2262,10 @@ void z8p_npd_on_grid_done(uint64_t ctx_va)
 
 /* ------------------------------------------------------------------ */
 /* Hook #15: main AF-C servo op==3 guard (third-party fast primes only) */
+/* is_f660 == 0 (0x40E0E530 / 0x40E0F258 exits): arg->cmd is only 24   */
+/* bytes (cmd[0..5]) on the caller stack; never touch cmd[3]/cmd[10].  */
 /* ------------------------------------------------------------------ */
-void z8p_servo_op3_guard_hook(z8p_servo_out_arg_t *arg)
+static void npd_servo_op3_guard_common(z8p_servo_out_arg_t *arg, int is_f660)
 {
     z8p_npd_shadow_state_t *st;
     z8p_control_t *c;
@@ -1979,14 +2273,18 @@ void z8p_servo_op3_guard_hook(z8p_servo_out_arg_t *arg)
     int32_t vel, def_q8, abs_def_q8;
     int fresh;
     int in_rev_cooldown;
+    int brake, damp;
 
     if (arg == 0 || arg->drive_op == 0 || arg->cmd == 0) return;
     st = z8p_npd_state();
     if (st == 0 || st->magic != Z8P_NPD_STATE_MAGIC) return;
+
+    now = z8p_read_cv();
+    st->last_servo_op = (*arg->drive_op) & 0x0Fu;
+    st->last_servo_ts = now;
     if (st->lens_profile_id != Z8P_NPD_LENS_PROF_VILTROX_135 &&
         st->lens_profile_id != Z8P_NPD_LENS_PROF_3RDPARTY_FAST) return;
 
-    now = z8p_read_cv();
     c = z8p_get_control();
     f = (c != 0 && c->cntfrq != 0ull) ? c->cntfrq : 24000000ull;
     fresh = (st->ll_have_prev != 0u && now >= st->ll_prev_ts &&
@@ -2010,38 +2308,57 @@ void z8p_servo_op3_guard_hook(z8p_servo_out_arg_t *arg)
     in_rev_cooldown = (st->op3_rev_ts != 0ull && now >= st->op3_rev_ts &&
                        (now - st->op3_rev_ts) <= npd_ms_ticks(f, 350u));
 
-    if (fresh != 0 && abs_def_q8 >= 128 &&
-        ((vel > 0 && def_q8 < 0) || (vel < 0 && def_q8 > 0))) {
+    brake = (fresh != 0 && abs_def_q8 >= 128 &&
+             ((vel > 0 && def_q8 < 0) || (vel < 0 && def_q8 > 0)));
+    damp = (brake == 0 && fresh != 0 &&
+            (abs_def_q8 < (4 * 256) ||
+             (in_rev_cooldown != 0 && abs_def_q8 < (12 * 256))));
+
+    if (brake != 0 || damp != 0) {
+        uint32_t step_op = 4u;
+        if (is_f660 == 0) {
+            uint64_t mnt = 0ull;
+            uint32_t mount = 0u;
+            if (npd_ld64(Z8P_NPD_AF_LENS_INFO_VA + 0x28ull, &mnt) != 0 &&
+                mnt != 0ull && npd_ld32(mnt + 0x2Cull, &mount) != 0 &&
+                mount == 3u) {
+                step_op = 2u; /* FTZ */
+            }
+        }
         arg->cmd[0] = 0;
-        arg->cmd[3] = 4;
-        arg->cmd[10] = 0;
-        *arg->drive_op = 4u;
+        *arg->drive_op = step_op;
         npd_st32(Z8P_NPD_SERVO_VEL_VA, 0u);
-        npd_st32(Z8P_NPD_SERVO_OP_VA, 4u);
-        st->ll_brake_frames++;
-    } else if (fresh != 0 &&
-               (abs_def_q8 < (4 * 256) ||
-                (in_rev_cooldown != 0 && abs_def_q8 < (12 * 256)))) {
-        arg->cmd[0] = 0;
-        arg->cmd[3] = 4;
-        arg->cmd[10] = 0;
-        *arg->drive_op = 4u;
-        npd_st32(Z8P_NPD_SERVO_VEL_VA, 0u);
-        npd_st32(Z8P_NPD_SERVO_OP_VA, 4u);
-        st->ll_damp_frames++;
-    } else if (fresh != 0 && abs_def_q8 < (12 * 256)) {
-        int32_t v38 = (int32_t)(((int64_t)vel * 3) >> 3);
-        arg->cmd[0] = v38;
-        arg->cmd[10] = v38;
-        npd_st32(Z8P_NPD_SERVO_VEL_VA, (uint32_t)v38);
-        st->ll_lead_frames++;
+        if (is_f660 != 0) {
+            arg->cmd[3] = (int32_t)step_op;
+            arg->cmd[10] = 0;
+            npd_st32(Z8P_NPD_SERVO_OP_VA, step_op);
+        }
+        st->last_servo_op = step_op & 0x0Fu;
+        if (brake != 0) st->ll_brake_frames++;
+        else st->ll_damp_frames++;
     } else {
-        int32_t vhalf = (int32_t)((int64_t)vel >> 1);
-        arg->cmd[0] = vhalf;
-        arg->cmd[10] = vhalf;
-        npd_st32(Z8P_NPD_SERVO_VEL_VA, (uint32_t)vhalf);
+        int32_t v_scaled;
+        if (fresh != 0 && abs_def_q8 < (12 * 256))
+            v_scaled = (int32_t)(((int64_t)vel * 3) >> 3);
+        else
+            v_scaled = (int32_t)((int64_t)vel >> 1);
+        arg->cmd[0] = v_scaled;
+        npd_st32(Z8P_NPD_SERVO_VEL_VA, (uint32_t)v_scaled);
+        if (is_f660 != 0) {
+            arg->cmd[10] = v_scaled;
+        }
         st->ll_lead_frames++;
     }
+}
+
+void z8p_servo_op3_guard_hook(z8p_servo_out_arg_t *arg)
+{
+    npd_servo_op3_guard_common(arg, 1);
+}
+
+void z8p_servo_op3_guard_e530_hook(z8p_servo_out_arg_t *arg)
+{
+    npd_servo_op3_guard_common(arg, 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2159,6 +2476,48 @@ static void npd_hdr_write(uint8_t *img, const z8p_npd_shadow_state_t *st,
     npd_put32(img + Z8P_NPD_H_LL_DAMP_FRAMES, st->ll_damp_frames);
     npd_put32(img + Z8P_NPD_H_ACTIVE_TIERBC_REDBOX,
               st->active_tierbc_redbox_frames);
+
+    /* 05.29.00 S1 Eye-Center Single-Cell telemetry, 0x300..0x32F. */
+    npd_put32(img + Z8P_NPD_H_S1_MAGIC, Z8P_NPD_S1EY_MAGIC);
+    npd_put32(img + Z8P_NPD_H_S1_CALLS, st->s1_calls);
+    npd_put32(img + Z8P_NPD_H_S1_APPLIED_EYE, st->s1_applied_eye);
+    npd_put32(img + Z8P_NPD_H_S1_APPLIED_HEAD, st->s1_applied_head);
+    npd_put32(img + Z8P_NPD_H_S1_BYP_SP, st->s1_byp_sp);
+    npd_put32(img + Z8P_NPD_H_S1_BYP_NOBOX, st->s1_byp_nobox);
+    npd_put32(img + Z8P_NPD_H_S1_FB_ST, st->s1_fb_st);
+    npd_put32(img + Z8P_NPD_H_S1_FB_INV, st->s1_fb_inv);
+    npd_put32(img + Z8P_NPD_H_S1_DELTA_ABS_SUM, st->s1_delta_abs_sum);
+    npd_put32(img + Z8P_NPD_H_S1_FUSED_MULTI, st->s1_fused_multi);
+    npd_put32(img + Z8P_NPD_H_S1_ROW_SHIFT_MASK, st->s1_row_shift_mask);
+    npd_put32(img + Z8P_NPD_H_S1_F_OPEN_Q8, st->s1_f_open_q8);
+
+    /* v4.1 eye-guided / temporal-prior telemetry, 0x330..0x33F. */
+    npd_put32(img + Z8P_NPD_H_P23_MAGIC, Z8_NPD_PRIOR_MAGIC);
+    npd_put32(img + Z8P_NPD_H_P23_EYE_GUIDED, st->npd_eye_guided_frames);
+    npd_put32(img + Z8P_NPD_H_P23_TEMP_PRIOR, st->npd_temp_prior_frames);
+    npd_put32(img + Z8P_NPD_H_P23_TEMP_RESET, st->npd_temp_reset_frames);
+
+    /* Rev8 3D-Tracking read-only probe, 0x368..0x3B4. */
+    npd_put32(img + Z8P_NPD_H_TD3_MAGIC, Z8P_NPD_TD3_MAGIC);
+    npd_put32(img + Z8P_NPD_H_TD3_SAMPLES, st->td3_samples);
+    npd_put32(img + Z8P_NPD_H_TD3_D0_MODE_MASK, st->td3_d0_mode_mask);
+    npd_put32(img + Z8P_NPD_H_TD3_CFG_MODE_MASK, st->td3_cfg_mode_mask);
+    npd_put32(img + Z8P_NPD_H_TD3_AREA_SEL_MASK, st->td3_area_sel_mask);
+    npd_put32(img + Z8P_NPD_H_TD3_IDLE_ACT_HITS, st->td3_idle_act_hits);
+    npd_put32(img + Z8P_NPD_H_TD3_IDLE_MODES, st->td3_idle_modes);
+    npd_put32(img + Z8P_NPD_H_TD3_IDLE_D0_WH, st->td3_idle_d0_wh);
+    npd_put32(img + Z8P_NPD_H_TD3_IDLE_D0_CXY, st->td3_idle_d0_cxy);
+    npd_put32(img + Z8P_NPD_H_TD3_IDLE_CFG_XY1, st->td3_idle_cfg_xy1);
+    npd_put32(img + Z8P_NPD_H_TD3_IDLE_CFG_XY2, st->td3_idle_cfg_xy2);
+    npd_put32(img + Z8P_NPD_H_TD3_ACT_MODES, st->td3_act_modes);
+    npd_put32(img + Z8P_NPD_H_TD3_ACT_D0_WH, st->td3_act_d0_wh);
+    npd_put32(img + Z8P_NPD_H_TD3_ACT_D0_CXY, st->td3_act_d0_cxy);
+    npd_put32(img + Z8P_NPD_H_TD3_ACT_CFG_XY1, st->td3_act_cfg_xy1);
+    npd_put32(img + Z8P_NPD_H_TD3_ACT_CFG_XY2, st->td3_act_cfg_xy2);
+    npd_put32(img + Z8P_NPD_H_TD3_ACT_CX_MM, st->td3_act_cx_mm);
+    npd_put32(img + Z8P_NPD_H_TD3_ACT_CY_MM, st->td3_act_cy_mm);
+    npd_put32(img + Z8P_NPD_H_TD3_IDLE_CX_MM, st->td3_idle_cx_mm);
+    npd_put32(img + Z8P_NPD_H_TD3_IDLE_CY_MM, st->td3_idle_cy_mm);
 
     /* 05.14.00 IPU1 routing probe, 0x2B0..0x2E7. */
     npd_put32(img + Z8P_NPD_H_NP2K_MAGIC, Z8P_NPD_IPU1_MAGIC);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack Nikon Z8 05.23.00 `C 4.85` NPD-Shadow dual-skeleton firmware.
+"""Pack Nikon Z8 05.29.00 `C 5.25` NPD-Shadow dual-skeleton firmware.
 
 Base: the real-Z8-proven `dist-probe-0464-np2k/Z_8_0464.bin` (99,051,117 B).
 The packer is fully pluggable: it validates and embeds two qdata skeletons,
@@ -20,9 +20,9 @@ in for the CPU1 A:/B: Z8NPDSHD.BIN live shadow scorecard writer.
 Windows and WSL invocation are both supported:
 
     python selftrain/rel_0485_npd_shadow/stage_rel0512_npd_clean_rescue/pack_0512_npd_clean_rescue.py
-    python3 firmware/scripts/pack_0512_npd_clean_rescue.py --people-qdata exports/people_skeleton_0x1f.bin
+    python3 firmware/scripts/pack_0512_npd_clean_rescue.py --people-qdata exports/people_skeleton_0x1f_v4.bin
 
-Default output: ../../dist-probe-0523-npdnet-v3/Z_8_0523.bin
+Default output: ../../dist-probe-0529-s1-eye/Z_8_0529.bin
 """
 from __future__ import annotations
 
@@ -55,13 +55,13 @@ import qdata_codec as qc  # noqa: E402
 # ---------------------------------------------------------------------------
 BASE_PACKAGE = ROOT / "dist-probe-0464-np2k" / "Z_8_0464.bin"
 BASE_EG_NAME = "eg2070_046400.bi"
-DEFAULT_OUT = ROOT / "dist-probe-0523-npdnet-v3"
-OUT_NAME = "Z_8_0523.bin"
+DEFAULT_OUT = ROOT / "dist-probe-0529-s1-eye"
+OUT_NAME = "Z_8_0529.bin"
 
 OFFICIAL = pathlib.Path(os.environ.get("Z8_OFFICIAL_FW", str(ROOT / "Z_8_0311.bin")))
 
-DEFAULT_PEOPLE = os.environ.get("Z8_PEOPLE_QDATA", str(ROOT / "exports" / "people_skeleton_0x1f.bin"))
-DEFAULT_BIRD = os.environ.get("Z8_BIRD_QDATA", str(ROOT / "exports" / "bird_skeleton_0x20.bin"))
+DEFAULT_PEOPLE = os.environ.get("Z8_PEOPLE_QDATA", str(ROOT / "exports" / "people_skeleton_0x1f_v4.bin"))
+DEFAULT_BIRD = os.environ.get("Z8_BIRD_QDATA", str(ROOT / "exports" / "bird_skeleton_0x20_v4_acro.bin"))
 STOCK_ANIMAL = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_animal.bin"
 STOCK_VEHICLE = ROOT / "repos" / "expeed7-models" / "e7_weights" / "neupro_s" / "qdata_vehicle.bin"
 
@@ -82,12 +82,12 @@ PUB_VER_OFF = 0xEB29FC
 PUB_VER_END = 0xEB2A08
 TRAILER_ID_OFF = EG_LEN - 11
 
-IDENTITY = "05.23.00"
+IDENTITY = "05.29.00"
 BASE_IDENTITY = "04.64.00"
-PUBLIC = "05.17"
+PUBLIC = "05.29"
 BASE_PUBLIC = "04.64"
-EG_NAME = "eg2070_052300.bi"
-TEMP_EG_NAME = "eg2070_0523r0.bi"
+EG_NAME = "eg2070_052900.bi"
+TEMP_EG_NAME = "eg2070_0529r0.bi"
 FEATURES = ["video-recording", "log-colour", "still-photo-tools", "raw-precapture"]
 
 PEOPLE_OFF = 0x1CAF7E0
@@ -98,8 +98,19 @@ BIRD_BYTES = 1_042_864
 BIRD_CONVS = 15
 
 # Final trained qdata weights (exact SHA-256 required).
-EXPECTED_PEOPLE_SHA = "7bbef8776c02d1a8b8c287b0991b7769134e08210fbd9a23ef36774be08ef1cb"
-EXPECTED_BIRD_SHA = "f3bcf0e6ca2003a7e3645a23443d6a15b1521d0dbe75e7510956e8aec5c6eaeb"
+EXPECTED_PEOPLE_SHA = "9a38bc8dc596cf5af81d088aaad05614760cc1337f8f35482b5424039f47c78d"
+EXPECTED_BIRD_SHA = "d5fd214cae095853d6f8860e6b17d95f4b4c350d7570e9f057ba083ac1cd6304"
+
+# ---------------------------------------------------------------------------
+# Rev13: the IPU-744 Bird model slot stays at the proven LIVE_0529_744 body.
+# Nothing in the packer may overwrite it; the final image must still hash to
+# the pinned LIVE_0529_744 SHA-256.
+# ---------------------------------------------------------------------------
+IPU744_RES_OFF = 0x021B0000
+IPU744_OFF = 0x021B00B0
+IPU744_BYTES = 1_543_726
+IPU744_TAIL_OFF = 0x02328EDE
+EXPECTED_IPU744_LIVE_SHA = "fe7c33deec249b6f3d8d977152acb33df758007cb5bc49d2c38f3d16299f94db"
 
 # ---------------------------------------------------------------------------
 # 04.68 ELF3 .data.external post-process calibration tables.
@@ -145,9 +156,9 @@ ANI_EFF_NEW = struct.pack("<10H", *([240] * 10))
 ANI_REF_NEW = struct.pack("<10H", *([180] * 10))
 ANI_THR_NEW = struct.pack("<3f", 0.18, 0.24, 0.70)
 ANI_CVIDX_NEW = bytes((
-    0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x02,
-    0x00, 0x03, 0x00, 0x04, 0x01, 0x05, 0x01, 0x06,
-    0x00, 0x07, 0x00, 0x08, 0x01, 0x09, 0x12, 0x09,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x01, 0x03,
+    0x12, 0x03, 0x01, 0x04, 0x01, 0x05, 0x01, 0x06,
+    0x01, 0x07, 0x01, 0x08, 0x01, 0x09, 0x12, 0x09,
 ))
 VEH_EFF_NEW = struct.pack("<8H", 340, 340, 340, 340, 340, 340, 480, 340)
 VEH_REF_NEW = struct.pack("<8H", *([240] * 8))
@@ -174,7 +185,8 @@ ELF3_SPANS = (
 EXPECTED_BASE_SHA = "df51d5fdd7fc7d0258ec3116d2195f89e14f733619fefab58d938b4319232ab8"
 EXPECTED_OFFICIAL_SHA = "d67413c2ede6b9ce8887175f20700bd9fbad2a973a4820968c45503d15d80d96"
 
-# Fourteen hook entry words.  The first nine are the proven 04.64 hooks;
+# Sixteen hook entry words (two extra AF-C servo op==3 guard exits at
+# 0x40E0EB30 / 0x40E0F570 share one trampoline).  The first nine are the proven 04.64 hooks;
 # H1/H2/H3 are the 04.66 concurrent dual-skeleton hooks; H13 is the 04.74
 # Stage-2 fine-eye bypass; H14 (0x40E2C1A4, stock `bl 0x40d2d664`) is the
 # 04.84 read-only NPD 16-window (4x4) 2x65 waveform recorder hook (patched as BL so
@@ -183,8 +195,6 @@ HOOKS = (
     (0x00C9F680, 0x40DFF680, "e00314aa", "b", "z8_probe_result_trampoline"),
     (0x00C556E0, 0x40DB56E0, "ff0302d1", "b", "z8_probe_publish_trampoline"),
     (0x002205BC, 0x403805BC, "fa0f1bf8", "b", "z8_probe_spawn_trampoline"),
-    (0x00CAE810, 0x40E0E810, "3f510b71", "b",
-     "z8_probe_static_servo_trampoline"),
     (0x00C9F66C, 0x40DFF66C, "880240b9", "b", "z8_probe_mode_tap_trampoline"),
     (0x00F92F38, 0x410F2F38, "08658352", "b",
      "z8_probe_cand_tap_trampoline"),
@@ -192,8 +202,6 @@ HOOKS = (
      "z8_probe_r19_vote_trampoline"),
     (0x00C9FC78, 0x40DFFC78, "400f00b9", "b",
      "z8_probe_r19_err_trampoline"),
-    (0x00CAEB30, 0x40E0EB30, "6a010094", "bl",
-     "z8_probe_rev_brake_trampoline"),
     (0x00E876A8, 0x40FE76A8, "ff8302d1", "b", "z8_probe_h2_trampoline"),
     (0x00E87E68, 0x40FE7E68, "ffc302d1", "b", "z8_probe_h3_trampoline"),
     (0x00E8BA20, 0x40FEBA20, "682a40b9", "b", "z8_probe_h1_trampoline"),
@@ -203,6 +211,19 @@ HOOKS = (
      "z8_probe_npd_trampoline"),
     (0x00CAFCA0, 0x40E0FCA0, "0efdff97", "bl",
      "z8_probe_servo_op3_trampoline"),
+    (0x00CAEB30, 0x40E0EB30, "6a010094", "bl",
+     "z8_probe_servo_op3_e530_trampoline"),
+    (0x00CAF570, 0x40E0F570, "dafeff97", "bl",
+     "z8_probe_servo_op3_e530_trampoline"),
+    # 05.29.00 S1-W: T_raw finalizer `mov w0, #1` -> b z8_probe_s1_trampoline.
+    (0x00CB5FBC, 0x40E15FBC, "e0030032", "b", "z8_probe_s1_trampoline"),
+)
+
+# 05.29.00: Hook #4 (static servo) is retired; its stock word must remain
+# byte-identical in the final EG.  (The old Hook #9 site 0x40E0EB30 is now the
+# e530 servo op==3 guard BL, listed in HOOKS.)
+STOCK_PRESERVED = (
+    (0x00CAE810, "3f510b71"),
 )
 
 CHECKS: list[dict] = []
@@ -540,6 +561,17 @@ def main(argv: list[str]) -> int:
                  model.input_desc.channels) == (384, 256, 3),
                 f"{tag}: input is not 384x256x3")
 
+    # ---- Rev13: IPU-744 Bird body is read-only, must stay LIVE_0529_744 -
+    require(sha(base_eg[IPU744_OFF:IPU744_OFF + IPU744_BYTES]) ==
+            EXPECTED_IPU744_LIVE_SHA,
+            "base IPU-744 body is not LIVE_0529_744")
+    require(base_eg[IPU744_RES_OFF:IPU744_OFF] ==
+            official_eg[IPU744_RES_OFF:IPU744_OFF],
+            "base PCNNP744 header mismatch")
+    require(official_eg[IPU744_TAIL_OFF:IPU744_TAIL_OFF + 2] == b"\x00\x00" and
+            base_eg[IPU744_TAIL_OFF:IPU744_TAIL_OFF + 2] == b"\x00\x00",
+            "PCNNP744 2B alignment tail not zero")
+
     # ---- probe + audits --------------------------------------------------
     probe = (build / "z8_probe_linked.bin").read_bytes()
     link = json.loads((build / "z8_probe_link.json").read_text())
@@ -613,10 +645,30 @@ def main(argv: list[str]) -> int:
             "patched_word": f"{word:08x}",
         })
 
+    require(len(HOOKS) == 16, f"hook count {len(HOOKS)} != 16")
+    for off, stock_hex in STOCK_PRESERVED:
+        # The 04.64 base may still carry the retired hook: restore stock.
+        eg[off:off + 4] = bytes.fromhex(stock_hex)
+        require(bytes(eg[off:off + 4]).hex() == stock_hex,
+                f"retired hook site {off:#x} not stock ({stock_hex})")
+        require(official_eg[off:off + 4].hex() == stock_hex,
+                f"official retired site {off:#x} != {stock_hex}")
+
     eg[PEOPLE_OFF:PEOPLE_OFF + PEOPLE_BYTES] = people
     eg[BIRD_OFF:BIRD_OFF + BIRD_BYTES] = bird
     require(bytes(eg[PEOPLE_OFF:PEOPLE_OFF + PEOPLE_BYTES]) == people, "people slot")
     require(bytes(eg[BIRD_OFF:BIRD_OFF + BIRD_BYTES]) == bird, "bird slot")
+
+    # Rev13: the IPU-744 Bird body is read-only and must retain LIVE_0529_744.
+    # The stock PCNNP header and the 2-byte alignment tail stay untouched.
+    require(sha(bytes(eg[IPU744_OFF:IPU744_OFF + IPU744_BYTES])) ==
+            EXPECTED_IPU744_LIVE_SHA,
+            "IPU-744 body changed from LIVE_0529_744")
+    require(bytes(eg[IPU744_RES_OFF:IPU744_OFF]) ==
+            official_eg[IPU744_RES_OFF:IPU744_OFF],
+            "ipu744 header untouched")
+    require(bytes(eg[IPU744_TAIL_OFF:IPU744_TAIL_OFF + 2]) == b"\x00\x00",
+            "ipu744 2B tail untouched")
 
     # 04.68 ELF3 post-process calibration: assert stock, patch, verify bytes.
     elf3_tables = patch_elf3_tables(eg)
@@ -656,6 +708,7 @@ def main(argv: list[str]) -> int:
         "trailer": (TRAILER_ID_OFF, EG_LEN),
     }
     hook_spans = [(off, off + 4) for off, _va, _s, _k, _sym in HOOKS]
+    hook_spans += [(off, off + 4) for off, _h in STOCK_PRESERVED]
     covered = set()
     for lo, hi in hook_spans:
         covered.update(range(lo, hi))
@@ -693,6 +746,13 @@ def main(argv: list[str]) -> int:
             "final people qdata")
     require(final_eg[BIRD_OFF:BIRD_OFF + BIRD_BYTES] == bird,
             "final bird qdata")
+    require(sha(final_eg[IPU744_OFF:IPU744_OFF + IPU744_BYTES]) ==
+            EXPECTED_IPU744_LIVE_SHA,
+            "final IPU-744 body is not LIVE_0529_744")
+    require(final_eg[IPU744_RES_OFF:IPU744_OFF] ==
+            official_eg[IPU744_RES_OFF:IPU744_OFF], "final ipu744 header")
+    require(final_eg[IPU744_TAIL_OFF:IPU744_TAIL_OFF + 2] == b"\x00\x00",
+            "final ipu744 2B tail")
     # Byte-for-byte verification of every patched ELF3 table in the FINAL
     # package (not just the working EG copy).
     for name, off, n, digest in (
@@ -884,7 +944,7 @@ def main(argv: list[str]) -> int:
             "probe_spare": PROBE_LIMIT - len(probe),
             "hooks": hook_records,
             "hook_count": len(HOOKS),
-            "hook_count_exact": len(HOOKS) == 15,
+            "hook_count_exact": len(HOOKS) == 16,
             "npd_shadow_enabled": True,
             "npd_cap_enabled": True,
             "np2k_card_log_enabled": 0,
@@ -903,6 +963,7 @@ def main(argv: list[str]) -> int:
             "second_cave_zero": not any(final_eg[ALIAS_EG:ALIAS_EG + ALIAS_BYTES]),
             "qdata_people_sha256": sha(people),
             "qdata_bird_sha256": sha(bird),
+            "ipu744_live_0529_sha256": EXPECTED_IPU744_LIVE_SHA,
             "elf3_tables_sha256": {
                 name: rec["new_sha256"] for name, rec in elf3_tables.items()},
             "elf3_tables_verified": True,
@@ -934,7 +995,7 @@ def main(argv: list[str]) -> int:
 | EG module | `{EG_NAME}` |
 | public display | `C {pub_short}` |
 | boot_edits | 0 |
-| hooks | 15 (9 inherited + H1/H2/H3 + H13 Stage-2 + H14 NPD Shadow + H15 Viltrox OP3 guard) |
+| hooks | 16 (7 inherited + H1/H2/H3 + H13 Stage-2 + H14 NPD Shadow + H15 Viltrox OP3 guard at 3 servo exits + S1-W eye fusion; Hook #4 retired) |
 | probe | {len(probe):,} B / {PROBE_LIMIT:,} B (spare {PROBE_LIMIT - len(probe):,} B) |
 | second cave | 0 B written |
 
@@ -944,10 +1005,17 @@ def main(argv: list[str]) -> int:
 |---|---|---|---|---|
 | `0x1F` People | `0x{PEOPLE_OFF:x}` | {PEOPLE_BYTES:,} | {PEOPLE_CONVS} | `{sha(people)}` |
 | `0x20` Bird | `0x{BIRD_OFF:x}` | {BIRD_BYTES:,} | {BIRD_CONVS} | `{sha(bird)}` |
+| IPU-744 Bird (`LIVE_0529_744`, unchanged) | `0x{IPU744_OFF:x}` | {IPU744_BYTES:,} | n/a | `{EXPECTED_IPU744_LIVE_SHA}` |
 
 Both blobs pass `qdata_codec.parse_qdata`: exact size, conv count, zero pad
 errors, and metadata/block_desc byte-identical to the stock `qdata_animal.bin` /
 `qdata_vehicle.bin`.
+
+Rev13 leaves the IPU-744 Bird body (`0x{IPU744_OFF:x}`, {IPU744_BYTES:,} B,
+SHA-256 `{EXPECTED_IPU744_LIVE_SHA}`) read-only at the proven
+`LIVE_0529_744`; the stock `PCNNP` header and the 2-byte alignment tail at
+`0x{IPU744_TAIL_OFF:x}` also remain untouched.  No experimental IPU-744 model
+is embedded.
 
 ## 05.12 NPD Shadow contract
 
@@ -1065,9 +1133,9 @@ internal checksum. Only the verified `.data.external` tables were patched:
 
 ```
 python selftrain/rel_0485_npd_shadow/stage_rel0512_npd_clean_rescue/pack_0512_npd_clean_rescue.py \\
-  --people-qdata exports/people_skeleton_0x1f.bin \\
-  --bird-qdata exports/bird_skeleton_0x20.bin \\
-  --out-dir ../../dist-probe-0523-npdnet-v3
+  --people-qdata exports/people_skeleton_0x1f_v4.bin \\
+  --bird-qdata exports/bird_skeleton_0x20_v4_acro.bin \\
+  --out-dir ../../dist-probe-0529-s1-eye
 ```
 """
     (out_dir / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
@@ -1077,6 +1145,7 @@ python selftrain/rel_0485_npd_shadow/stage_rel0512_npd_clean_rescue/pack_0512_np
           f"second_cave=0 hooks={len(HOOKS)} contract={contract.get('status')}")
     print(f"  people sha256={sha(people)}")
     print(f"  bird   sha256={sha(bird)}")
+    print(f"  ipu744 sha256={EXPECTED_IPU744_LIVE_SHA} (LIVE_0529_744 retained)")
     return 0
 
 

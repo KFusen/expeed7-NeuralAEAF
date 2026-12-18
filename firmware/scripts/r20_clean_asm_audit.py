@@ -77,18 +77,23 @@ NON_WORKER_OBJECTS = (
     "z8_probe.o", "z8_probe_crop.o", "z8_probe_af.o", "z8_probe_l2af.o",
     "z8_probe_b2p.o", "z8_probe_r19.o", "z8_probe_r19_animal.o",
     "z8_probe_r20.o", "z8_probe_static_af.o", "z8_probe_rev.o",
-    "z8_probe_np2k.o", "z8_probe_npd.o", "z8_probe_hooks.o",
+    "z8_probe_np2k.o", "z8_probe_npd.o", "z8_probe_s1.o",
+    "z8_probe_hooks.o",
 )
+# 05.29.00: Hook #4 / #9 are retired; z8_probe_static_af.o / z8_probe_rev.o are
+# still compiled for host tests but --gc-sections drops them from the blob, so
+# a missing object is not a failure (when present they are still audited).
+OPTIONAL_OBJECTS = ("z8_probe_static_af.o", "z8_probe_rev.o")
 HOOK_SYMBOLS = (
     "z8_probe_result_trampoline", "z8_probe_publish_trampoline",
-    "z8_probe_spawn_trampoline", "z8_probe_static_servo_trampoline",
-    "z8_probe_rev_brake_trampoline",
+    "z8_probe_spawn_trampoline", "z8_probe_s1_trampoline",
     "z8_probe_mode_tap_trampoline", "z8_probe_cand_tap_trampoline",
     "z8_probe_r19_vote_trampoline", "z8_probe_r19_err_trampoline",
     "z8_probe_h1_trampoline", "z8_probe_h2_trampoline",
     "z8_probe_h3_trampoline", "z8_probe_s2_trampoline",
     "z8_probe_npd_trampoline",
     "z8_probe_servo_op3_trampoline",
+    "z8_probe_servo_op3_e530_trampoline",
 )
 RETIRED = (
     "z8_probe_gui_theme_trampoline", "fw_gui_theme_resume",
@@ -384,34 +389,53 @@ def hook_npd(lines):
 
 
 def _stack_frame_size(text, func):
-    """Conservative stack-frame upper bound from disassembly (bytes)."""
-    lines = _function_blocks(text).get(func, [])
-    sp = 0
+    """Conservative stack-frame upper bound from disassembly (bytes).
+
+    GCC may emit a named function plus `.constprop.N` / `.isra.N` clones;
+    every block whose name is `func` or starts with `func + "."` is part of
+    the same logical function.  A missing or completely empty match returns
+    -1 so structural checks fail instead of silently reporting 0.
+    """
+    blocks = _function_blocks(text)
+    names = [n for n in blocks
+             if n == func or n.startswith(func + ".")]
+    if not names:
+        return -1
     max_sp = 0
-    for line in lines:
-        m = LINE_RE.match(line)
-        if not m:
-            continue
-        rest = COMMENT_RE.sub("", m.group(3).strip())
-        if not rest:
-            continue
-        parts = rest.split(None, 1)
-        base = parts[0].lower().split(".")[0]
-        ops = parts[1] if len(parts) > 1 else ""
-        mm = re.match(r"^sp,\s*sp,\s*#(0x[0-9a-f]+|[0-9]+)$", ops)
-        if base in ("sub", "add") and mm:
-            imm = int(mm.group(1), 0)
-            sp = sp + imm if base == "sub" else sp - imm
-            if sp > max_sp:
-                max_sp = sp
-            continue
-        mm2 = re.search(r"\[sp,\s*#(-(?:0x[0-9a-f]+|[0-9]+))\]!", ops)
-        if base in ("stp", "str", "stur", "std") and mm2:
-            imm = abs(int(mm2.group(1), 0))
-            sp += imm
-            if sp > max_sp:
-                max_sp = sp
-    return max_sp
+    saw_insn = False
+    for name in names:
+        lines = blocks[name]
+        sp = 0
+        for line in lines:
+            m = LINE_RE.match(line)
+            if not m:
+                continue
+            rest = COMMENT_RE.sub("", m.group(3).strip())
+            if not rest:
+                continue
+            saw_insn = True
+            parts = rest.split(None, 1)
+            base = parts[0].lower().split(".")[0]
+            ops = parts[1] if len(parts) > 1 else ""
+            mm = re.match(
+                r"^sp,\s*sp,\s*#(0x[0-9a-f]+|[0-9]+)"
+                r"(?:,\s*lsl\s*#(0x[0-9a-f]+|[0-9]+))?$", ops)
+            if base in ("sub", "add") and mm:
+                imm = int(mm.group(1), 0)
+                shift = int(mm.group(2), 0) if mm.group(2) else 0
+                imm <<= shift
+                sp = sp + imm if base == "sub" else sp - imm
+                if sp > max_sp:
+                    max_sp = sp
+                continue
+            mm2 = re.search(
+                r"\[sp,\s*#(-(?:0x[0-9a-f]+|[0-9]+))\]!", ops)
+            if base in ("stp", "str", "stur", "std") and mm2:
+                imm = abs(int(mm2.group(1), 0))
+                sp += imm
+                if sp > max_sp:
+                    max_sp = sp
+    return max_sp if saw_insn else -1
 
 
 def _function_blocks(disasm):
@@ -502,43 +526,25 @@ def hook_coast(lines):
     }
 
 
-def hook_static_servo(lines):
+def hook_s1_eye(lines):
+    """05.29.00 S1-W trampoline @ 0x40E15FBC: GPR-only save/restore, one C
+    call, replays the displaced `mov w0, #1`, resumes at 0x40E15FC0."""
     body = "\n".join(lines)
     return {
-        "frame_0x30": bool(re.search(r"sub\s+sp,\s*sp,\s*#0x30", body)),
-        "signed_err_caller_sp_50": bool(re.search(
-            r"ldr\s+w1,\s*\[sp,\s*#(?:0x50|80)\]", body)),
-        "calls_decide": bool(re.search(r"bl .*z8p_static_af_decide", body)),
-        "calls_damp": bool(re.search(r"bl .*z8p_static_af_damp", body)),
-        "calls_stock_timestamp": bool(re.search(r"bl\s+40db3f5c", body)),
-        "calls_stock_position": bool(re.search(r"bl\s+40db3f90", body)),
-        "null_pred_guard": len(re.findall(r"cbz\s+x8", body)) >= 2,
-        "null_mount_default": bool(re.search(r"mov\s+w2,\s*#0x1", body)),
-        "damped_stores_pair": bool(re.search(
-            r"stp\s+wzr,\s*w0,\s*\[x19\]", body)),
-        "restores_all_0x30": bool(re.search(r"add\s+sp,\s*sp,\s*#0x30",
-                                            body)),
-        "resume_hold": bool(re.search(r"b\s+40e0e820", body)),
-        "resume_pass": bool(re.search(r"b\s+40e0ea40", body)),
-        "resume_damped": bool(re.search(r"b\s+40e0ea5c", body)),
-        "stock_replay_cmp": bool(re.search(r"cmp\s+w9,\s*#0x2d4", body)),
-    }
-
-
-def hook_rev_brake(lines):
-    body = "\n".join(lines)
-    return {
-        "frame_0x20": bool(re.search(
-            r"stp\s+x29,\s*x30,\s*\[sp,\s*#(?:-0x20|-32)\]!", body)),
-        "saves_arg_x0_sp10": bool(re.search(
-            r"str\s+x0,\s*\[sp,\s*#(?:0x10|16)\]", body)),
-        "calls_rev_brake": bool(re.search(
-            r"bl .*z8p_rev_brake_hook", body)),
-        "restores_arg_x0_sp10": bool(re.search(
-            r"ldr\s+x0,\s*\[sp,\s*#(?:0x10|16)\]", body)),
-        "restores_frame_0x20": bool(re.search(
-            r"ldp\s+x29,\s*x30,\s*\[sp\],\s*#(?:0x20|32)", body)),
-        "tail_clamp_40e0f0d8": bool(re.search(r"b\s+40e0f0d8", body)),
+        "has_frame": bool(re.search(r"sub\s+sp,\s*sp,\s*#", body) or
+                          re.search(r"stp\s+x\d+,\s*x\d+,\s*\[sp,\s*#-", body)),
+        "saves_gpr": bool(re.search(r"\b(?:stp|str)\s+x\d+", body)),
+        "calls_on_traw_done": bool(re.search(
+            r"bl\s+.*z8p_s1_on_traw_done", body)),
+        "restores_gpr": bool(re.search(r"\b(?:ldp|ldr)\s+x\d+", body)),
+        "restores_frame": bool(re.search(
+            r"add\s+sp,\s*sp,\s*#|ldp\s+x\d+,\s*x\d+,\s*\[sp\],\s*#", body)),
+        "replays_mov_w0_1": bool(re.search(
+            r"\bmov\s+w0,\s*#(?:0x)?1\b|\borr\s+w0,\s*wzr,\s*#(?:0x)?1\b",
+            body)),
+        "resume_40e15fc0": bool(re.search(r"\bb\s+(?:0x)?40e15fc0\b", body)),
+        "no_simd_fp_regs": not re.search(
+            r"\b(?:[qdsv]\d+|fpcr|fpsr)\b", body),
     }
 
 
@@ -575,8 +581,10 @@ def main() -> int:
     for name in NON_WORKER_OBJECTS:
         path = args.objdir / name
         if not path.exists():
-            per_object[name] = {"present": False, "simd_fp": 0}
-            nonworker_ok = False
+            per_object[name] = {"present": False, "simd_fp": 0,
+                                "optional": name in OPTIONAL_OBJECTS}
+            if name not in OPTIONAL_OBJECTS:
+                nonworker_ok = False
             continue
         if name == "z8_probe_hooks.o":
             # Hook #14 trampoline has the one approved q/fpsr/fpcr save/
@@ -641,11 +649,17 @@ def main() -> int:
     div_hits_r20 = audit_division(objdump(r20_obj)) if r20_obj.exists() else [
         "z8_probe_r20.o missing"]
     static_obj = args.objdir / "z8_probe_static_af.o"
+    # 05.29.00: static_af / rev objects are optional (gc-sections'd out of the
+    # firmware blob); when present they still must be division-free.
     div_hits_static = (audit_division(objdump(static_obj))
-                       if static_obj.exists() else ["z8_probe_static_af.o missing"])
+                       if static_obj.exists() else [])
     rev_obj = args.objdir / "z8_probe_rev.o"
     div_hits_rev = (audit_division(objdump(rev_obj))
-                    if rev_obj.exists() else ["z8_probe_rev.o missing"])
+                    if rev_obj.exists() else [])
+    s1_obj = args.objdir / "z8_probe_s1.o"
+    s1_ins, s1_bad, _ = (audit_text(objdump(s1_obj)) if s1_obj.exists()
+                         else (0, [{"insn": "z8_probe_s1.o missing",
+                                    "reason": "object missing"}], []))
     np2k_obj = args.objdir / "z8_probe_np2k.o"
     div_hits_np2k = (audit_division(objdump(np2k_obj))
                      if np2k_obj.exists() else ["z8_probe_np2k.o missing"])
@@ -682,13 +696,11 @@ def main() -> int:
     cand_bad, cand_lines = sym_lines("z8_probe_cand_tap_trampoline")
     vote_bad, vote_lines = sym_lines("z8_probe_r19_vote_trampoline")
     coast_bad, coast_lines = sym_lines("z8_probe_r19_err_trampoline")
-    servo_bad, servo_lines = sym_lines("z8_probe_static_servo_trampoline")
-    rev_bad, rev_lines = sym_lines("z8_probe_rev_brake_trampoline")
+    s1_tramp_bad, s1_tramp_lines = sym_lines("z8_probe_s1_trampoline")
     h6 = hook6(cand_lines)
     hv = hook_vote(vote_lines)
     hc = hook_coast(coast_lines)
-    hs = hook_static_servo(servo_lines)
-    hr = hook_rev_brake(rev_lines)
+    hs1 = hook_s1_eye(s1_tramp_lines)
 
     # 04.66.00 H1/H2/H3 structural checks: full GPR save/restore frame,
     # exactly one C consumer call, the displaced stock instruction and the
@@ -848,9 +860,35 @@ def main() -> int:
     stack_neon = (_stack_frame_size(objdump(npd_neon_obj),
                                     "z8_npd_infer_q7_neon")
                   if neon_present else -1)
+    stack_s1 = (_stack_frame_size(objdump(s1_obj), "z8p_s1_on_traw_done")
+                if s1_obj.exists() else -1)
+    np2k_dis = objdump(np2k_obj) if np2k_obj.exists() else ""
+    stack_np2k_cap = (_stack_frame_size(np2k_dis, "np2k_capture_common")
+                      if np2k_obj.exists() else -1)
+    stack_bird_h2 = (_stack_frame_size(np2k_dis,
+                                       "np2k_upstream_bird_h2_inject")
+                     if np2k_obj.exists() else -1)
+    stack_bird_h3 = (_stack_frame_size(np2k_dis,
+                                       "np2k_upstream_bird_h3_inject")
+                     if np2k_obj.exists() else -1)
+    stack_bird_run = (_stack_frame_size(np2k_dis, "np2k_bird_up_run")
+                      if np2k_obj.exists() else -1)
+    stack_bird_solve = (_stack_frame_size(np2k_dis, "np2k_bird_up_solve")
+                        if np2k_obj.exists() else -1)
+    stack_bird_h2_chain = (
+        stack_np2k_cap + stack_bird_h2 + stack_bird_run + stack_bird_solve
+        if min(stack_np2k_cap, stack_bird_h2, stack_bird_run,
+               stack_bird_solve) >= 0 else -1)
+    stack_bird_h3_chain = (
+        stack_np2k_cap + stack_bird_h3 + stack_bird_run + stack_bird_solve
+        if min(stack_np2k_cap, stack_bird_h3, stack_bird_run,
+               stack_bird_solve) >= 0 else -1)
 
     checks = {
         "nonworker_objects_present": all(v["present"] for v in per_object.values()),
+        "servo_e530_guard_linked": all(n in ranges for n in (
+            "z8_probe_servo_op3_e530_trampoline",
+            "z8p_servo_op3_guard_e530_hook")),
         "zero_simd_fp_nonworker_objects": nonworker_ok,
         "zero_simd_fp_hooks_object": not hook_bad,
         "zero_simd_fp_hook6": not cand_bad,
@@ -865,10 +903,17 @@ def main() -> int:
         "hook_vote_structural": all(hv.values()),
         "zero_simd_fp_hook_coast": not coast_bad,
         "hook_coast_structural": all(hc.values()),
-        "zero_simd_fp_hook_static_servo": not servo_bad,
-        "hook_static_servo_structural": all(hs.values()),
-        "zero_simd_fp_hook_rev_brake": not rev_bad,
-        "hook_rev_brake_structural": all(hr.values()),
+        "zero_simd_fp_s1_object": not s1_bad,
+        "s1_stack_lt_1024": 0 <= stack_s1 < 1024,
+        "np2k_bird_up_stacks_lt_1024": all(
+            0 <= v < 1024 for v in (stack_np2k_cap, stack_bird_h2,
+                                    stack_bird_h3, stack_bird_run,
+                                    stack_bird_solve)),
+        "np2k_bird_call_chains_lt_1024": (
+            0 <= stack_bird_h2_chain < 1024 and
+            0 <= stack_bird_h3_chain < 1024),
+        "zero_simd_fp_hook_s1_eye": not s1_tramp_bad,
+        "hook_s1_eye_structural": all(hs1.values()),
         "hook_h1_structural": all(h1s.values()),
         "hook_h2_structural": all(h2s.values()),
         "hook_h3_structural": all(h3s.values()),
@@ -930,6 +975,14 @@ def main() -> int:
         "stack_frames": {
             "z8p_npd_on_grid_done": stack_hook,
             "z8_npd_infer_q7_neon": stack_neon,
+            "z8p_s1_on_traw_done": stack_s1,
+            "np2k_capture_common": stack_np2k_cap,
+            "np2k_upstream_bird_h2_inject": stack_bird_h2,
+            "np2k_upstream_bird_h3_inject": stack_bird_h3,
+            "np2k_bird_up_run": stack_bird_run,
+            "np2k_bird_up_solve": stack_bird_solve,
+            "np2k_bird_h2_chain": stack_bird_h2_chain,
+            "np2k_bird_h3_chain": stack_bird_h3_chain,
             "limit_bytes": 1024,
         },
         "hooks_special_audit": {
@@ -960,8 +1013,8 @@ def main() -> int:
         "hook6": h6,
         "hook_vote": hv,
         "hook_coast": hc,
-        "hook_static_servo": hs,
-        "hook_rev_brake": hr,
+        "hook_s1_eye": hs1,
+        "s1_object": {"instructions": s1_ins, "simd_fp": s1_bad[:10]},
         "hook_h1": h1s,
         "hook_h2": h2s,
         "hook_h3": h3s,
@@ -1000,7 +1053,7 @@ def main() -> int:
           f"r19_div={len(div_hits)}, np2k_div={len(div_hits_np2k)}, "
           f"npd_div={len(div_hits_npd)}, "
           f"hook_coast={sum(hc.values())}/{len(hc)}, "
-          f"hook_servo={sum(hs.values())}/{len(hs)}, "
+          f"hook_s1_eye={sum(hs1.values())}/{len(hs1)}, "
           f"static_af_div={len(div_hits_static)}, "
           f"hook6={sum(h6.values())}/{len(h6)}, "
           f"fp_anywhere={len(elf_fp_anywhere)}, "

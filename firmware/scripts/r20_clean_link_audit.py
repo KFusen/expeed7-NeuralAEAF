@@ -48,8 +48,7 @@ CARD_MAGICS = (b"Z8BRB2P6", b"Z8R5REID", b"R19T", b"Z8BRL2AF", b"Z8BRAF6B")
 TRAMPOLINES = ("z8_probe_result_trampoline",
                "z8_probe_publish_trampoline",
                "z8_probe_spawn_trampoline",
-               "z8_probe_static_servo_trampoline",
-               "z8_probe_rev_brake_trampoline",
+               "z8_probe_s1_trampoline",
                "z8_probe_mode_tap_trampoline",
                "z8_probe_cand_tap_trampoline",
                "z8_probe_r19_vote_trampoline",
@@ -59,7 +58,8 @@ TRAMPOLINES = ("z8_probe_result_trampoline",
                "z8_probe_h3_trampoline",
                "z8_probe_s2_trampoline",
                "z8_probe_npd_trampoline",
-               "z8_probe_servo_op3_trampoline")
+               "z8_probe_servo_op3_trampoline",
+               "z8_probe_servo_op3_e530_trampoline")
 RETIRED = ("z8_probe_gui_theme_trampoline", "fw_gui_theme_resume",
            "z8p_r7_palette_tick", "z8p_r7_palette_sync",
            "z8_probe_theme_color_trampoline",
@@ -160,8 +160,8 @@ def main() -> int:
                 "z8p_r20_map_preview",
                 "z8p_np2k_people_fuse", "z8p_np2k_bird_fuse",
                 "z8p_np2k_reset",
-                "z8p_static_af_decide", "z8p_static_af_damp",
-                "z8p_af_damp_gain", "z8p_rev_brake_hook",
+                "z8p_s1_on_traw_done",
+                "z8p_servo_op3_guard_hook", "z8p_servo_op3_guard_e530_hook",
                 "z8p_np2k_poll",
                 "z8p_npd_init", "z8p_npd_poll", "z8p_npd_on_grid_done",
                 "z8_npd_infer_q7_neon", "z8_npd_normalize_window_into",
@@ -185,8 +185,8 @@ def main() -> int:
         "no_writable_section": not any(
             s.get("writable") for s in link["sections"]),
         "no_tile_symbol": "z8_probe_tile" not in syms,
-        "all_fourteen_trampolines": all(n in syms for n in TRAMPOLINES),
-        "fourteen_distinct_trampolines": len(
+        "all_fifteen_trampolines": all(n in syms for n in TRAMPOLINES),
+        "fifteen_distinct_trampolines": len(
             {syms[n]["va"] for n in TRAMPOLINES if n in syms}) == len(
                 TRAMPOLINES),
         "retired_symbols_absent": not any(n in syms for n in RETIRED),

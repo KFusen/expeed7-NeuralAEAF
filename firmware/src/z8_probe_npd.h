@@ -178,8 +178,49 @@
 #define Z8P_NPD_H_NP2K_STK_MODES         0x2DCu /* u32 live->h1_stock_np2k_mask */
 #define Z8P_NPD_H_NP2K_OUR_1F            0x2E0u /* u32 d->h1_launch_1f     */
 #define Z8P_NPD_H_NP2K_OUR_20            0x2E4u /* u32 d->h1_launch_20     */
-#define Z8P_NPD_H_RESERVED               0x2E8u /* ..0x3FF zero            */
+#define Z8P_NPD_H_RESERVED               0x2E8u /* ..0x2FF (+0x340..0x367, 0x3B8..0x3FF) zero */
+/* v4.1 (#2 eye-guided weighting + #3 temporal prior) telemetry, 0x330..0x33F */
+#define Z8P_NPD_H_P23_MAGIC              0x330u /* u32 "P23P" (0x50323350) */
+#define Z8P_NPD_H_P23_EYE_GUIDED         0x334u
+#define Z8P_NPD_H_P23_TEMP_PRIOR         0x338u
+#define Z8P_NPD_H_P23_TEMP_RESET         0x33Cu
+/* 05.29.00 S1-W Eye-Center Distance-Weighted Multi-Cell telemetry, 0x300..0x32F */
+#define Z8P_NPD_H_S1_MAGIC               0x300u /* u32 "S1EY" (0x59453153) */
+#define Z8P_NPD_H_S1_CALLS               0x304u
+#define Z8P_NPD_H_S1_APPLIED_EYE         0x308u
+#define Z8P_NPD_H_S1_APPLIED_HEAD        0x30Cu
+#define Z8P_NPD_H_S1_BYP_SP              0x310u
+#define Z8P_NPD_H_S1_BYP_NOBOX           0x314u
+#define Z8P_NPD_H_S1_FB_ST               0x318u
+#define Z8P_NPD_H_S1_FB_INV              0x31Cu
+#define Z8P_NPD_H_S1_DELTA_ABS_SUM       0x320u
+#define Z8P_NPD_H_S1_FUSED_MULTI         0x324u /* S1-W multi-cell fusions */
+#define Z8P_NPD_H_S1_ROW_SHIFT_MASK      0x328u /* observed row_shift_64 & 7 */
+#define Z8P_NPD_H_S1_F_OPEN_Q8           0x32Cu /* u32 full-open F_Q8 from lens_desc+0x04 ([0xA037DBA50+0x30]+0x04, Nikon's copy of optical_pkt+0x6b8) */
+#define Z8P_NPD_S1EY_MAGIC               0x59453153u /* "S1EY" */
 #define Z8P_NPD_IPU1_MAGIC               0x31555049u /* "IPU1" */
+/* Rev8 3D-Tracking read-only probe, 0x368..0x3B4 (20 x u32 = 80 B). */
+#define Z8P_NPD_H_TD3_MAGIC          0x368u /* u32 "3DPR" (0x52504433) */
+#define Z8P_NPD_H_TD3_SAMPLES        0x36Cu
+#define Z8P_NPD_H_TD3_D0_MODE_MASK   0x370u /* bits 0..30 (<31), bit 31 (>=31) */
+#define Z8P_NPD_H_TD3_CFG_MODE_MASK  0x374u
+#define Z8P_NPD_H_TD3_AREA_SEL_MASK  0x378u
+#define Z8P_NPD_H_TD3_IDLE_ACT_HITS  0x37Cu /* lo16=idle, hi16=active (sat) */
+#define Z8P_NPD_H_TD3_IDLE_MODES     0x380u /* d0|cfg<<8|area<<16|subj<<24 */
+#define Z8P_NPD_H_TD3_IDLE_D0_WH     0x384u /* w | h<<16 (D[0]+0x26..0x28) */
+#define Z8P_NPD_H_TD3_IDLE_D0_CXY    0x388u /* cx | cy<<16 (D[0]+0x2A..0x2C) */
+#define Z8P_NPD_H_TD3_IDLE_CFG_XY1   0x38Cu /* x1 | y1<<16 (cfg+0x248..0x24A) */
+#define Z8P_NPD_H_TD3_IDLE_CFG_XY2   0x390u /* x2 | y2<<16 (cfg+0x24C..0x24E) */
+#define Z8P_NPD_H_TD3_ACT_MODES      0x394u /* d0|cfg<<8|area<<16|subj<<24 */
+#define Z8P_NPD_H_TD3_ACT_D0_WH      0x398u
+#define Z8P_NPD_H_TD3_ACT_D0_CXY     0x39Cu
+#define Z8P_NPD_H_TD3_ACT_CFG_XY1    0x3A0u
+#define Z8P_NPD_H_TD3_ACT_CFG_XY2    0x3A4u
+#define Z8P_NPD_H_TD3_ACT_CX_MM      0x3A8u /* lo16=min, hi16=max (signed s16) */
+#define Z8P_NPD_H_TD3_ACT_CY_MM      0x3ACu
+#define Z8P_NPD_H_TD3_IDLE_CX_MM     0x3B0u
+#define Z8P_NPD_H_TD3_IDLE_CY_MM     0x3B4u
+#define Z8P_NPD_TD3_MAGIC            0x52504433u
 
 #define Z8P_NPD_LENS_PROF_NIKKOR         0u
 #define Z8P_NPD_LENS_PROF_VILTROX_135    1u
@@ -190,6 +231,8 @@
 #define Z8P_NPD_LDET_AF_FNUM             0x04u
 #define Z8P_NPD_LDET_Z_ROOT              0x08u
 #define Z8P_NPD_LDET_AF_X10              0x10u
+#define Z8P_NPD_LDET_OPEN_FNUM           0x20u
+#define Z8P_NPD_LDET_ZMOUNT_STR          0x40u /* name from live Z-mount bank */
 
 /* 64 B frame summary offsets (little endian). */
 #define Z8P_NPD_FR_MAGIC                 0x00u
@@ -271,6 +314,18 @@
 #define Z8P_NPD_EXIF_LENS_MODEL_VA 0xA0456AADEull
 #define Z8P_NPD_AF_LENS_INFO_VA    0xA037DBA50ull
 #define Z8P_NPD_AF_LENS_ROOT_VA    0xA03751398ull
+/* Live Z-mount LensModel/LensMake, parsed at lens attach (double-buffered). */
+#define Z8P_NPD_ZMOUNT_GEN_VA        0xA045C5704ull /* u32 Z-mount proto gen (1 or 2) */
+#define Z8P_NPD_ZMOUNT_IDX_VA        0xA045B70C4ull /* u32 double-buffer active index */
+#define Z8P_NPD_ZMOUNT_BANK_BASE_VA  0xA045BB100ull /* committed Z-mount lens banks   */
+#define Z8P_NPD_ZMOUNT_GEN1_STRIDE   0x1FBAull
+#define Z8P_NPD_ZMOUNT_GEN1_MODEL    0x12ull
+#define Z8P_NPD_ZMOUNT_GEN1_MAKE     0x52ull
+#define Z8P_NPD_ZMOUNT_GEN2_STRIDE   0x51E3ull
+#define Z8P_NPD_ZMOUNT_GEN2_MODEL    0x76ull
+#define Z8P_NPD_ZMOUNT_GEN2_MAKE     0xB6ull
+/* Deprecated, not used by NPD lens detection: +0x6BA read 0x100 mid-session. */
+#define Z8P_NPD_LIVE_LENS_PKT_PTR_VA 0xA038FD760ull /* u64 -> Z-mount optical packet */
 #define Z8P_NPD_INVALID_DISPARITY 0x3E700
 
 #define Z8P_NPD_STATE_MAGIC 0x5353504Eu /* "NPSS" */
@@ -377,6 +432,61 @@ typedef struct z8p_npd_shadow_state {
     uint64_t op3_last_dir_ts;
     int32_t  op3_last_dir;
     uint32_t op3_pad;
+    /* 05.29.00 S1 Active Eye-Center Single-Cell Selection counters */
+    uint32_t s1_calls;
+    uint32_t s1_applied_eye;
+    uint32_t s1_applied_head;
+    uint32_t s1_byp_sp;
+    uint32_t s1_byp_nobox;
+    uint32_t s1_fb_st;
+    uint32_t s1_fb_inv;
+    uint32_t s1_delta_abs_sum;
+    uint32_t s1_fused_multi;
+    uint32_t s1_row_shift_mask;
+    uint32_t s1_f_open_q8;
+    /* Last drive_op seen/emitted by any of the 3 guarded AF-C servo exits. */
+    uint64_t last_servo_ts;
+    uint32_t last_servo_op;
+    uint32_t last_servo_pad;
+    /* Neural PDAF v4.1 (#2 Eye-Guided Weighting + #3 Temporal Prior) */
+    uint64_t s1_eye_ts;
+    uint8_t  s1_eye_r;
+    uint8_t  s1_eye_c;
+    uint8_t  s1_eye_src;       /* 0=none, 1=Eye, 2=Bird Head */
+    uint8_t  s1_eye_pad;
+    uint32_t npd_eye_guided_frames;
+    uint64_t tp_prev_ts;
+    int32_t  tp_prev_disp_q8;  /* robust lag-space Q8 median (512*(lag-32)) */
+    int32_t  tp_vel_q8;        /* damped EWMA disparity velocity in Q8 */
+    int32_t  tp_prev_lens_pos;
+    int16_t  tp_prev_eye_r;
+    int16_t  tp_prev_eye_c;
+    uint8_t  tp_valid;
+    uint8_t  tp_have_lens;
+    uint8_t  tp_have_eye;
+    uint8_t  tp_pad;
+    uint32_t npd_temp_prior_frames;
+    uint32_t npd_temp_reset_frames;
+    /* Rev8 3D-Tracking read-only probe snapshot */
+    uint32_t td3_samples;
+    uint32_t td3_d0_mode_mask;
+    uint32_t td3_cfg_mode_mask;
+    uint32_t td3_area_sel_mask;
+    uint32_t td3_idle_act_hits;
+    uint32_t td3_idle_modes;
+    uint32_t td3_idle_d0_wh;
+    uint32_t td3_idle_d0_cxy;
+    uint32_t td3_idle_cfg_xy1;
+    uint32_t td3_idle_cfg_xy2;
+    uint32_t td3_act_modes;
+    uint32_t td3_act_d0_wh;
+    uint32_t td3_act_d0_cxy;
+    uint32_t td3_act_cfg_xy1;
+    uint32_t td3_act_cfg_xy2;
+    uint32_t td3_act_cx_mm;
+    uint32_t td3_act_cy_mm;
+    uint32_t td3_idle_cx_mm;
+    uint32_t td3_idle_cy_mm;
 } z8p_npd_shadow_state_t;
 
 _Static_assert(sizeof(z8p_npd_shadow_state_t) <= 1024u,
@@ -404,6 +514,7 @@ struct z8p_servo_out_arg;
 void z8p_npd_init(struct z8p_control *c);
 void z8p_npd_on_grid_done(uint64_t ctx_va);
 void z8p_servo_op3_guard_hook(struct z8p_servo_out_arg *arg);
+void z8p_servo_op3_guard_e530_hook(struct z8p_servo_out_arg *arg);
 void z8p_npd_poll(struct z8p_control *c);
 uint8_t *z8p_npd_staging(void);
 z8p_npd_shadow_state_t *z8p_npd_state(void);
@@ -412,6 +523,7 @@ z8_npd_workspace_t *z8p_npd_workspace(void);
 static inline void z8p_npd_init(struct z8p_control *c) { (void)c; }
 static inline void z8p_npd_on_grid_done(uint64_t ctx_va) { (void)ctx_va; }
 static inline void z8p_servo_op3_guard_hook(struct z8p_servo_out_arg *arg) { (void)arg; }
+static inline void z8p_servo_op3_guard_e530_hook(struct z8p_servo_out_arg *arg) { (void)arg; }
 static inline void z8p_npd_poll(struct z8p_control *c) { (void)c; }
 static inline uint8_t *z8p_npd_staging(void) { return 0; }
 static inline z8p_npd_shadow_state_t *z8p_npd_state(void) { return 0; }

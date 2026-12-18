@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 05.23.00 NPD-Shadow: C 4.83 clean-daily + live 4x4 16-window Batch-8 NEON
+# 05.29.00 NPD-Shadow: C 4.83 clean-daily + live 4x4 16-window Batch-8 NEON
 # Neural PDAF Shadow Mode (read-only Hook #14, Z8NPDSHD.BIN).
 #
 # Built cleanly on top of C 4.83 / C 4.84:
@@ -23,7 +23,7 @@ cd "$(dirname "$0")/.." || exit 1
 SRC=stage_rel0512_npd_clean_rescue/src
 OUT=build_rel0512_npd_clean_rescue
 STAGE=stage_rel0512_npd_clean_rescue
-DIST=../../dist-probe-0523-npdnet-v3
+DIST=../../dist-probe-0529-s1-eye
 CARD_DEF=-DZ8P_CARD_SHORT_NAMES=1
 REL_DEF=-DZ8P_RELEASE_NO_CARD_LOGS=1
 CF=(
@@ -37,7 +37,7 @@ CF=(
   -I../z8_fw_module -I../c_engine -I"$SRC"
 )
 # Firmware-only: 04.72 Pure Hardware NPU+IPU plus 05.12 NPD shadow enabled.
-FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0 -DZ8P_CPU_AI_ENABLED=0 -DZ8P_CARD_LOGS_ENABLED=0 -DZ8P_ENABLE_DUMP_WRITES=0u -DZ8P_NP2K_CARD_LOG_ENABLED=0 -DZ8P_NPD_CAP_ENABLED=1 -DZ8P_NPD_ACTIVE_ENABLED=1)
+FW_DEF=(-DZ8P_DUAL_STATE=1 -DZ8P_PPL_PROBE_ENABLED=0 -DZ8P_LAND5_ENABLED=0 -DZ8P_CPU_AI_ENABLED=0 -DZ8P_CARD_LOGS_ENABLED=0 -DZ8P_ENABLE_DUMP_WRITES=0u -DZ8P_NP2K_CARD_LOG_ENABLED=0 -DZ8P_NPD_CAP_ENABLED=1 -DZ8P_NPD_ACTIVE_ENABLED=1 -DZ8P_PARTB_NO_REID=1)
 NCF=(
   -Os -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
   -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -94,7 +94,7 @@ gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_r20" \
   -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
   > "$OUT/r20_host_build.log" 2>&1 || { cat "$OUT/r20_host_build.log"; exit 1; }
 gcc "${HOST_CF[@]}" -o "$OUT/test_z8_probe_npd" \
-  "$SRC/test_z8_probe_npd.c" "${HOST_SRCS[@]}" \
+  "$SRC/test_z8_probe_npd.c" "${HOST_SRCS[@]}" "$SRC/z8_probe_s1.c" \
   ../c_engine/z8ai_infer.c \
   -DZ8AI_NEON_NAMESPACE "$SRC/z8ai_infer_neon.c" \
   > "$OUT/npd_host_build.log" 2>&1 || { cat "$OUT/npd_host_build.log"; exit 1; }
@@ -164,7 +164,7 @@ echo "FW_DEF=${FW_DEF[*]}"
 for f in z8_probe.c z8_probe_crop.c z8_probe_af.c z8_probe_l2af.c \
          z8_probe_b2p.c z8_probe_r19.c \
          z8_probe_r19_animal.c z8_probe_r20.c z8_probe_static_af.c \
-         z8_probe_rev.c z8_probe_np2k.c z8_probe_npd.c; do
+         z8_probe_rev.c z8_probe_np2k.c z8_probe_npd.c z8_probe_s1.c; do
   case "$f" in
     z8_probe_b2p.c) fc=("${CF[@]}" "${FW_DEF[@]}" -fno-tree-forwprop -fno-ipa-modref) ;;
     *)              fc=("${CF[@]}" "${FW_DEF[@]}") ;;
@@ -181,20 +181,20 @@ aarch64-linux-gnu-gcc -I"$OUT" -I"$SRC" -c "$SRC/z8_probe_hooks.S" \
   -o "$OUT/z8_probe_hooks.o" || exit 1
 aarch64-linux-gnu-ld -r --gc-sections -u z8_probe_entry \
   -u z8_probe_result_trampoline -u z8_probe_publish_trampoline \
-  -u z8_probe_spawn_trampoline -u z8_probe_static_servo_trampoline \
-  -u z8_probe_rev_brake_trampoline \
+  -u z8_probe_spawn_trampoline -u z8_probe_s1_trampoline \
   -u z8_probe_mode_tap_trampoline -u z8_probe_cand_tap_trampoline \
   -u z8_probe_r19_vote_trampoline -u z8_probe_r19_err_trampoline \
   -u z8_probe_h1_trampoline -u z8_probe_h2_trampoline \
   -u z8_probe_h3_trampoline -u z8_probe_s2_trampoline \
   -u z8_probe_npd_trampoline -u z8_probe_servo_op3_trampoline \
+  -u z8_probe_servo_op3_e530_trampoline \
   -u z8_npd_infer_q7_neon -u z8_npd_normalize_window_into -u z8_npd_nikon_linearize \
   -o "$OUT/z8_probe_combined.o" \
   "$OUT/z8_probe.o" "$OUT/z8_probe_crop.o" "$OUT/z8_probe_af.o" \
   "$OUT/z8_probe_l2af.o" "$OUT/z8_probe_b2p.o" "$OUT/z8_probe_r19.o" \
   "$OUT/z8_probe_r19_animal.o" "$OUT/z8_probe_r20.o" \
   "$OUT/z8_probe_static_af.o" "$OUT/z8_probe_rev.o" \
-  "$OUT/z8_probe_np2k.o" "$OUT/z8_probe_npd.o" \
+  "$OUT/z8_probe_np2k.o" "$OUT/z8_probe_npd.o" "$OUT/z8_probe_s1.o" \
   "$OUT/z8_npd_infer_neon.o" \
   "$OUT/z8_probe_hooks.o" || exit 1
 
@@ -417,7 +417,7 @@ d = json.load(open(sys.argv[1]))
 print(f"probe_bytes={d['size']} spare_128k={0x20000 - d['size']}")
 PY
 
-echo "== pack 05.23.00 NPD-Shadow firmware (dist-probe-0523-npdnet-v3) =="
+echo "== pack 05.29.00 NPD-Shadow firmware (dist-probe-0529-s1-eye) =="
 mkdir -p "$DIST"
 python3 "$STAGE/pack_0512_npd_clean_rescue.py" --out-dir "$DIST" \
   > "$OUT/pack.log" 2>&1 || { cat "$OUT/pack.log"; exit 1; }

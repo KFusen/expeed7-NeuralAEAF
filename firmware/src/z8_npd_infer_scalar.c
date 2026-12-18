@@ -103,7 +103,8 @@ void z8_npd_infer_q7_scalar(const uint8_t q7[16][4][65],
         /* Stage B-v4: attention B1..B3 -> fuse1 -> fuse2 -> residual */
         uint8_t G_att[65];
         uint8_t agr[16];
-        z8_npd_stage_b_v4_prepare(out, G_att, agr);
+        z8_npd_stage_b_v4_prepare_guided(out, G_att, agr,
+            (ws->prior.magic == Z8_NPD_PRIOR_MAGIC) ? &ws->prior : 0);
         for (int w = 0; w < 16; w++) {
             for (int l = 0; l < 65; l++) {
                 x[0 * 65 + l] = (int32_t)out->score_single[w][l];
@@ -130,6 +131,7 @@ void z8_npd_infer_q7_scalar(const uint8_t q7[16][4][65],
     /* Stage B (4x4 spatial fusion + valid head) + integer readout */
     z8_npd_stage_b(out, gated, ws);
 #endif
+    ws->prior.magic = 0u; /* one-shot; temp_bypassed stays readable */
 }
 
 void z8_npd_infer_raw_scalar(const int32_t L[16][65],

@@ -29,6 +29,7 @@
 #include "z8_probe_b2p.h"
 #include "z8_probe_r20.h"
 #include "z8_probe_np2k.h"
+#include "z8_probe_npd.h"
 #include "z8_probe_rev.h"
 #include "z8_probe_static_af.h"
 #include "z8ai_infer.h"
@@ -3057,7 +3058,7 @@ static void test_b2p_r4_active_coast(void)
     uint8_t rec456[3u * Z8P_B2P_BIRD_REC_BYTES];
     uint8_t marker[3] = {0x11u, 0x22u, 0x33u};
     const uint8_t *rec0;
-    int32_t dx, pred;
+    int32_t dx, pred, pred2;
     int32_t pre_cx, pre_vx;
     uint32_t i;
 
@@ -3108,7 +3109,7 @@ static void test_b2p_r4_active_coast(void)
            4u * Z8P_B2P_BIRD_REC_BYTES, sizeof(rec456));
     pred = (int32_t)b2_r4_clampi(pre_cx + (pre_vx * 50) / 1000,
                                  0, (int32_t)Z8P_R3_SRC_W - 1);
-    dx = pred - 1080;
+    dx = pred - pre_cx;
     z8p_b2_cand_tap(ctx, 0u, 2u, NULL, NULL);
 
     CHECK(c->b2p.reid.locked == 1u && c->b2p.reid.releases == 0ull,
@@ -3116,9 +3117,11 @@ static void test_b2p_r4_active_coast(void)
     CHECK(c->b2p.reid.coast_holds == 1ull,
           "R4 coast_holds=%llu",
           (unsigned long long)c->b2p.reid.coast_holds);
-    CHECK(c->b2p.reid.cx == pred && c->b2p.reid.cy == 900,
-          "R4 coast centre=(%d,%d) want (%d,900)", c->b2p.reid.cx,
-          c->b2p.reid.cy, pred);
+    CHECK(c->b2p.reid.px == pred && c->b2p.reid.py == 900 &&
+          c->b2p.reid.cx == pre_cx && c->b2p.reid.cy == 900,
+          "R4 coast px/py=(%d,%d) cx/cy=(%d,%d) want (%d,900)/(%d,900)",
+          c->b2p.reid.px, c->b2p.reid.py, c->b2p.reid.cx,
+          c->b2p.reid.cy, pred, pre_cx);
 
     rec0 = ctx + Z8P_B2P_BIRD_REC0_OFF;
     CHECK(b2_r3_get32(rec0 + 0x10u) == 2u &&
@@ -3128,9 +3131,11 @@ static void test_b2p_r4_active_coast(void)
           "R4 coasted rec0 hdr type/cls/valid/seq=%u/%u/%u/%u",
           b2_r3_get32(rec0 + 0x10u), b2_r3_get32(rec0 + 0x14u),
           b2_r3_get32(rec0 + 0x18u), b2_r3_get32(rec0 + 0x00u));
-    CHECK(b2_r3_get16(rec0 + 0x5Cu + 0x04u) == (uint16_t)pred,
+    CHECK(b2_r3_get16(rec0 + 0x5Cu + 0x04u) ==
+              (uint16_t)b2_r4_clampi(1080 + dx, 0, 2755),
           "R4 coasted P3 cx=%u want %d",
-          b2_r3_get16(rec0 + 0x5Cu + 0x04u), pred);
+          b2_r3_get16(rec0 + 0x5Cu + 0x04u),
+          (int)b2_r4_clampi(1080 + dx, 0, 2755));
     CHECK(b2_r3_get16(rec0 + 0x24u + 0u) == 2755u,
           "R4 coasted P0 cx not clamped: %u",
           b2_r3_get16(rec0 + 0x24u + 0u));
@@ -3148,7 +3153,8 @@ static void test_b2p_r4_active_coast(void)
         const uint8_t *alias = rec0 + (uint64_t)i * Z8P_B2P_BIRD_REC_BYTES;
         CHECK(b2_r3_get32(alias + 0x10u) == 7u, "R4 alias%u type=%u", i,
               b2_r3_get32(alias + 0x10u));
-        CHECK(b2_r3_get16(alias + 0x5Cu + 0x04u) == (uint16_t)pred,
+        CHECK(b2_r3_get16(alias + 0x5Cu + 0x04u) ==
+                  (uint16_t)b2_r4_clampi(1080 + dx, 0, 2755),
               "R4 alias%u P3 cx=%u", i,
               b2_r3_get16(alias + 0x5Cu + 0x04u));
     }
@@ -3163,6 +3169,38 @@ static void test_b2p_r4_active_coast(void)
           b2_r3_get32(ctx + Z8P_B2P_BIRD_MODE_OFF),
           b2_r3_get32(ctx + Z8P_B2P_BIRD_SEQ_OFF));
 
+    /* Rev7: a second coast frame (dt=100 ms from seen_ms) is exact linear
+     * extrapolation: px = pre_cx + pre_vx*100/1000.  It must NOT compound
+     * the previous coast position (zero quadratic overshoot) and cx stays
+     * pinned to the matched centre. */
+    z8p_test_cv += 50000000ull;
+    b2_r3_bird(ctx, 0u, seq, 2u, 1u, 1u, 900u, 1u, 2400u, 200u,
+               300u, 200u, 900u);
+    for (i = 1u; i <= 3u; i++) {
+        b2_r3_bird(ctx, i, seq, 7u, 1u, 1u, 600u, 0u, 0u, 0u,
+                   0u, 0u, 0u);
+    }
+    pred2 = (int32_t)b2_r4_clampi(pre_cx + (pre_vx * 100) / 1000,
+                                  0, (int32_t)Z8P_R3_SRC_W - 1);
+    z8p_b2_cand_tap(ctx, 0u, 2u, NULL, NULL);
+    CHECK(c->b2p.reid.locked == 1u && c->b2p.reid.releases == 0ull &&
+          c->b2p.reid.coast_holds == 2ull,
+          "R4 second coast locked=%u releases=%llu holds=%llu",
+          c->b2p.reid.locked, (unsigned long long)c->b2p.reid.releases,
+          (unsigned long long)c->b2p.reid.coast_holds);
+    CHECK(c->b2p.reid.px == pred2 && c->b2p.reid.py == 900 &&
+          c->b2p.reid.cx == pre_cx && c->b2p.reid.cy == 900,
+          "R4 second coast px/py=(%d,%d) cx/cy=(%d,%d) "
+          "want (%d,900)/(%d,900)",
+          c->b2p.reid.px, c->b2p.reid.py, c->b2p.reid.cx,
+          c->b2p.reid.cy, pred2, pre_cx);
+    rec0 = ctx + Z8P_B2P_BIRD_REC0_OFF;
+    CHECK(b2_r3_get16(rec0 + 0x5Cu + 0x04u) ==
+              (uint16_t)b2_r4_clampi(1080 + (pred2 - pre_cx), 0, 2755),
+          "R4 second coasted P3 cx=%u want %d",
+          b2_r3_get16(rec0 + 0x5Cu + 0x04u),
+          (int)b2_r4_clampi(1080 + (pred2 - pre_cx), 0, 2755));
+
     /* Persistently unmatched past 180 ms: the only release path. */
     z8p_test_cv += 500000000ull;
     put16le((uint8_t *)rec0 + 0x5Cu + 0x04u, 2400u);
@@ -3171,11 +3209,11 @@ static void test_b2p_r4_active_coast(void)
           "R4 coast did not release after 180 ms (locked=%u releases=%llu)",
           c->b2p.reid.locked,
           (unsigned long long)c->b2p.reid.releases);
-    CHECK(c->b2p.reid.coast_holds == 1ull,
+    CHECK(c->b2p.reid.coast_holds == 2ull,
           "R4 coast_holds after release=%llu",
           (unsigned long long)c->b2p.reid.coast_holds);
-    printf("R4 active coast overwrite PASS coast_holds=1 dx=%d pred=%d "
-           "rec[4..6] untouched\n", dx, pred);
+    printf("R4 active coast overwrite PASS coast_holds=2 dx=%d pred=%d/%d "
+           "rec[4..6] untouched\n", dx, pred, pred2);
 }
 
 static void test_b2p_r4_proto_hist(void)
@@ -4380,7 +4418,7 @@ static void test_b2p_r9_fixes(const char *parser, const char *python)
           "R9 C 500 px neighbour not rejected (rejects=%llu)",
           (unsigned long long)c->b2p.reid.rejects);
     CHECK(c->b2p.reid.cx < 1300 && b2_r3_get16(rec0 + 0x20u + 3u * 0x14u +
-                                               0x04u) == 1120u,
+                                               0x04u) == 1168u,
           "R9 C neighbour installed (cx=%d rec0=%u)", c->b2p.reid.cx,
           b2_r3_get16(rec0 + 0x20u + 3u * 0x14u + 0x04u));
 
@@ -4474,6 +4512,103 @@ static void test_b2p_r9_fixes(const char *parser, const char *python)
            "part-matched cal P0-only, 180 px dsp floor (120 px match / "
            "500 px reject), P3<->P0 immunity, rec[1] promote when "
            "valid0==0, 27,668 B file + CRC32 + parser\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Rev7: P3<->P0 part flip zeroes fake velocity (normal + R8 rescue)    */
+/* ------------------------------------------------------------------ */
+static void test_b2p_rev7_partflip_velocity(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    const uint32_t seq = 0x7A7Au;
+    uint8_t *ctx, *c26, *pool, *scale, *rec0;
+
+    /* --- Normal match: P3 -> P0 after a moving P3 velocity --- */
+    b2_setup();
+    ctx = b2_r3_ctx();
+    c26 = b2_ddr(0x6000u);
+    scale = b2_ddr(0x7000u);
+    pool = b2_ddr(0x10000u);
+    b2_r9_scale(c, scale);
+    b2_r3_clear_ctx(seq);
+    b2_r3_bird(ctx, 0u, seq, 2u, 1u, 1u, 900u, 1u,
+               400u, 300u, 80u, 60u, 900u);
+    rec0 = ctx + Z8P_B2P_BIRD_REC0_OFF;
+    z8p_b2_cand_tap(ctx, 0u, 2u, NULL, NULL);
+    CHECK(c->b2p.reid.locked == 1u && c->b2p.reid.locked_part == 3u,
+          "Rev7 flip normal: P3 lock failed");
+
+    /* +100 ms, P3 moves right 40 px -> nonzero velocity. */
+    z8p_test_cv += 100000000ull;
+    b2_r3_bird(ctx, 0u, seq, 2u, 1u, 1u, 900u, 1u,
+               440u, 300u, 80u, 60u, 900u);
+    z8p_b2_cand_tap(ctx, 0u, 2u, NULL, NULL);
+    CHECK(c->b2p.reid.vx > 0 && c->b2p.reid.locked_part == 3u,
+          "Rev7 flip normal: velocity not built (vx=%d)", c->b2p.reid.vx);
+
+    /* +100 ms: P3 disappears, P0 body becomes the target -> fake velocity
+     * must be zeroed and cx/cy snaps to the P0 box. */
+    b2_r9_part(rec0, 3u, 0u, 0u, 0u, 0u, 0u, 1u);      /* P3 gone */
+    b2_r9_part(rec0, 0u, 400u, 300u, 240u, 180u, 880u, 0u);
+    z8p_test_cv += 100000000ull;
+    z8p_b2_cand_tap(ctx, 0u, 2u, NULL, NULL);
+    CHECK(c->b2p.reid.locked == 1u && c->b2p.reid.locked_part == 0u &&
+          c->b2p.reid.vx == 0 && c->b2p.reid.vy == 0 &&
+          c->b2p.reid.cx == 400 && c->b2p.reid.cy == 300,
+          "Rev7 flip normal: part=%u vx/vy=%d,%d cx/cy=%d,%d",
+          c->b2p.reid.locked_part, c->b2p.reid.vx, c->b2p.reid.vy,
+          c->b2p.reid.cx, c->b2p.reid.cy);
+
+    /* --- R8 rescue path: P3 lock, slot offers a P0 body -> part flip --- */
+    b2_setup();
+    ctx = b2_r3_ctx();
+    c26 = b2_ddr(0x6000u);
+    scale = b2_ddr(0x7000u);
+    pool = b2_ddr(0x10000u);
+    rec0 = ctx + Z8P_B2P_BIRD_REC0_OFF;
+    b2_r9_scale(c, scale);
+    b2_r3_clear_ctx(seq);
+    b2_r3_bird(ctx, 0u, seq, 2u, 1u, 1u, 900u, 1u,
+               1200u, 1000u, 100u, 80u, 900u);
+    b2_r9_part(rec0, 0u, 1200u, 1000u, 200u, 160u, 880u, 0u);
+    z8p_b2_cand_tap(ctx, 0u, 2u, NULL, NULL);
+    CHECK(c->b2p.reid.locked == 1u && c->b2p.reid.locked_part == 3u,
+          "Rev7 flip rescue: P3 lock failed");
+
+    /* Slot 0 carries ONLY P0, raw box = 2x the result-space 1240/1000 box. */
+    b2_r8_obj(b2_r8_part(pool, Z8P_R8_POOL_P0_BASE, 1u), 0u, 2u,
+              2480u, 2000u, 400u, 320u, 880u, 900u);
+    b2_r8_slot(c26, 0u, 1, -1, -1, -1);
+
+    /* Normal match +100 ms: P3/P0 move +40 px, calibration latches, vx>0. */
+    z8p_test_cv += 100000000ull;
+    b2_r3_bird(ctx, 0u, seq, 2u, 1u, 1u, 900u, 1u,
+               1240u, 1000u, 100u, 80u, 900u);
+    b2_r9_part(rec0, 0u, 1240u, 1000u, 200u, 160u, 880u, 0u);
+    z8p_b2_cand_tap(ctx, 0u, 2u, c26, pool);
+    CHECK(c->b2p.pool_cal_ok == 1u && c->b2p.reid.vx > 0 &&
+          c->b2p.reid.locked_part == 3u,
+          "Rev7 flip rescue: cal=%u vx=%d part=%u", c->b2p.pool_cal_ok,
+          c->b2p.reid.vx, c->b2p.reid.locked_part);
+
+    /* rec0 jumps far; rescue picks the slot P0 (different part) -> zero
+     * fake velocity and snap to the rescued P0 body centre. */
+    b2_r3_bird(ctx, 0u, seq, 2u, 1u, 1u, 900u, 1u,
+               1600u, 1000u, 100u, 80u, 900u);
+    b2_r9_part(rec0, 0u, 1600u, 1000u, 200u, 160u, 880u, 0u);
+    z8p_test_cv += 100000000ull;
+    z8p_b2_cand_tap(ctx, 0u, 2u, c26, pool);
+    CHECK(c->b2p.cand26_rescues == 1u &&
+          c->b2p.reid.locked_part == 0u &&
+          c->b2p.reid.vx == 0 && c->b2p.reid.vy == 0 &&
+          c->b2p.reid.cx == 1240 && c->b2p.reid.cy == 1000,
+          "Rev7 flip rescue: rescues=%u part=%u vx/vy=%d,%d cx/cy=%d,%d",
+          c->b2p.cand26_rescues, c->b2p.reid.locked_part,
+          c->b2p.reid.vx, c->b2p.reid.vy,
+          c->b2p.reid.cx, c->b2p.reid.cy);
+
+    printf("Rev7 part flip PASS normal + R8 rescue zero fake velocity and "
+           "snap to new part\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -7883,7 +8018,7 @@ static void test_rel0468_np2k_fusion(void)
     np2k_people_rec(r, 900u);
     np2k_part(rec, 0u, 4128u, 2752u, 400u, 400u, 900u, 0u);
     eye.x = 192u; eye.y = 128u; eye.w = 10u; eye.h = 8u;
-    eye.score = 360u; eye.cls = 0u;
+    eye.score = 400u; eye.cls = 0u; /* uncorroborated P0 eye needs >= 380 */
     np2k_h2_boxes(&eye, 1u);
     CHECK(live->n_1f == 1u && live->seq_1f == 2u &&
           live->cv_1f == z8p_test_cv,
@@ -7961,7 +8096,13 @@ static void test_rel0468_np2k_fusion(void)
     np2k_part(rec, 0u, 0u, 0u, 0u, 0u, 0u, 1u);
     np2k_part(rec, 1u, 4128u, 2752u, 800u, 1200u, 800u, 0u);
     eye.x = 192u; eye.y = 128u; eye.score = 380u;
-    np2k_h2_boxes(&eye, 1u);
+    {
+        np2k_tbox_t bb[2];
+        bb[0] = eye;
+        bb[1].x = 192u; bb[1].y = 150u; bb[1].w = 20u; bb[1].h = 20u;
+        bb[1].score = 300u; bb[1].cls = 7u; /* shoulder below the eye */
+        np2k_h2_boxes(bb, 2u);
+    }
     CHECK(z8p_np2k_people_fuse(c, r) == 1, "People P1 torso eye");
     CHECK(np2k_get16(rec + 0x74u) == 4128u &&
           np2k_get16(rec + 0x78u) == 100u,
@@ -7974,7 +8115,7 @@ static void test_rel0468_np2k_fusion(void)
     np2k_part(rec, 0u, 0u, 0u, 0u, 0u, 0u, 1u);
     np2k_part(rec, 1u, 4128u, 2752u, 800u, 1200u, 800u, 0u);
     head.x = 192u; head.y = 128u; head.w = 20u; head.h = 20u;
-    head.score = 500u; head.cls = 9u;
+    head.score = 500u; head.cls = 3u;
     np2k_h2_boxes(&head, 1u);
     CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
           live->fuse.ppl_head_promote == 1u, "People head promote");
@@ -8008,7 +8149,7 @@ static void test_rel0468_np2k_fusion(void)
         put32le(rec + 0x18u, 0u);
         eye.x = 192u; eye.y = 128u; eye.score = 450u; eye.cls = 0u;
         head.x = 192u; head.y = 128u; head.w = 20u; head.h = 20u;
-        head.score = 400u; head.cls = 9u;
+        head.score = 400u; head.cls = 3u;
         {
             np2k_tbox_t bb[2];
             bb[0] = eye; bb[1] = head;
@@ -8085,7 +8226,7 @@ static void test_rel0468_np2k_fusion(void)
     CHECK(live->n_1f == 0u && (live->seq_1f & 1u) == 0u,
           "H2 empty live n=%u seq=%u", live->n_1f, live->seq_1f);
 
-    /* ---- Bird mode==2 P3 eye refine ------------------------------- */
+    /* ---- Bird mode==2 live P3 yields (Rev7 People parity) ---------- */
     eye.x = 192u; eye.y = 128u; eye.w = 10u; eye.h = 8u;
     eye.score = 400u; eye.cls = 0u;
     np2k_h3_boxes(&eye, 1u);
@@ -8099,13 +8240,15 @@ static void test_rel0468_np2k_fusion(void)
     put32le(rec + 0x18u, 1u);
     put32le(rec + 0x1Cu, 900u);
     np2k_part(rec, 3u, 4128u, 2752u, 400u, 300u, 800u, 0u);
-    CHECK(z8p_np2k_bird_fuse(c, r) == 1 &&
-          live->fuse.bird_refine_p3 == 1u,
-          "Bird P3 refine");
+    CHECK(z8p_np2k_bird_fuse(c, r) == 0 &&
+          live->fuse.bird_refine_p3 == 0u,
+          "Bird live P3 yields");
     CHECK(np2k_get16(rec + 0x60u) == 4128u &&
-          np2k_get16(rec + 0x62u) == 2752u,
-          "Bird P3 eye %u,%u", np2k_get16(rec + 0x60u),
-          np2k_get16(rec + 0x62u));
+          np2k_get16(rec + 0x62u) == 2752u &&
+          live->fuse.bird_last_eye_xy == (4128u | (2752u << 16)) &&
+          live->bird_last_eye_cv != 0u,
+          "Bird P3 eye %u,%u eye=0x%x", np2k_get16(rec + 0x60u),
+          np2k_get16(rec + 0x62u), live->fuse.bird_last_eye_xy);
 
     /* ---- Bird P0 -> synthetic P3 promotion ----------------------- */
     r = np2k_new_result(0x100000u, 2u, 401u);
@@ -8142,8 +8285,27 @@ static void test_rel0468_np2k_fusion(void)
     put32le(rec + 0x18u, 1u);
     put32le(rec + 0x1Cu, 800u);
     np2k_part(rec, 3u, 3900u, 2600u, 400u, 300u, 800u, 0u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 0 &&
+          np2k_get16(rec + 0x60u) == 3900u &&
+          np2k_get16(rec + 0x62u) == 2600u &&
+          live->fuse.bird_refine_p3 == 0u &&
+          live->fuse.bird_last_eye_xy == (3900u | (2600u << 16)),
+          "Bird live P3 yields even with beak+crown");
+    /* Any live P3 eye box yields, regardless of width. */
+    np2k_part(rec, 3u, 3900u, 2600u, 200u, 160u, 800u, 0u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 0 &&
+          np2k_get16(rec + 0x60u) == 3900u,
+          "Bird tight P3 yields");
+    /* Body-only P0 gains a synthetic P3 head from beak+crown. */
+    r = np2k_new_result(0x100000u, 2u, 402u);
+    rec = r + 0x10u;
+    put32le(rec + 0x10u, 2u);
+    put32le(rec + 0x14u, 1u);
+    put32le(rec + 0x18u, 1u);
+    put32le(rec + 0x1Cu, 800u);
+    np2k_part(rec, 0u, 3900u, 2600u, 400u, 300u, 800u, 0u);
     CHECK(z8p_np2k_bird_fuse(c, r) == 1 &&
-          live->fuse.bird_refine_p3 == 2u,
+          live->fuse.bird_promote_p3 == 2u,
           "Bird beak+crown fallback");
     {
         uint32_t wx = ((3u * 184u + 2u * 180u) * 51u) >> 8;
@@ -8152,6 +8314,12 @@ static void test_rel0468_np2k_fusion(void)
               np2k_get16(rec + 0x62u) == z8p_np2k_map_y(wy),
               "Bird fallback eye %u,%u want %u,%u",
               np2k_get16(rec + 0x60u), np2k_get16(rec + 0x62u),
+              z8p_np2k_map_x(wx), z8p_np2k_map_y(wy));
+        /* Rev10: a small P0 mirrors the solved eye into the P0 anchor. */
+        CHECK(np2k_get16(rec + 0x24u) == z8p_np2k_map_x(wx) &&
+              np2k_get16(rec + 0x26u) == z8p_np2k_map_y(wy),
+              "Bird fallback P0 mirror %u,%u want %u,%u",
+              np2k_get16(rec + 0x24u), np2k_get16(rec + 0x26u),
               z8p_np2k_map_x(wx), z8p_np2k_map_y(wy));
     }
 
@@ -8171,6 +8339,20 @@ static void test_rel0468_np2k_fusion(void)
     put32le(rec + 0x1Cu, 900u);
     np2k_part(rec, 0u, 4000u, 2600u, 400u, 300u, 900u, 0u);
     np2k_part(rec, 4u, 4086u, 2709u, 80u, 80u, 900u, 0u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 0 &&
+          live->fuse.bird_fullarea_apply == 0u &&
+          np2k_get16(rec + 0x74u) == 4086u &&
+          np2k_get16(rec + 0x76u) == 2709u,
+          "Bird native P4 yields untouched");
+    r = np2k_new_result(0x100000u, 1u, 403u);
+    put32le(r + 0x08u, 0x00010101u);
+    rec = r + 0x10u;
+    put32le(rec + 0x10u, 2u);
+    put32le(rec + 0x14u, 2u);
+    put32le(rec + 0x18u, 1u);
+    put32le(rec + 0x1Cu, 900u);
+    np2k_part(rec, 0u, 4000u, 2600u, 400u, 300u, 900u, 0u);
+    np2k_part(rec, 4u, 0u, 0u, 0u, 0u, 0u, 1u);
     CHECK(z8p_np2k_bird_fuse(c, r) == 1 &&
           live->fuse.bird_fullarea_apply == 1u,
           "Bird Full-Area apply");
@@ -8217,7 +8399,19 @@ static void test_rel0468_np2k_fusion(void)
     np2k_h3_boxes(&eye, 0u);
     CHECK(live->n_20 == 0u && (live->seq_20 & 1u) == 0u,
           "H3 empty live n=%u seq=%u", live->n_20, live->seq_20);
-    CHECK(z8p_np2k_bird_fuse(c, r) == 0, "Bird empty frame rejected");
+    {
+        /* Rev7: an inactive Bird record (no live P0/P3) is rejected. */
+        uint32_t rg0 = live->fuse.bird_reject_gate;
+        r = np2k_new_result(0x100000u, 2u, 501u);
+        rec = r + 0x10u;
+        put32le(rec + 0x10u, 2u);
+        put32le(rec + 0x14u, 1u);
+        put32le(rec + 0x18u, 1u);
+        put32le(rec + 0x1Cu, 900u);
+        CHECK(z8p_np2k_bird_fuse(c, r) == 0 &&
+              live->fuse.bird_reject_gate == rg0 + 1u,
+              "Bird empty frame rejected");
+    }
 
     /* ---- FUS1 telemetry in Z8BRNP2K.BIN -------------------------- */
     memset(z8p_test_dma + Z8P_NP2K_STATE_OFF, 0, 0x100u);
@@ -8231,8 +8425,8 @@ static void test_rel0468_np2k_fusion(void)
               "FUS1 magic 0x%x", f->fuse_magic);
         CHECK(f->fuse.ppl_synth_p4 >= 3u && f->fuse.ppl_bridge_drop == 30u &&
               f->fuse.ppl_head_promote >= 1u &&
-              f->fuse.bird_refine_p3 >= 2u &&
-              f->fuse.bird_promote_p3 >= 1u &&
+              f->fuse.bird_refine_p3 == 0u &&
+              f->fuse.bird_promote_p3 >= 2u &&
               f->fuse.bird_fullarea_apply >= 1u,
               "FUS1 counters ppl=%u bridge=%u bird=%u/%u/%u",
               f->fuse.ppl_synth_p4, f->fuse.ppl_bridge_drop,
@@ -8292,14 +8486,29 @@ static void test_rel0471_skelmaster_60hz(void)
     np2k_people_rec(r, 850u);
     np2k_part(rec, 0u, 4580u, 2500u, 600u, 600u, 850u, 0u);
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 213u; bb[0].y = 121u; bb[0].w = 24u; bb[0].h = 24u; bb[0].score = 450u; bb[0].cls = 9u;
-    bb[1].x = 216u; bb[1].y = 114u; bb[1].w = 8u;  bb[1].h = 8u;  bb[1].score = 420u; bb[1].cls = 2u;
-    bb[2].x = 205u; bb[2].y = 112u; bb[2].w = 8u;  bb[2].h = 8u;  bb[2].score = 390u; bb[2].cls = 4u;
+    bb[0].x = 213u; bb[0].y = 121u; bb[0].w = 24u; bb[0].h = 24u; bb[0].score = 450u; bb[0].cls = 3u;
+    bb[1].x = 216u; bb[1].y = 114u; bb[1].w = 8u;  bb[1].h = 8u;  bb[1].score = 420u; bb[1].cls = 1u;
+    bb[2].x = 205u; bb[2].y = 112u; bb[2].w = 8u;  bb[2].h = 8u;  bb[2].score = 390u; bb[2].cls = 2u;
     np2k_h2_boxes(bb, 3u);
-    CHECK(z8p_np2k_people_fuse(c, r) == 1 && live->skm.ppl_tier2_head == 1u,
-          "0471 People Tier 2 head+nose+ear");
-    CHECK(np2k_get16(rec + 0x7Eu) == 0u && np2k_get16(rec + 0x76u) == z8p_np2k_map_y(112u),
-          "0471 Tier 2 eye_y=%u", np2k_get16(rec + 0x76u));
+    /* 05.29: Tier 2 has no real eye.  A Face P0 record is left untouched. */
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 && live->skm.ppl_tier2_head == 0u &&
+          np2k_get16(rec + 0x24u) == 4580u &&
+          np2k_get16(rec + 0x78u) == 0u && np2k_get16(rec + 0x74u) == 0u,
+          "0471 Tier 2 Face record never gains a P4 eye");
+    /* A Body-only record gains a P0 head, still never a P4 eye. */
+    r = np2k_new_result(0x100000u, 1u, ++seq);
+    rec = r + 0x10u;
+    np2k_people_rec(r, 850u);
+    np2k_part(rec, 0u, 0u, 0u, 0u, 0u, 0u, 1u);
+    np2k_part(rec, 1u, 4580u, 2900u, 1200u, 1400u, 850u, 0u);
+    np2k_part(rec, 4u, 0u, 0u, 0u, 0u, 0u, 1u);
+    np2k_h2_boxes(bb, 3u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 1 && live->skm.ppl_tier2_head == 1u &&
+          np2k_get16(rec + 0x24u) == z8p_np2k_map_x(213u) &&
+          np2k_get16(rec + 0x2Eu) == 0u,
+          "0471 People Tier 2 head+nose+ear promotes P0");
+    CHECK(np2k_get16(rec + 0x7Eu) == 1u && np2k_get16(rec + 0x74u) == 0u,
+          "0471 Tier 2 P4 stays inactive flag=%u", np2k_get16(rec + 0x7Eu));
 
     /* 2. People Tier 3 (back-turned shoulders -> neck-up head projection). */
     r = np2k_new_result(0x100000u, 1u, ++seq);
@@ -8308,8 +8517,8 @@ static void test_rel0471_skelmaster_60hz(void)
     np2k_part(rec, 0u, 0u, 0u, 0u, 0u, 0u, 1u);
     np2k_part(rec, 1u, 4600u, 2900u, 1200u, 1400u, 820u, 0u);
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 231u; bb[0].y = 136u; bb[0].w = 26u; bb[0].h = 27u; bb[0].score = 700u; bb[0].cls = 5u;
-    bb[1].x = 197u; bb[1].y = 136u; bb[1].w = 28u; bb[1].h = 28u; bb[1].score = 680u; bb[1].cls = 6u;
+    bb[0].x = 231u; bb[0].y = 136u; bb[0].w = 26u; bb[0].h = 27u; bb[0].score = 700u; bb[0].cls = 7u;
+    bb[1].x = 197u; bb[1].y = 136u; bb[1].w = 28u; bb[1].h = 28u; bb[1].score = 680u; bb[1].cls = 7u;
     np2k_h2_boxes(bb, 2u);
     CHECK(z8p_np2k_people_fuse(c, r) == 1 && live->skm.ppl_tier3_shldr == 1u,
           "0471 People Tier 3 shoulders->neck-up");
@@ -8344,7 +8553,7 @@ static void test_rel0471_skelmaster_60hz(void)
     np2k_part(rec, 4u, 4328u, 2752u, 64u, 64u, 850u, 0u);
     memset(bb, 0, sizeof(bb));
     bb[0].x = 216u; bb[0].y = 128u; bb[0].score = 520u; bb[0].cls = 0u; /* x=4644, div=316 */
-    bb[1].x = 216u; bb[1].y = 132u; bb[1].w = 20u; bb[1].h = 20u; bb[1].score = 450u; bb[1].cls = 9u;
+    bb[1].x = 216u; bb[1].y = 132u; bb[1].w = 20u; bb[1].h = 20u; bb[1].score = 450u; bb[1].cls = 3u;
     np2k_h2_boxes(bb, 2u);
     CHECK(z8p_np2k_people_fuse(c, r) == 0 &&
           live->skm.ppl_master_takeover == 0u &&
@@ -8388,10 +8597,24 @@ static void test_rel0471_skelmaster_60hz(void)
     put32le(r + 0x10u + 0x10u, 7u);
     put32le(r + 0x10u + 0x14u, 6u);
     bb[0].x = 50u; bb[0].y = 100u; bb[0].score = 520u; bb[0].cls = 0u; /* opposite side of trunk! */
-    bb[1].x = 52u; bb[1].y = 106u; bb[1].w = 20u; bb[1].h = 20u; bb[1].score = 450u; bb[1].cls = 9u;
+    bb[1].x = 52u; bb[1].y = 106u; bb[1].w = 20u; bb[1].h = 20u; bb[1].score = 450u; bb[1].cls = 3u;
     np2k_h2_boxes(bb, 2u);
-    CHECK(z8p_np2k_people_fuse(c, r) == 1 && live->skm.ppl_cold_peek == 1u,
-          "0471 People cold peek-out wake");
+    live->saved_ppl_valid = 1u;
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 && live->skm.ppl_cold_peek == 0u &&
+          np2k_get32(r + 0x10u + 0x14u) == 6u &&
+          np2k_get16(r + 0x10u + 0x78u) == 0u,
+          "0471 People stale idle scene never cold-wakes");
+    /* Warm (480 ms old) prototype near the peek-out: short bridge works. */
+    live->saved_ppl_cv = z8p_test_cv - 30000000ull;
+    live->saved_ppl_cx = (uint16_t)z8p_np2k_map_x(50u);
+    live->saved_ppl_cy = (uint16_t)z8p_np2k_map_y(100u);
+    live->saved_ppl_bridge_run = 0u;
+    live->vel_ppl.valid = 0u;
+    live->vel_ppl.vx = 0; live->vel_ppl.vy = 0;
+    CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
+          np2k_get16(r + 0x10u + 0x74u) == z8p_np2k_map_x(50u) &&
+          np2k_get16(r + 0x10u + 0x76u) == z8p_np2k_map_y(100u),
+          "0471 People warm peek-out bridge");
 
     /* 5. Bird mode==1 P4 synthesis + wide corroborated ROI + 30-frame drop bridge. */
     c->np2k_dual.mode_2c94 = 5u;
@@ -8403,7 +8626,7 @@ static void test_rel0471_skelmaster_60hz(void)
     np2k_part(rec, 0u, 4000u, 2600u, 500u, 400u, 880u, 0u);
     np2k_part(rec, 4u, 0u, 0u, 0u, 0u, 0u, 1u); /* P4 dropped during H20 pan! */
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 212u; bb[0].y = 121u; bb[0].score = 520u; bb[0].cls = 1u; /* x=4558, >0.55w away! */
+    bb[0].x = 212u; bb[0].y = 121u; bb[0].score = 520u; bb[0].cls = 0u; /* x=4558, >0.55w away! */
     bb[1].x = 218u; bb[1].y = 121u; bb[1].score = 600u; bb[1].cls = 2u; /* beak corroborates! */
     np2k_h3_boxes(bb, 2u);
     CHECK(z8p_np2k_bird_fuse(c, r) == 1 &&
@@ -8413,38 +8636,37 @@ static void test_rel0471_skelmaster_60hz(void)
           np2k_get16(rec + 0x74u) == z8p_np2k_map_x(212u),
           "0471 Bird H20 P4 synth + wide ROI");
 
-    /* Bird mode==1 idle-bg drop bridge: 1-frame jump does NOT extrapolate yet
-     * (streak_x==1), then 2nd coherent frame cleanly applies clamped lead! */
+    /* Rev7: inactive mode==1 Bird placeholder is rejected (no Case 2
+     * synthetic bridge); the record is left untouched and no bridge run is
+     * consumed. */
     z8p_test_cv += 1200000ull; /* +19.2 ms */
     r = np2k_new_result(0x100000u, 1u, ++seq);
     put32le(r + 0x10u + 0x10u, 7u);
     put32le(r + 0x10u + 0x14u, 6u);
     put32le(r + 0x10u + 0x18u, 0u);
-    bb[0].x = 222u; bb[0].y = 121u; bb[0].score = 520u; bb[0].cls = 1u;
+    bb[0].x = 222u; bb[0].y = 121u; bb[0].score = 520u; bb[0].cls = 0u;
     bb[1].x = 228u; bb[1].y = 121u; bb[1].score = 600u; bb[1].cls = 2u;
     np2k_h3_boxes(bb, 2u);
-    CHECK(z8p_np2k_bird_fuse(c, r) == 1 &&
-          live->skm.bird_bridge_drop == 1u &&
-          live->skm.bird_vel_lead == 0u &&
-          np2k_get32(r + 0x10u + 0x14u) == 2u &&
+    CHECK(z8p_np2k_bird_fuse(c, r) == 0 &&
+          live->skm.bird_bridge_drop == 0u &&
+          np2k_get32(r + 0x10u + 0x14u) == 6u &&
           np2k_get16(r + 0x10u + 0x7Eu) == 0u,
-          "0473 Bird bridge frame1 no single-jump lead");
-    z8p_test_cv += 1200000ull; /* +19.2 ms: 2nd coherent +10 px move */
+          "0471 inactive mode1 placeholder rejected (no Case2 bridge)");
+    z8p_test_cv += 1200000ull; /* +19.2 ms */
     r = np2k_new_result(0x100000u, 1u, ++seq);
     put32le(r + 0x10u + 0x10u, 7u);
     put32le(r + 0x10u + 0x14u, 6u);
     put32le(r + 0x10u + 0x18u, 0u);
-    bb[0].x = 232u; bb[0].y = 121u; bb[0].score = 520u; bb[0].cls = 1u;
+    bb[0].x = 232u; bb[0].y = 121u; bb[0].score = 520u; bb[0].cls = 0u;
     bb[1].x = 238u; bb[1].y = 121u; bb[1].score = 600u; bb[1].cls = 2u;
     np2k_h3_boxes(bb, 2u);
-    CHECK(z8p_np2k_bird_fuse(c, r) == 1 &&
-          live->skm.bird_bridge_drop == 2u &&
-          live->skm.bird_vel_lead >= 1u &&
-          np2k_get16(r + 0x10u + 0x74u) > z8p_np2k_map_x(232u) &&
-          np2k_get16(r + 0x10u + 0x74u) <= z8p_np2k_map_x(232u) + 64u,
-          "0473 Bird bridge frame2 2-frame-confirmed clamped lead");
+    CHECK(z8p_np2k_bird_fuse(c, r) == 0 &&
+          live->skm.bird_bridge_drop == 0u &&
+          live->skm.bird_vel_lead == 0u,
+          "0479 inactive mode1 placeholder rejected");
 
-    /* Bird Tier 3 (crown + body) hold when eye occluded. */
+    /* Rev7: inactive mode==1 type-7 placeholder (Tier 3 boxes prepared) is
+     * rejected before the pose solver. */
     z8p_test_cv += 1200000ull;
     r = np2k_new_result(0x100000u, 1u, ++seq);
     put32le(r + 0x10u + 0x10u, 7u);
@@ -8453,8 +8675,67 @@ static void test_rel0471_skelmaster_60hz(void)
     bb[0].x = 220u; bb[0].y = 120u; bb[0].score = 520u; bb[0].cls = 3u; /* crown */
     bb[1].x = 210u; bb[1].y = 150u; bb[1].score = 450u; bb[1].cls = 7u; /* body */
     np2k_h3_boxes(bb, 2u);
-    CHECK(z8p_np2k_bird_fuse(c, r) == 1 && live->skm.bird_tier3_hold >= 1u,
-          "0471 Bird Tier 3 crown+body hold");
+    CHECK(z8p_np2k_bird_fuse(c, r) == 0 &&
+          np2k_get32(r + 0x10u + 0x14u) == 6u &&
+          np2k_get16(r + 0x10u + 0x7Eu) == 0u,
+          "0471 inactive mode1 placeholder rejected (Tier3 boxes)");
+
+    /* Bird anti-wing-drift guard (active mode==1 frames, P4 dropped).
+     * Live state is restored afterwards so later counters are unaffected. */
+    {
+        static z8p_np2k_live_t keep;
+        uint32_t k;
+        int rc;
+        keep = *live;
+        for (k = 0u; k < 3u; k++) {
+            z8p_test_cv += 1200000ull;
+            r = np2k_new_result(0x100000u, 1u, ++seq);
+            put32le(r + 0x08u, 0x00010101u);
+            rec = r + 0x10u;
+            put32le(rec + 0x10u, 2u); put32le(rec + 0x14u, 2u);
+            put32le(rec + 0x18u, 1u); put32le(rec + 0x1Cu, 880u);
+            np2k_part(rec, 0u, 4000u, 2600u, 500u, 400u, 880u, 0u);
+            np2k_part(rec, 4u, 0u, 0u, 0u, 0u, 0u, 1u);
+            live->vel_bird.valid = 0u;
+            live->vel_bird.vx = 0; live->vel_bird.vy = 0;
+            memset(bb, 0, sizeof(bb));
+            if (k == 0u) {
+                /* A: wing false eye (higher score) vs beak-backed real eye. */
+                bb[0].x = 162u; bb[0].y = 121u; bb[0].score = 560u; bb[0].cls = 0u;
+                bb[1].x = 170u; bb[1].y = 121u; bb[1].score = 420u; bb[1].cls = 4u;
+                bb[2].x = 206u; bb[2].y = 121u; bb[2].score = 440u; bb[2].cls = 0u;
+                bb[3].x = 212u; bb[3].y = 127u; bb[3].score = 400u; bb[3].cls = 2u;
+                np2k_h3_boxes(bb, 4u);
+                rc = z8p_np2k_bird_fuse(c, r);
+                CHECK(rc == 1 &&
+                      np2k_get16(rec + 0x74u) == z8p_np2k_map_x(206u) &&
+                      np2k_get16(rec + 0x76u) == z8p_np2k_map_y(121u),
+                      "0529 Bird wing trap loses to head-backed eye rc=%d x=%u",
+                      rc, np2k_get16(rec + 0x74u));
+            } else if (k == 1u) {
+                /* B: lone wing false eye + body, no beak/crown. */
+                bb[0].x = 176u; bb[0].y = 121u; bb[0].score = 560u; bb[0].cls = 0u;
+                bb[1].x = 184u; bb[1].y = 121u; bb[1].score = 420u; bb[1].cls = 4u;
+                bb[2].x = 190u; bb[2].y = 140u; bb[2].score = 600u; bb[2].cls = 7u;
+                np2k_h3_boxes(bb, 3u);
+                rc = z8p_np2k_bird_fuse(c, r);
+                CHECK(rc == 0, "0529 Bird lone wing trap rejected rc=%d", rc);
+            } else {
+                /* C: real eye near a wing but with beak still locks. */
+                bb[0].x = 190u; bb[0].y = 121u; bb[0].score = 460u; bb[0].cls = 0u;
+                bb[1].x = 206u; bb[1].y = 121u; bb[1].score = 420u; bb[1].cls = 4u;
+                bb[2].x = 180u; bb[2].y = 121u; bb[2].score = 360u; bb[2].cls = 2u;
+                np2k_h3_boxes(bb, 3u);
+                rc = z8p_np2k_bird_fuse(c, r);
+                CHECK(rc == 1 &&
+                      np2k_get16(rec + 0x74u) == z8p_np2k_map_x(190u) &&
+                      np2k_get16(rec + 0x76u) == z8p_np2k_map_y(121u),
+                      "0529 Bird eye near wing with beak locks rc=%d x=%u",
+                      rc, np2k_get16(rec + 0x74u));
+            }
+        }
+        *live = keep;
+    }
 
     /* 6. H1 60 Hz People alternating IPU-700 skip + H20 cadence telemetry! */
     {
@@ -8634,10 +8915,14 @@ static void test_rel0472_tree_upstream(void)
      *    Person #2 scores: shoulders 355/347 (spx=10!), elbow 335, ear 323! */
     np2k_init_h2_frame(0x713u, 1u, 0u);
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 26u; bb[0].y = 171u; bb[0].w = 23u; bb[0].h = 23u; bb[0].score = 355u; bb[0].cls = 5u;
-    bb[1].x = 36u; bb[1].y = 172u; bb[1].w = 24u; bb[1].h = 23u; bb[1].score = 347u; bb[1].cls = 6u;
+    bb[0].x = 26u; bb[0].y = 171u; bb[0].w = 23u; bb[0].h = 23u; bb[0].score = 355u; bb[0].cls = 7u;
+    bb[1].x = 36u; bb[1].y = 172u; bb[1].w = 24u; bb[1].h = 23u; bb[1].score = 347u; bb[1].cls = 7u;
     bb[2].x = 43u; bb[2].y = 183u; bb[2].w = 33u; bb[2].h = 32u; bb[2].score = 335u; bb[2].cls = 8u;
-    bb[3].x = 29u; bb[3].y = 168u; bb[3].w = 8u;  bb[3].h = 8u;  bb[3].score = 323u; bb[3].cls = 3u;
+    bb[3].x = 29u; bb[3].y = 168u; bb[3].w = 8u;  bb[3].h = 8u;  bb[3].score = 323u; bb[3].cls = 2u;
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->up_native_seen_cv = z8p_test_cv;
+    live->up_lock_valid = 1u; live->up_lock_x = 31u; live->up_lock_y = 168u;
+    live->up_lock_cv = z8p_test_cv;
     np2k_h2_boxes_arg(bb, 4u, h2_va);
     CHECK(live->upin.up_inject_total == 1u && live->upin.up_inject_miss == 1u &&
           ((live->upin.up_tier_pack >> 16) & 0xFFu) == 1u &&
@@ -8655,13 +8940,17 @@ static void test_rel0472_tree_upstream(void)
           np2k_get32(bkt + 2u * 0x148u + 0x00u), np2k_get32(bkt + 2u * 0x148u + 0x04u));
 
     /* 2. Upstream U1 (60 Hz odd-skip frame, bit1==0, done0==0): Tier 1 with
-     *    REAL Z8 Person #1 scores (right_eye=443, left_eye=326, head=518) ->
-     *    writes Buckets 0,1,2,4,5 AND arms done_flags[0]=1 & done_flags[4]=1! */
+     *    REAL Z8 Person #1 scores (eyes 443/326, head=518) -> writes
+     *    Buckets 0,1,2,4,5 AND arms done_flags[0]=1 & done_flags[4]=1!
+     *    v4 merged eye class: smaller x -> Bucket 4, larger x -> Bucket 5. */
     np2k_init_h2_frame(0x711u, 0u, 0u);
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 233u; bb[0].y = 94u;  bb[0].w = 9u;  bb[0].h = 9u;  bb[0].score = 443u; bb[0].cls = 1u;
+    bb[0].x = 233u; bb[0].y = 94u;  bb[0].w = 9u;  bb[0].h = 9u;  bb[0].score = 443u; bb[0].cls = 0u;
     bb[1].x = 246u; bb[1].y = 93u;  bb[1].w = 8u;  bb[1].h = 9u;  bb[1].score = 326u; bb[1].cls = 0u;
-    bb[2].x = 235u; bb[2].y = 100u; bb[2].w = 41u; bb[2].h = 37u; bb[2].score = 518u; bb[2].cls = 9u;
+    bb[2].x = 235u; bb[2].y = 100u; bb[2].w = 41u; bb[2].h = 37u; bb[2].score = 518u; bb[2].cls = 3u;
+    live->up_native_seen_cv = z8p_test_cv;
+    live->up_lock_valid = 1u; live->up_lock_x = 235u; live->up_lock_y = 100u;
+    live->up_lock_cv = z8p_test_cv;
     np2k_h2_boxes_arg(bb, 3u, h2_va);
     CHECK(live->upin.up_inject_odd60 == 1u &&
           (live->upin.up_tier_pack & 0xFFu) == 1u &&
@@ -8672,8 +8961,10 @@ static void test_rel0472_tree_upstream(void)
           np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
           np2k_get32(bkt + 4u * 0x148u + 0x140u) == 1u &&
           np2k_get32(bkt + 5u * 0x148u + 0x140u) == 1u &&
-          np2k_get32(bkt + 5u * 0x148u + 0x00u) == 1165u && /* 233*5 */
-          np2k_get32(bkt + 5u * 0x148u + 0x04u) == 470u &&  /* 94*5 */
+          np2k_get32(bkt + 4u * 0x148u + 0x00u) == 1165u && /* 233*5 */
+          np2k_get32(bkt + 4u * 0x148u + 0x04u) == 470u &&  /* 94*5 */
+          np2k_get32(bkt + 5u * 0x148u + 0x00u) == 1230u && /* 246*5 */
+          np2k_get32(bkt + 5u * 0x148u + 0x04u) == 465u &&  /* 93*5 */
           np2k_get16(bkt + 5u * 0x148u + 0x144u) == 500u,
           "0472 U1 odd60 T1 Face+Head+LEye+REye odd=%u d0=%u d4=%u",
           live->upin.up_inject_odd60, fc[0x26D0u], fc[0x26D4u]);
@@ -8682,8 +8973,11 @@ static void test_rel0472_tree_upstream(void)
     np2k_init_h2_frame(0x713u, 1u, 0u);
     put32le(bkt + 1u * 0x148u + 0x140u, 1u); /* IPU Body count = 1 */
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 32u; bb[0].h = 32u; bb[0].score = 410u; bb[0].cls = 9u;
-    bb[1].x = 205u; bb[1].y = 102u; bb[1].w = 8u;  bb[1].h = 8u;  bb[1].score = 350u; bb[1].cls = 2u;
+    bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 32u; bb[0].h = 32u; bb[0].score = 410u; bb[0].cls = 3u;
+    bb[1].x = 205u; bb[1].y = 102u; bb[1].w = 8u;  bb[1].h = 8u;  bb[1].score = 350u; bb[1].cls = 1u;
+    live->up_native_seen_cv = z8p_test_cv;
+    live->up_lock_valid = 1u; live->up_lock_x = 200u; live->up_lock_y = 100u;
+    live->up_lock_cv = z8p_test_cv;
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->upin.up_inject_promote == 1u &&
           np2k_get32(bkt + 0u * 0x148u + 0x140u) == 1u &&
@@ -8721,7 +9015,7 @@ static void test_rel0472_tree_upstream(void)
     /* 6. Bird mode isolation + mismatched frame_ctx isolation -> ZERO writes! */
     c->np2k_dual.mode_2c94 = 5u;
     np2k_init_h2_frame(0x713u, 1u, 0u);
-    bb[1].x = 185u; bb[1].y = 120u; bb[1].w = 24u; bb[1].h = 24u; bb[1].score = 500u; bb[1].cls = 9u;
+    bb[1].x = 185u; bb[1].y = 120u; bb[1].w = 24u; bb[1].h = 24u; bb[1].score = 500u; bb[1].cls = 3u;
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(np2k_get32(bkt + 0u * 0x148u + 0x140u) == 0u, "0472 Bird mode zero upstream writes");
     c->np2k_dual.mode_2c94 = 2u;
@@ -8734,8 +9028,8 @@ static void test_rel0472_tree_upstream(void)
      * so the downstream drop bridge is not suppressed as a same-frame call. */
     z8p_test_cv += 3000000ull; /* +48 ms @ 62.5 MHz */
 
-    /* 7. Downstream fix: cold-boot no-template + result[8]==0 + rec[8]==1
-     *    (Nikon dropped subject behind tree!) + mode==0 idle-bg routing!
+    /* 7. Downstream: no-template + result[8]==0 + rec[8]==1 (Nikon dropped
+     *    subject behind tree!) + mode==0.  Cold never wakes; warm bridges.
      *    04.79: mode 1/2 records are never overwritten by the bridge.
      *    04.73: rec+0x0C is clean state=1 (not 0/3), r[9..10]==0 (single rec0),
      *    and trailing 2 status bytes of P4/P3 are cleared! */
@@ -8753,9 +9047,19 @@ static void test_rel0472_tree_upstream(void)
     np2k_put16(rec + 0x80u, 0x0101u); /* dirty P4 trailing flags!  */
     /* Real Z8 Person #1 eye=443 + head=518 via z8p_result_hook (mode==2!) */
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 233u; bb[0].y = 94u;  bb[0].w = 9u;  bb[0].h = 9u;  bb[0].score = 443u; bb[0].cls = 1u;
-    bb[1].x = 235u; bb[1].y = 100u; bb[1].w = 41u; bb[1].h = 37u; bb[1].score = 518u; bb[1].cls = 9u;
+    bb[0].x = 233u; bb[0].y = 94u;  bb[0].w = 9u;  bb[0].h = 9u;  bb[0].score = 443u; bb[0].cls = 0u;
+    bb[1].x = 235u; bb[1].y = 100u; bb[1].w = 41u; bb[1].h = 37u; bb[1].score = 518u; bb[1].cls = 3u;
     np2k_h2_boxes(bb, 2u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 && r[8] == 0u && rec[8] == 1u &&
+          np2k_get16(rec + 0x78u) == 0u && live->skm.ppl_cold_peek == 0u,
+          "0479 mode0 People cold empty scene returns 0");
+    live->saved_ppl_valid = 1u;
+    live->saved_ppl_cv = z8p_test_cv;
+    live->saved_ppl_cx = (uint16_t)z8p_np2k_map_x(233u);
+    live->saved_ppl_cy = (uint16_t)z8p_np2k_map_y(94u);
+    live->saved_ppl_bridge_run = 0u;
+    live->vel_ppl.valid = 0u;
+    live->vel_ppl.vx = 0; live->vel_ppl.vy = 0;
     {
         int pfr = z8p_np2k_people_fuse(c, r);
         CHECK(pfr == 1 && r[8] == 1u && r[9] == 0u && r[10] == 0u &&
@@ -8767,7 +9071,7 @@ static void test_rel0472_tree_upstream(void)
           np2k_get16(rec + 0x74u + 0x0Au) == 0u &&
           np2k_get16(rec + 0x24u + 0x14u * 3u + 0x0Au) == 1u &&
           live->skm.ppl_vel_lead == 0u &&
-          live->fuse.bird_calls == 0u && live->skm.ppl_cold_peek == 1u,
+          live->fuse.bird_calls == 0u && live->skm.ppl_cold_peek == 0u,
           "0479 mode0 People clean-rec0 state=%u r9=%u p4f2=%u cp=%u",
           np2k_get32(rec + 0x0Cu), r[9], np2k_get16(rec + 0x80u),
           live->skm.ppl_cold_peek);
@@ -8819,10 +9123,10 @@ static void test_rel0473_a7r6_clean_tree(void)
      * with ZERO bucket writes -> ZERO H20 30Hz rough-eye jitter! */
     memset(bb, 0, sizeof(bb));
     /* Person A (at x=100,y=100, lower score 420) */
-    bb[0].x = 100u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u; bb[0].score = 420u; bb[0].cls = 9u;
+    bb[0].x = 100u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u; bb[0].score = 420u; bb[0].cls = 3u;
     bb[1].x = 100u; bb[1].y = 96u;  bb[1].w = 8u;  bb[1].h = 8u;  bb[1].score = 380u; bb[1].cls = 0u;
     /* Person B (at x=300,y=100, higher score 680!) */
-    bb[2].x = 300u; bb[2].y = 100u; bb[2].w = 24u; bb[2].h = 24u; bb[2].score = 680u; bb[2].cls = 9u;
+    bb[2].x = 300u; bb[2].y = 100u; bb[2].w = 24u; bb[2].h = 24u; bb[2].score = 680u; bb[2].cls = 3u;
     bb[3].x = 300u; bb[3].y = 96u;  bb[3].w = 8u;  bb[3].h = 8u;  bb[3].score = 640u; bb[3].cls = 0u;
     for (uint32_t f = 0u; f < 2u; f++) {
         z8p_test_cv += 1050000ull; /* +16.8 ms */
@@ -8859,10 +9163,10 @@ static void test_rel0473_a7r6_clean_tree(void)
     np2k_init_h2_frame(0x713u, 1u, 0u);
     fc[0x2730u] = 1u; /* Nikon skip_flags[0] set -> MUST be cleared to 0! */
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 104u; bb[0].y = 100u; bb[0].w = 22u; bb[0].h = 22u; bb[0].score = 430u; bb[0].cls = 9u;
-    bb[1].x = 112u; bb[1].y = 132u; bb[1].w = 24u; bb[1].h = 24u; bb[1].score = 340u; bb[1].cls = 5u;
-    bb[2].x = 300u; bb[2].y = 100u; bb[2].w = 24u; bb[2].h = 24u; bb[2].score = 520u; bb[2].cls = 9u;
-    bb[3].x = 310u; bb[3].y = 132u; bb[3].w = 24u; bb[3].h = 24u; bb[3].score = 480u; bb[3].cls = 5u;
+    bb[0].x = 104u; bb[0].y = 100u; bb[0].w = 22u; bb[0].h = 22u; bb[0].score = 430u; bb[0].cls = 3u;
+    bb[1].x = 112u; bb[1].y = 132u; bb[1].w = 24u; bb[1].h = 24u; bb[1].score = 340u; bb[1].cls = 7u;
+    bb[2].x = 300u; bb[2].y = 100u; bb[2].w = 24u; bb[2].h = 24u; bb[2].score = 520u; bb[2].cls = 3u;
+    bb[3].x = 310u; bb[3].y = 132u; bb[3].w = 24u; bb[3].h = 24u; bb[3].score = 480u; bb[3].cls = 7u;
     np2k_h2_boxes_arg(bb, 4u, h2_va);
     CHECK(live->up_miss_active == 1u && live->up73.up_id_welds >= 1u &&
           fc[0x2730u] == 0u && (live->up73.up_diag_pack & 0xFFu) == 1u &&
@@ -8880,8 +9184,8 @@ static void test_rel0473_a7r6_clean_tree(void)
     z8p_test_cv += 1050000ull;
     np2k_init_h2_frame(0x711u, 0u, 0u);
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 106u; bb[0].y = 132u; bb[0].w = 28u; bb[0].h = 28u; bb[0].score = 350u; bb[0].cls = 5u;
-    bb[1].x = 108u; bb[1].y = 164u; bb[1].w = 24u; bb[1].h = 24u; bb[1].score = 310u; bb[1].cls = 7u;
+    bb[0].x = 106u; bb[0].y = 132u; bb[0].w = 28u; bb[0].h = 28u; bb[0].score = 350u; bb[0].cls = 7u;
+    bb[1].x = 108u; bb[1].y = 164u; bb[1].w = 24u; bb[1].h = 24u; bb[1].score = 310u; bb[1].cls = 8u;
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->up73.up_tree_ext_hits >= 1u &&
           live->upin.up_inject_odd60 >= 1u &&
@@ -8912,7 +9216,7 @@ static void test_rel0473_a7r6_clean_tree(void)
           np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u,
           "0473 T2c cold-start lone eye rejected tot=%u", live->upin.up_inject_total);
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 190u; bb[0].y = 92u; bb[0].w = 14u; bb[0].h = 14u; bb[0].score = 260u; bb[0].cls = 9u;
+    bb[0].x = 190u; bb[0].y = 92u; bb[0].w = 14u; bb[0].h = 14u; bb[0].score = 260u; bb[0].cls = 3u;
     for (uint32_t f = 0u; f < 3u; f++) {
         z8p_test_cv += 1050000ull;
         np2k_init_h2_frame(0x713u, 1u, 0u);
@@ -8922,25 +9226,63 @@ static void test_rel0473_a7r6_clean_tree(void)
           np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u,
           "0473 T2c cold-start lone head rejected tot=%u", live->upin.up_inject_total);
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 106u; bb[0].y = 132u; bb[0].w = 28u; bb[0].h = 28u; bb[0].score = 250u; bb[0].cls = 5u;
-    bb[1].x = 108u; bb[1].y = 164u; bb[1].w = 24u; bb[1].h = 24u; bb[1].score = 250u; bb[1].cls = 7u;
-    bb[2].x = 104u; bb[2].y = 124u; bb[2].w = 8u;  bb[2].h = 8u;  bb[2].score = 250u; bb[2].cls = 3u;
+    bb[0].x = 106u; bb[0].y = 132u; bb[0].w = 28u; bb[0].h = 28u; bb[0].score = 250u; bb[0].cls = 7u;
+    bb[1].x = 108u; bb[1].y = 164u; bb[1].w = 24u; bb[1].h = 24u; bb[1].score = 250u; bb[1].cls = 8u;
+    bb[2].x = 104u; bb[2].y = 124u; bb[2].w = 8u;  bb[2].h = 8u;  bb[2].score = 250u; bb[2].cls = 2u;
     z8p_test_cv += 1050000ull;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 3u, h2_va);
     CHECK(live->upin.up_inject_total == 0u &&
           np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u,
           "0473 T2c cold-start limb-only rejected tot=%u", live->upin.up_inject_total);
+    /* 05.29 anti-FP: real-Z8 empty-scene peaks (263 / 444) never inject. */
+    for (uint32_t s = 0u; s < 2u; s++) {
+        uint32_t noise = (s == 0u) ? 263u : 444u;
+        memset(bb, 0, sizeof(bb));
+        bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 32u; bb[0].h = 32u; bb[0].score = (uint16_t)noise; bb[0].cls = 3u;
+        bb[1].x = 205u; bb[1].y = 98u;  bb[1].w = 8u;  bb[1].h = 8u;  bb[1].score = (uint16_t)noise; bb[1].cls = 0u;
+        for (uint32_t f = 0u; f < 3u; f++) {
+            z8p_test_cv += 1050000ull;
+            np2k_init_h2_frame(0x713u, 1u, 0u);
+            np2k_h2_boxes_arg(bb, 2u, h2_va);
+        }
+        CHECK(live->upin.up_inject_total == 0u &&
+              np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u,
+              "0529 empty-scene noise %u rejected tot=%u", noise,
+              live->upin.up_inject_total);
+    }
+    /* 05.29: a real cold-start human needs 2 consecutive frames. */
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 32u; bb[0].h = 32u; bb[0].score = 410u; bb[0].cls = 9u;
-    bb[1].x = 205u; bb[1].y = 102u; bb[1].w = 8u;  bb[1].h = 8u;  bb[1].score = 350u; bb[1].cls = 2u;
+    bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 32u; bb[0].h = 32u; bb[0].score = 400u; bb[0].cls = 3u;
+    bb[1].x = 205u; bb[1].y = 98u;  bb[1].w = 8u;  bb[1].h = 8u;  bb[1].score = 520u; bb[1].cls = 0u;
     z8p_test_cv += 1050000ull;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 2u, h2_va);
-    CHECK(live->upin.up_inject_total == 1u &&
+    CHECK(live->upin.up_inject_total == 0u && live->up_cold_streak == 1u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u,
+          "0529 cold frame1 held tot=%u", live->upin.up_inject_total);
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(live->upin.up_inject_total == 1u && live->up_native_seen_cv == 0ull &&
           np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u,
-          "0473 T2c cold-start genuine multi-part accepted tot=%u",
+          "0529 cold frame2 injects, still cold tot=%u",
           live->upin.up_inject_total);
+    /* 05.29: Tier 2 (head + nose, no eye) never writes Buckets 4/5. */
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 300u; bb[0].y = 150u; bb[0].w = 32u; bb[0].h = 32u; bb[0].score = 520u; bb[0].cls = 3u;
+    bb[1].x = 305u; bb[1].y = 152u; bb[1].w = 8u;  bb[1].h = 8u;  bb[1].score = 400u; bb[1].cls = 1u;
+    for (uint32_t f = 0u; f < 2u; f++) {
+        z8p_test_cv += 1050000ull;
+        np2k_init_h2_frame(0x713u, 1u, 0u);
+        np2k_h2_boxes_arg(bb, 2u, h2_va);
+    }
+    CHECK(live->upin.up_inject_total == 2u &&
+          live->up_native_seen_cv == 0ull &&
+          np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x140u) == 0u &&
+          np2k_get32(bkt + 5u * 0x148u + 0x140u) == 0u,
+          "0529 Tier 2 is head-only tot=%u", live->upin.up_inject_total);
 
     /* T3 setup: tree-peek tracking implies an active fresh locked person. */
     z8p_np2k_reset(c);
@@ -8952,8 +9294,9 @@ static void test_rel0473_a7r6_clean_tree(void)
     live->up_lock_x = 190u;
     live->up_lock_y = 92u;
     live->up_lock_cv = z8p_test_cv;
+    live->up_native_seen_cv = z8p_test_cv;   /* 05.29: warm, not cold */
     memset(bb, 0, sizeof(bb));
-    bb[0].x = 190u; bb[0].y = 92u; bb[0].w = 14u; bb[0].h = 14u; bb[0].score = 365u; bb[0].cls = 9u;
+    bb[0].x = 190u; bb[0].y = 92u; bb[0].w = 14u; bb[0].h = 14u; bb[0].score = 365u; bb[0].cls = 3u;
     /* Frame 1: single lone head -> MUST reject (anti-flicker)! */
     z8p_test_cv += 1050000ull;
     np2k_init_h2_frame(0x713u, 1u, 0u);
@@ -8989,7 +9332,7 @@ static void test_rel0473_a7r6_clean_tree(void)
         put32le(bkt + 0u * 0x148u + 0x08u, 120u);
         put32le(bkt + 0u * 0x148u + 0x140u, 1u);
         memset(bb, 0, sizeof(bb));
-        bb[0].x = (uint16_t)px; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u; bb[0].score = 520u; bb[0].cls = 9u;
+        bb[0].x = (uint16_t)px; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u; bb[0].score = 520u; bb[0].cls = 3u;
         bb[1].x = (uint16_t)px; bb[1].y = 96u;  bb[1].w = 8u;  bb[1].h = 8u;  bb[1].score = 480u; bb[1].cls = 0u;
         np2k_h2_boxes_arg(bb, 2u, h2_va);
     }
@@ -9015,7 +9358,7 @@ static void test_rel0473_a7r6_clean_tree(void)
 
 /* ------------------------------------------------------------------ */
 /* 04.77.00 H20-Fast-Lock: Hook #13 Stage-2 bypass, H1 IPU-700 parallel,   */
-/* UPIN promotion/BKT-B2+B4/Tier 1b+2b, FUS1 P3 rescue, SP74/PD74.     */
+/* UPIN promotion/DSH B2+B4/Tier 1b+2b, FUS1 P3 rescue, SP74/PD74.     */
 /* ------------------------------------------------------------------ */
 static void test_rel0477_h20_fast_lock(void)
 {
@@ -9229,7 +9572,7 @@ static void test_rel0477_h20_fast_lock(void)
         CHECK(live->native_case1_cv == 0ull, "0477 H13 native miss clears cv");
     }
 
-    /* ---- C. UPIN Stage-2-skipped eye promotion (BKT-B2 + Hook #13) -- */
+    /* ---- C. UPIN Stage-2-skipped eye promotion (DSH B2 + Hook #13) -- */
     z8p_np2k_reset(c);
     c->np2k_dual.mode_2c94 = 2u;
     c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
@@ -9245,7 +9588,7 @@ static void test_rel0477_h20_fast_lock(void)
     for (k = 0u; k < 0xD0u; k++) a[0x2000u + k] = (uint8_t)(0xA0u + k);
     memset(bb, 0, sizeof(bb));
     bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u;
-    bb[0].score = 520u; bb[0].cls = 9u;
+    bb[0].score = 520u; bb[0].cls = 3u;
     bb[1].x = 200u; bb[1].y = 100u; bb[1].w = 8u;  bb[1].h = 8u;
     bb[1].score = 380u; bb[1].cls = 0u;
     /* Stage 2 in flight (done4 == 0 && up_s2_skipped_flag == 0): State 0
@@ -9326,7 +9669,7 @@ static void test_rel0477_h20_fast_lock(void)
               live->upin.up_inject_total);
     }
 
-    /* BKT-B2 mismatch: never write Buckets 4/5. */
+    /* DSH B2 mismatch: never write Buckets 4/5. */
     z8p_np2k_reset(c);
     c->np2k_dual.mode_2c94 = 2u;
     c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
@@ -9341,7 +9684,7 @@ static void test_rel0477_h20_fast_lock(void)
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->sp74_bkt_mismatch >= 1u &&
           np2k_get32(bkt + 4u * 0x148u + 0x140u) == 0u,
-          "0477 BKT-B2 mismatch blocks e4 mismatch=%u",
+          "0477 DSH B2 mismatch blocks e4 mismatch=%u",
           live->sp74_bkt_mismatch);
 
     /* ---- C3. 04.77 UPIN guards + border/anatomical filters ---------- */
@@ -9399,7 +9742,7 @@ static void test_rel0477_h20_fast_lock(void)
     bb[0].x = 165u; bb[0].y = 235u; bb[0].w = 10u; bb[0].h = 10u;
     bb[0].score = 306u; bb[0].cls = 0u;
     bb[1].x = 152u; bb[1].y = 244u; bb[1].w = 14u; bb[1].h = 14u;
-    bb[1].score = 284u; bb[1].cls = 5u;
+    bb[1].score = 284u; bb[1].cls = 7u;
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->upin.up_inject_total == 0u &&
           np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u &&
@@ -9418,7 +9761,12 @@ static void test_rel0477_h20_fast_lock(void)
     bb[0].x = 3u; bb[0].y = 128u; bb[0].w = 12u; bb[0].h = 12u;
     bb[0].score = 520u; bb[0].cls = 0u;
     bb[1].x = 5u; bb[1].y = 130u; bb[1].w = 24u; bb[1].h = 24u;
-    bb[1].score = 450u; bb[1].cls = 9u;
+    bb[1].score = 450u; bb[1].cls = 3u;
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(live->upin.up_inject_total == 0u,
+          "0529 UPIN cold edge subject waits for frame 2");
+    z8p_test_cv += 1050000ull;
+    np2k_init_h2_frame(0x713u, 1u, 1u);
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->upin.up_inject_total >= 1u &&
           np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u,
@@ -9426,7 +9774,7 @@ static void test_rel0477_h20_fast_lock(void)
           live->upin.up_inject_total,
           np2k_get32(bkt + 2u * 0x148u + 0x140u));
 
-    /* Anatomical Tier-1 rule: shoulder elbow (cls 5..8) level/above the eye
+    /* Anatomical Tier-1 rule: neck/shoulder (cls 4/7) level/above the eye
      * must NOT corroborate; strictly below (ey_y + 10) corroborates. */
     z8p_np2k_reset(c);
     c->np2k_dual.mode_2c94 = 2u;
@@ -9438,7 +9786,9 @@ static void test_rel0477_h20_fast_lock(void)
     bb[0].x = 150u; bb[0].y = 100u; bb[0].w = 9u; bb[0].h = 9u;
     bb[0].score = 350u; bb[0].cls = 0u;
     bb[1].x = 152u; bb[1].y = 104u; bb[1].w = 20u; bb[1].h = 20u;
-    bb[1].score = 300u; bb[1].cls = 5u;
+    bb[1].score = 300u; bb[1].cls = 7u;
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->up_native_seen_cv = z8p_test_cv; /* warm: test anatomy, not cold */
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->upin.up_inject_total == 0u &&
           np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u,
@@ -9452,6 +9802,8 @@ static void test_rel0477_h20_fast_lock(void)
     z8p_test_cv += 1050000ull;
     np2k_init_h2_frame(0x713u, 1u, 1u);
     bb[1].y = 140u;
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->up_native_seen_cv = z8p_test_cv;
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->upin.up_inject_total >= 1u &&
           np2k_get32(bkt + 4u * 0x148u + 0x140u) == 1u,
@@ -9459,7 +9811,7 @@ static void test_rel0477_h20_fast_lock(void)
           live->upin.up_inject_total,
           np2k_get32(bkt + 4u * 0x148u + 0x140u));
 
-    /* Tier 1: eye + elbow (cls 7) corroborates, and 2 frames build the
+    /* Tier 1: eye + shoulder (cls 7) corroborates, and 2 frames build the
      * steady corroborated-eye lock consumed by Hook #13. */
     z8p_np2k_reset(c);
     c->np2k_dual.mode_2c94 = 2u;
@@ -9471,19 +9823,21 @@ static void test_rel0477_h20_fast_lock(void)
     bb[1].x = 124u; bb[1].y = 140u; bb[1].w = 24u; bb[1].h = 24u;
     bb[1].score = 330u; bb[1].cls = 7u;
     z8p_test_cv += 1050000ull;
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->up_native_seen_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->up_eye_streak == 1u &&
           np2k_get32(bkt + 4u * 0x148u + 0x140u) == 1u &&
           (live->upin.up_tier_pack & 0xFFu) >= 1u,
-          "0474 UPIN eye+elbow Tier1 streak=%u e4=%u",
+          "0474 UPIN eye+shoulder Tier1 streak=%u e4=%u",
           live->up_eye_streak,
           np2k_get32(bkt + 4u * 0x148u + 0x140u));
     z8p_test_cv += 1050000ull;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->up_eye_streak == 2u && live->up_eye_cv == z8p_test_cv,
-          "0474 UPIN eye+elbow Tier1 streak2=%u", live->up_eye_streak);
+          "0474 UPIN eye+shoulder Tier1 streak2=%u", live->up_eye_streak);
     /* Integrated Hook #13 04.79: the just-updated corroborated eye lock +
      * medium face still keeps native Stage 2 (never skips). */
     put32le(bkt + 0x140u, 1u);
@@ -9527,32 +9881,35 @@ static void test_rel0477_h20_fast_lock(void)
           live->up_s2_skipped_flag == 0u,
           "0479 NATIVE_LOCK streak2=%u never skips H13", live->up_eye_streak);
 
-    /* Tier 1b: a single tree-peek eye needs 2 consecutive frames (<=32 px). */
+    /* Tier 1b: a single tree-peek eye needs >= 360 AND a fresh lock <= 40 px. */
     z8p_np2k_reset(c);
     c->np2k_dual.mode_2c94 = 2u;
     c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
     live = z8p_np2k_live();
     memset(bb, 0, sizeof(bb));
     bb[0].x = 250u; bb[0].y = 120u; bb[0].w = 9u; bb[0].h = 9u;
-    bb[0].score = 310u; bb[0].cls = 0u;
+    bb[0].score = 400u; bb[0].cls = 0u;
     z8p_test_cv += 1050000ull;
     live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->up_native_seen_cv = z8p_test_cv;
     live->up_lock_valid = 1u; live->up_lock_x = 60u; live->up_lock_y = 60u;
     live->up_lock_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 1u, h2_va);
     CHECK(np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u &&
-          live->up_lone_eye_streak == 1u,
-          "0474 UPIN Tier1b frame1 rejected streak=%u",
+          live->up_lone_eye_streak == 0u,
+          "0474 UPIN Tier1b far from lock rejected streak=%u",
           live->up_lone_eye_streak);
     z8p_test_cv += 1050000ull;
     bb[0].x = 252u;
+    live->up_lock_x = 250u; live->up_lock_y = 120u;
+    live->up_lock_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 1u, h2_va);
     CHECK(np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
           np2k_get32(bkt + 0u * 0x148u + 0x140u) == 1u &&
           live->up73.up_tree_ext_hits >= 1u && live->up_eye_streak == 0u,
-          "0474 UPIN Tier1b frame2 accepted ext=%u e2=%u",
+          "0474 UPIN Tier1b near-lock accepted ext=%u e2=%u",
           live->up73.up_tree_ext_hits,
           np2k_get32(bkt + 2u * 0x148u + 0x140u));
 
@@ -9563,11 +9920,12 @@ static void test_rel0477_h20_fast_lock(void)
     live = z8p_np2k_live();
     memset(bb, 0, sizeof(bb));
     bb[0].x = 150u; bb[0].y = 120u; bb[0].w = 12u; bb[0].h = 10u;
-    bb[0].score = 280u; bb[0].cls = 2u;
+    bb[0].score = 330u; bb[0].cls = 1u;
     bb[1].x = 150u; bb[1].y = 150u; bb[1].w = 24u; bb[1].h = 24u;
-    bb[1].score = 260u; bb[1].cls = 5u;
+    bb[1].score = 260u; bb[1].cls = 7u;
     z8p_test_cv += 1050000ull;
     live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->up_native_seen_cv = z8p_test_cv;
     live->up_lock_valid = 1u; live->up_lock_x = 150u; live->up_lock_y = 120u;
     live->up_lock_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
@@ -9579,17 +9937,21 @@ static void test_rel0477_h20_fast_lock(void)
           np2k_get32(bkt + 2u * 0x148u + 0x140u),
           (live->upin.up_tier_pack >> 8) & 0xFFu);
 
-    /* BODY-B4: Nikon missed Body behind the tree -> append Bucket 1. */
+    /* DSH B4: Nikon missed Body behind the tree -> append Bucket 1. */
     z8p_np2k_reset(c);
     c->np2k_dual.mode_2c94 = 2u;
     c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
     live = z8p_np2k_live();
     memset(bb, 0, sizeof(bb));
     bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u;
-    bb[0].score = 340u; bb[0].cls = 5u;
+    bb[0].score = 340u; bb[0].cls = 7u;
     bb[1].x = 208u; bb[1].y = 100u; bb[1].w = 24u; bb[1].h = 24u;
-    bb[1].score = 335u; bb[1].cls = 6u;
+    bb[1].score = 345u; bb[1].cls = 7u; /* Tier 3a: both >= 340 */
     z8p_test_cv += 1050000ull;
+    /* Tier 3a is lock-gated even in State 0. */
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->up_lock_valid = 1u; live->up_lock_x = 204u; live->up_lock_y = 100u;
+    live->up_lock_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     put32le(bkt + 0x00u, 1020u);        /* welded candidate at (204,100)*5 */
     put32le(bkt + 0x04u, 500u);
@@ -9600,7 +9962,7 @@ static void test_rel0477_h20_fast_lock(void)
     CHECK(np2k_get32(bkt + 1u * 0x148u + 0x140u) == 1u &&
           np2k_get16(bkt + 1u * 0x148u + 0x144u) == 500u &&
           np2k_get32(bkt + 4u * 0x148u + 0x140u) == 0u,
-          "0474 BODY-B4 body append cnt1=%u",
+          "0474 DSH B4 body append cnt1=%u",
           np2k_get32(bkt + 1u * 0x148u + 0x140u));
 
     /* ---- C2. UPIN medium-distance SP74-like rescue (ELF3 240 floor) -- */
@@ -9610,12 +9972,21 @@ static void test_rel0477_h20_fast_lock(void)
     live = z8p_np2k_live();
     memset(bb, 0, sizeof(bb));
     bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u;
-    bb[0].score = 250u; bb[0].cls = 9u;   /* medium head_box */
+    bb[0].score = 250u; bb[0].cls = 3u;   /* medium head_box */
     bb[1].x = 200u; bb[1].y = 100u; bb[1].w = 10u; bb[1].h = 8u;
-    bb[1].score = 230u; bb[1].cls = 2u;   /* nose cue */
+    bb[1].score = 230u; bb[1].cls = 1u;   /* nose cue */
     z8p_test_cv += 1050000ull;
     live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->up_native_seen_cv = z8p_test_cv;
     live->up_lock_valid = 1u; live->up_lock_x = 200u; live->up_lock_y = 100u;
+    live->up_lock_cv = z8p_test_cv;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(live->upin.up_inject_total == 0u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u,
+          "0529 UPIN low head 250+nose 230 rejected");
+    bb[0].score = 350u; bb[1].score = 280u;
+    z8p_test_cv += 1050000ull;
     live->up_lock_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 2u, h2_va);
@@ -9623,7 +9994,7 @@ static void test_rel0477_h20_fast_lock(void)
           np2k_get32(bkt + 1u * 0x148u + 0x140u) == 1u &&
           np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
           ((live->upin.up_tier_pack >> 8) & 0xFFu) >= 1u,
-          "0477 UPIN medium T2 head 250+nose 230 e0=%u e1=%u e2=%u t2=%u",
+          "0477 UPIN medium T2 head 350+nose 280 e0=%u e1=%u e2=%u t2=%u",
           np2k_get32(bkt + 0u * 0x148u + 0x140u),
           np2k_get32(bkt + 1u * 0x148u + 0x140u),
           np2k_get32(bkt + 2u * 0x148u + 0x140u),
@@ -9635,14 +10006,23 @@ static void test_rel0477_h20_fast_lock(void)
     live = z8p_np2k_live();
     memset(bb, 0, sizeof(bb));
     bb[0].x = 150u; bb[0].y = 150u; bb[0].w = 24u; bb[0].h = 24u;
-    bb[0].score = 259u; bb[0].cls = 5u;   /* SP74-like left shoulder */
+    bb[0].score = 259u; bb[0].cls = 7u;   /* SP74-like left shoulder */
     bb[1].x = 210u; bb[1].y = 150u; bb[1].w = 24u; bb[1].h = 24u;
-    bb[1].score = 259u; bb[1].cls = 6u;   /* SP74-like right shoulder */
+    bb[1].score = 259u; bb[1].cls = 7u;   /* SP74-like right shoulder */
     bb[2].x = 180u; bb[2].y = 140u; bb[2].w = 8u;  bb[2].h = 8u;
-    bb[2].score = 225u; bb[2].cls = 3u;   /* ear anchor */
+    bb[2].score = 225u; bb[2].cls = 2u;   /* ear anchor */
     z8p_test_cv += 1050000ull;
     live->magic = Z8P_NP2K_LIVE_MAGIC;
+    live->up_native_seen_cv = z8p_test_cv;
     live->up_lock_valid = 1u; live->up_lock_x = 180u; live->up_lock_y = 140u;
+    live->up_lock_cv = z8p_test_cv;
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 3u, h2_va);
+    CHECK(live->upin.up_inject_total == 0u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u,
+          "0529 UPIN low shoulders 259/259 rejected");
+    bb[0].score = 320u; bb[1].score = 320u; bb[2].score = 270u;
+    z8p_test_cv += 1050000ull;
     live->up_lock_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 3u, h2_va);
@@ -9650,7 +10030,7 @@ static void test_rel0477_h20_fast_lock(void)
           np2k_get32(bkt + 1u * 0x148u + 0x140u) == 1u &&
           np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
           ((live->upin.up_tier_pack >> 16) & 0xFFu) >= 1u,
-          "0477 UPIN medium T3 shoulders 259/259+ear e0=%u e1=%u e2=%u t3=%u",
+          "0477 UPIN medium T3 shoulders 320/320+ear e0=%u e1=%u e2=%u t3=%u",
           np2k_get32(bkt + 0u * 0x148u + 0x140u),
           np2k_get32(bkt + 1u * 0x148u + 0x140u),
           np2k_get32(bkt + 2u * 0x148u + 0x140u),
@@ -9666,7 +10046,7 @@ static void test_rel0477_h20_fast_lock(void)
     bb[0].x = 233u; bb[0].y = 94u;  bb[0].w = 9u;  bb[0].h = 9u;
     bb[0].score = 443u; bb[0].cls = 0u;
     bb[1].x = 235u; bb[1].y = 100u; bb[1].w = 41u; bb[1].h = 37u;
-    bb[1].score = 518u; bb[1].cls = 9u;
+    bb[1].score = 518u; bb[1].cls = 3u;
     np2k_h2_boxes(bb, 2u);
     r = np2k_new_result(0x100000u, 2u, ++seq);
     rec = r + 0x10u;
@@ -9685,11 +10065,14 @@ static void test_rel0477_h20_fast_lock(void)
     np2k_part(rec, 0u, 0u, 0u, 0u, 0u, 0u, 1u);
     np2k_part(rec, 1u, 0u, 0u, 0u, 0u, 0u, 1u);
     np2k_part(rec, 3u, 4200u, 2800u, 60u, 60u, 800u, 0u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 && np2k_get16(rec + 0x78u) == 0u,
+          "0529 FUS1 eye outside P3 head ROI rejected");
+    np2k_part(rec, 3u, 4900u, 2200u, 60u, 60u, 800u, 0u);
     CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
           live->fuse.ppl_synth_p4 >= 1u &&
           np2k_get16(rec + 0x74u) == z8p_np2k_map_x(233u) &&
           np2k_get16(rec + 0x76u) == z8p_np2k_map_y(94u) &&
-          np2k_get16(rec + 0x60u) == 4200u &&
+          np2k_get16(rec + 0x60u) == 4900u &&
           np2k_get16(rec + 0x64u) == 60u,
           "0474 FUS1 P3-only synth P4=%u,%u P3=%u,%u",
           np2k_get16(rec + 0x74u), np2k_get16(rec + 0x76u),
@@ -9701,6 +10084,7 @@ static void test_rel0477_h20_fast_lock(void)
     c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
     live = z8p_np2k_live();
     z8p_test_cv += 1050000ull;
+    live->magic = Z8P_NP2K_LIVE_MAGIC; /* else first capture wipes saved_* */
     live->saved_ppl_has_tmpl = 1u;
     live->saved_ppl_valid = 1u;
     live->saved_ppl_cv = z8p_test_cv;
@@ -9717,9 +10101,9 @@ static void test_rel0477_h20_fast_lock(void)
      * P3 and P4 must all carry flag == 1 (inactive), never ghost coords. */
     memset(bb, 0, sizeof(bb));
     bb[0].x = 150u; bb[0].y = 150u; bb[0].w = 24u; bb[0].h = 24u;
-    bb[0].score = 259u; bb[0].cls = 5u;
+    bb[0].score = 259u; bb[0].cls = 7u;
     bb[1].x = 210u; bb[1].y = 150u; bb[1].w = 24u; bb[1].h = 24u;
-    bb[1].score = 259u; bb[1].cls = 6u;
+    bb[1].score = 259u; bb[1].cls = 7u;
     np2k_h2_boxes(bb, 2u);
     r = np2k_new_result(0x100000u, 0u, ++seq);
     rec = r + 0x10u;
@@ -9727,6 +10111,10 @@ static void test_rel0477_h20_fast_lock(void)
     put32le(rec + 0x14u, 6u);
     put32le(rec + 0x18u, 0u);
     put32le(rec + 0x1Cu, 800u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 && np2k_get32(rec + 0x14u) == 6u,
+          "0529 FUS1 Case2 low shoulders 259/259 rejected");
+    bb[0].score = 345u; bb[1].score = 345u;
+    np2k_h2_boxes(bb, 2u);
     CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
           np2k_get16(rec + 0x24u + 0x14u * 1u + 0x0Au) == 1u &&
           np2k_get16(rec + 0x24u + 0x14u * 3u + 0x0Au) == 1u &&
@@ -9738,14 +10126,13 @@ static void test_rel0477_h20_fast_lock(void)
           np2k_get16(rec + 0x24u + 0x14u * 3u + 0x0Au),
           np2k_get16(rec + 0x24u + 0x14u * 4u + 0x0Au));
 
-    /* mode == 0, tier == 2: P4 is freshly written at the exact pose eye,
-     * the old P1/P3 stay deactivated (mode 0 never mirrors P3), and the
-     * velocity lead stays 0. */
+    /* mode == 0, tier == 2: only the P0 head is armed.  No real eye, so P4
+     * is never written; P1/P3 stay deactivated and the lead stays 0. */
     memset(bb, 0, sizeof(bb));
     bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u;
-    bb[0].score = 250u; bb[0].cls = 9u;
+    bb[0].score = 350u; bb[0].cls = 3u;
     bb[1].x = 200u; bb[1].y = 100u; bb[1].w = 10u; bb[1].h = 8u;
-    bb[1].score = 230u; bb[1].cls = 2u;
+    bb[1].score = 280u; bb[1].cls = 1u;
     np2k_h2_boxes(bb, 2u);
     r = np2k_new_result(0x100000u, 0u, ++seq);
     rec = r + 0x10u;
@@ -9756,11 +10143,12 @@ static void test_rel0477_h20_fast_lock(void)
     CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
           np2k_get16(rec + 0x24u + 0x14u * 1u + 0x0Au) == 1u &&
           np2k_get16(rec + 0x24u + 0x14u * 3u + 0x0Au) == 1u &&
-          np2k_get16(rec + 0x74u + 0x0Au) == 0u &&
+          np2k_get16(rec + 0x74u + 0x0Au) == 1u &&
+          np2k_get16(rec + 0x24u + 0x0Au) == 0u &&
           live->skm.ppl_vel_lead == 0u &&
-          np2k_get16(rec + 0x74u) == z8p_np2k_map_x(200u) &&
-          np2k_get16(rec + 0x76u) == z8p_np2k_map_y(97u),
-          "0479 FUS1 Case2 mode0 T2 fresh P4=%u,%u P0=%u,%u P1/P3 flag=%u/%u",
+          np2k_get16(rec + 0x24u) == z8p_np2k_map_x(200u) &&
+          np2k_get16(rec + 0x26u) == z8p_np2k_map_y(100u),
+          "0479 FUS1 Case2 mode0 T2 P4=%u,%u P0=%u,%u P1/P3 flag=%u/%u",
           np2k_get16(rec + 0x74u), np2k_get16(rec + 0x76u),
           np2k_get16(rec + 0x24u), np2k_get16(rec + 0x26u),
           np2k_get16(rec + 0x24u + 0x14u * 1u + 0x0Au),
@@ -9780,7 +10168,7 @@ static void test_rel0477_h20_fast_lock(void)
         bb[0].x = 233u; bb[0].y = 94u; bb[0].w = 9u; bb[0].h = 9u;
         bb[0].score = 443u; bb[0].cls = 0u;
         bb[1].x = 235u; bb[1].y = 100u; bb[1].w = 41u; bb[1].h = 37u;
-        bb[1].score = 518u; bb[1].cls = 9u;
+        bb[1].score = 518u; bb[1].cls = 3u;
         np2k_h2_boxes(bb, 2u);
         r = np2k_new_result(0x100000u, 2u, ++seq);
         rec = r + 0x10u;
@@ -9900,7 +10288,7 @@ static void test_rel0477_h20_fast_lock(void)
         bb[0].x = 165u; bb[0].y = 235u; bb[0].w = 10u; bb[0].h = 10u;
         bb[0].score = 306u; bb[0].cls = 0u;
         bb[1].x = 152u; bb[1].y = 244u; bb[1].w = 14u; bb[1].h = 14u;
-        bb[1].score = 284u; bb[1].cls = 5u;
+        bb[1].score = 284u; bb[1].cls = 7u;
         np2k_h2_boxes(bb, 2u);
         r = np2k_new_result(0x100000u, 2u, ++seq);
         rec = r + 0x10u;
@@ -9919,6 +10307,7 @@ static void test_rel0477_h20_fast_lock(void)
         c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
         live = z8p_np2k_live();
         z8p_test_cv += 1050000ull;
+        live->magic = Z8P_NP2K_LIVE_MAGIC;
         live->saved_ppl_has_tmpl = 1u;
         live->saved_ppl_valid = 1u;
         live->saved_ppl_cv = z8p_test_cv;
@@ -9931,7 +10320,7 @@ static void test_rel0477_h20_fast_lock(void)
         bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 9u; bb[0].h = 9u;
         bb[0].score = 400u; bb[0].cls = 0u;
         bb[1].x = 202u; bb[1].y = 104u; bb[1].w = 20u; bb[1].h = 20u;
-        bb[1].score = 300u; bb[1].cls = 5u;
+        bb[1].score = 300u; bb[1].cls = 7u;
         np2k_h2_boxes(bb, 2u);
         r = np2k_new_result(0x100000u, 0u, ++seq);
         put32le(r + 0x10u + 0x10u, 7u);
@@ -9958,7 +10347,7 @@ static void test_rel0477_h20_fast_lock(void)
     z8p_test_cv += 1050000ull;
     memset(bb, 0, sizeof(bb));
     bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 9u; bb[0].h = 9u;
-    bb[0].score = 380u; bb[0].cls = 1u;
+    bb[0].score = 380u; bb[0].cls = 0u;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_put64(a + 0xA00u + 0x18u, NP2K_ARENA_VA_T + 0x2000ull);
     for (k = 0u; k < 0xD0u; k++) a[0x2000u + k] = (uint8_t)(k ^ 0x5Au);
@@ -10054,7 +10443,7 @@ static void test_rel0477_h20_fast_lock(void)
     z8p_test_cv += 1050000ull;
     memset(bb, 0, sizeof(bb));
     bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 10u; bb[0].h = 10u;
-    bb[0].score = 380u; bb[0].cls = 1u;
+    bb[0].score = 380u; bb[0].cls = 0u;
     memset(g_np2k_block, 0, sizeof(g_np2k_block));
     /* desc = block + 0x40 -> block_va = desc - 0x40 = NP2K_BLOCK_VA_T. */
     np2k_put64(g_np2k_ctx + Z8P_NP2K_OUT_1F_OFF, NP2K_BLOCK_VA_T + 0x40ull);
@@ -10157,7 +10546,8 @@ static void test_rel0477_h20_fast_lock(void)
                   np2k_get32(l2ddr + t9o + 0x1Cu),
                   np2k_get32(l2ddr + t9o + 0x18u));
 
-            /* mode_2c94 == 5 (Bird): normal adaptive Gear 1/2 resumes. */
+            /* mode_2c94 == 5 (Bird): Rev11 keeps stock Gear 0 even after
+             * dwell/cooldown (no L2AF window shrinking). */
             c->np2k_dual.mode_2c94 = 5u;
             put32le(l2ddr + d2o + 0x44u, 1u);
             put32le(l2ddr + cfo + 0x18u, 0u);
@@ -10168,21 +10558,35 @@ static void test_rel0477_h20_fast_lock(void)
             (void)z8p_l2_adapt_poll_at(c, 1430u);
             CHECK(c->l2.adapt_cur_gear == 0u,
                   "R0477 L2 mode5 600ms cooldown holds Gear0");
-            CHECK(z8p_l2_adapt_poll_at(c, 1650u) == 1 &&
+            CHECK(z8p_l2_adapt_poll_at(c, 1650u) == 0 &&
+                  c->l2.adapt_cur_gear == 0u &&
+                  np2k_get32(l2ddr + t9o + 0x18u) == 4992u &&
+                  np2k_get32(l2ddr + t9o + 0x1Cu) == 96u &&
+                  np2k_get32(l2ddr + t9o + 0x20u) == 104u,
+                  "R0477 L2 mode5 keeps stock Gear0 after dwell x=%u thr=%u",
+                  np2k_get32(l2ddr + t9o + 0x1Cu),
+                  np2k_get32(l2ddr + t9o + 0x18u));
+            /* mode_2c94 == 3 (Animal): active adaptive Gear 1/2 remains. */
+            c->np2k_dual.mode_2c94 = 3u;
+            z8p_l2_ff_publish(c, 100u, 30u, 40u, 1600u);
+            (void)z8p_l2_adapt_poll_at(c, 1675u);
+            CHECK(c->l2.adapt_cur_gear == 0u,
+                  "R0477 L2 mode3 holds Gear0 before dwell");
+            CHECK(z8p_l2_adapt_poll_at(c, 2000u) == 1 &&
                   c->l2.adapt_cur_gear == 1u &&
                   np2k_get32(l2ddr + t9o + 0x18u) == 3744u &&
                   np2k_get32(l2ddr + t9o + 0x1Cu) == 72u,
-                  "R0477 L2 mode5 resumes Gear1 gear=%u",
+                  "R0477 L2 mode3 resumes Gear1 gear=%u",
                   c->l2.adapt_cur_gear);
-            z8p_l2_ff_publish(c, 100u, 30u, 40u, 1700u);
-            (void)z8p_l2_adapt_poll_at(c, 1750u);
-            z8p_l2_ff_publish(c, 100u, 30u, 40u, 2000u);
-            CHECK(z8p_l2_adapt_poll_at(c, 2250u) == 1 &&
+            z8p_l2_ff_publish(c, 100u, 30u, 40u, 2050u);
+            (void)z8p_l2_adapt_poll_at(c, 2100u);
+            z8p_l2_ff_publish(c, 100u, 30u, 40u, 2500u);
+            CHECK(z8p_l2_adapt_poll_at(c, 2650u) == 1 &&
                   c->l2.adapt_cur_gear == 2u &&
                   np2k_get32(l2ddr + t9o + 0x18u) == 2912u &&
                   np2k_get32(l2ddr + t9o + 0x1Cu) == 56u &&
                   np2k_get32(l2ddr + t9o + 0x20u) == 104u,
-                  "R0477 L2 mode5 resumes Gear2 gear=%u",
+                  "R0477 L2 mode3 resumes Gear2 gear=%u",
                   c->l2.adapt_cur_gear);
             free(l2ddr);
         }
@@ -10190,8 +10594,8 @@ static void test_rel0477_h20_fast_lock(void)
 
     printf("R0477 h20-fast-lock PASS H13 calm-skip/half-press-native-Stage2, "
            "H1 IPU760-stock/full-60Hz-parallel, UPIN d0_0+IPU760 guards/border-filter/"
-           "anatomical-eye/Tier1b-2b/BKT-B2-B4, FUS1 active-guard/65ms/non-People/"
-           "ghost-kill, L2 People-Gear0/mode5-Gear1-2, SP74/PD74/CRC\n");
+           "anatomical-eye/Tier1b-2b/DSH-B2-B4, FUS1 active-guard/65ms/non-People/"
+           "ghost-kill, L2 People-Gear0/mode3-Gear1-2, SP74/PD74/CRC\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -10358,7 +10762,7 @@ static void test_rel0477_h20_fixes(void)
     bb[0].x = 233u; bb[0].y = 94u; bb[0].w = 9u; bb[0].h = 9u;
     bb[0].score = 443u; bb[0].cls = 0u;
     bb[1].x = 235u; bb[1].y = 100u; bb[1].w = 41u; bb[1].h = 37u;
-    bb[1].score = 518u; bb[1].cls = 9u;
+    bb[1].score = 518u; bb[1].cls = 3u;
     np2k_h2_boxes(bb, 2u);
     r = np2k_new_result(0x100000u, 2u, ++seq);
     rec = r + 0x10u;
@@ -10520,7 +10924,7 @@ static void test_rel0477_h20_fixes(void)
               "0478 H7 People stock pass-through hold=%u pos=%d",
               live->skm.h7_depth_hold, live->depth_pos);
 
-        /* Non-People (Bird mode 5 / uninitialised 0): depth memory active. */
+        /* Non-People (Bird mode 5): depth memory active (Rev11 restored). */
         c->np2k_dual.mode_2c94 = 5u;
         live->hz60.shoot_mode_last = 0x200u;
         memset(&c->r19.vote, 0, sizeof(c->r19.vote));
@@ -10535,6 +10939,23 @@ static void test_rel0477_h20_fixes(void)
                                 (uint64_t)(uintptr_t)h7_sp) >= 2 &&
               live->skm.h7_depth_hold == 1u,
               "0478 H7 Bird mode5 depth hold baseline=%u",
+              live->skm.h7_depth_hold);
+
+        /* Animal mode 4: depth memory active. */
+        c->np2k_dual.mode_2c94 = 4u;
+        live->hz60.shoot_mode_last = 0x200u;
+        memset(&c->r19.vote, 0, sizeof(c->r19.vote));
+        live->depth_conf = 3u;
+        live->depth_pos = 10000;
+        live->depth_cls = 1u;
+        live->depth_cv = z8p_test_cv;
+        live->depth_miss = 0u;
+        live->skm.h7_depth_hold = 0u;
+        CHECK(z8p_r19_grid_vote(4u, h7_buf, 1,
+                                (uint64_t)(uintptr_t)h7_ctx,
+                                (uint64_t)(uintptr_t)h7_sp) >= 2 &&
+              live->skm.h7_depth_hold == 1u,
+              "0478 H7 Animal mode4 depth hold baseline=%u",
               live->skm.h7_depth_hold);
     }
 
@@ -10586,16 +11007,25 @@ static void test_rel0477_h20_fixes(void)
               c->r16.rev_count == 0u && c->r16.rev_same_streak == 0u,
               "0478 H9 People reversal 1.0x regardless of shoot_mode");
 
-        /* Bird H20 stays on the proven brake path. */
+        /* Bird mode 5 also returns 1.0x untouched (Rev9). */
         c->np2k_dual.mode_2c94 = 5u;
         live->hz60.shoot_mode_last = 0x20Du;
         c->r16.rev_count = 0u;
         c->r16.rev_same_streak = 0u;
         test_host_rev_call(3u, 2000, 3000u, 1000, 1234, &ot, &ov, &oo);
         test_host_rev_call(3u, 0, 3010u, 1000, 1234, &ot, &ov, &oo);
+        CHECK(ot == 0 && ov == 1234 && oo == 3u &&
+              c->r16.rev_count == 0u,
+              "0477 H9 Bird mode5 reversal 1.0x untouched op=%u", oo);
+        /* Animal mode 4 stays on the proven brake path. */
+        c->np2k_dual.mode_2c94 = 4u;
+        c->r16.rev_count = 0u;
+        c->r16.rev_same_streak = 0u;
+        test_host_rev_call(3u, 2000, 3000u, 1000, 1234, &ot, &ov, &oo);
+        test_host_rev_call(3u, 0, 3010u, 1000, 1234, &ot, &ov, &oo);
         CHECK(ot == 500 && ov == 0 && oo == 4u &&
               c->r16.rev_count == 1u,
-              "0477 H9 Bird H20 reversal still brakes");
+              "0477 H9 Animal mode4 reversal still brakes");
     }
 
     printf("R0477 h20-fast-lock fixes PASS (updated 04.78) "
@@ -10646,9 +11076,8 @@ static void test_rel0478_people_clean_af(void)
     c->r16.static_af_sign = 0;
     c->r16.static_af_ms = 0u;
     rc = z8p_static_af_decide(0x3200u, 100, 1024u, 100u);
-    CHECK(rc == Z8P_STATIC_AF_PASS && c->r16.static_af_sign == 1 &&
-          c->r16.static_af_ms == 100u,
-          "0478 H4 Bird mode5 active rc=%d sign=%d", rc,
+    CHECK(rc == Z8P_STATIC_AF_STOCK && c->r16.static_af_sign == 0,
+          "0478 H4 Bird mode5 STOCK rc=%d sign=%d", rc,
           (int)c->r16.static_af_sign);
     c->np2k_dual.mode_2c94 = 0u;
     c->r16.static_af_sign = 0;
@@ -10835,7 +11264,7 @@ static void test_rel0478_people_clean_af(void)
     bb[0].x = 233u; bb[0].y = 94u; bb[0].w = 9u; bb[0].h = 9u;
     bb[0].score = 443u; bb[0].cls = 0u;
     bb[1].x = 235u; bb[1].y = 100u; bb[1].w = 41u; bb[1].h = 37u;
-    bb[1].score = 518u; bb[1].cls = 9u;
+    bb[1].score = 518u; bb[1].cls = 3u;
     np2k_h2_boxes(bb, 2u);
     r = np2k_new_result(0x100000u, 2u, ++seq);
     rec = r + 0x10u;
@@ -11136,15 +11565,26 @@ static void test_rel0479_clean_merge_af(void)
               "0479 H8 People mode2 cls2 bypass r=%d holds=%u", rr,
               c->r19.coast.holds);
 
-        /* Bird mode 5 + vis_class 2: exact two-frame coast preserved. */
+        /* Bird mode 5 + vis_class 2: raw_err straight through (Rev9). */
         z8p_r19_reset(c);
         c->np2k_dual.mode_2c94 = 5u;
         z8p_r20_vis_box(c, 500u, 300u, 2u);
         z8p_r19_vis_gear_db(c, 56u, 100u);
         (void)z8p_r19_err_coast(1000, gva);
         rr = z8p_r19_err_coast(1000 + 0x3001, gva);
+        CHECK(rr == 1000 + 0x3001 && c->r19.coast.holds == 0u,
+              "0479 H8 Bird mode5 cls2 bypass r=%d holds=%u", rr,
+              c->r19.coast.holds);
+
+        /* Animal mode 4 + vis_class 2: exact two-frame coast preserved. */
+        z8p_r19_reset(c);
+        c->np2k_dual.mode_2c94 = 4u;
+        z8p_r20_vis_box(c, 500u, 300u, 2u);
+        z8p_r19_vis_gear_db(c, 56u, 100u);
+        (void)z8p_r19_err_coast(1000, gva);
+        rr = z8p_r19_err_coast(1000 + 0x3001, gva);
         CHECK(rr == 1000 && c->r19.coast.holds == 1u,
-              "0479 H8 Bird mode5 cls2 still coasts r=%d holds=%u", rr,
+              "0479 H8 Animal mode4 cls2 still coasts r=%d holds=%u", rr,
               c->r19.coast.holds);
     }
 
@@ -11177,16 +11617,19 @@ static void test_rel0479_clean_merge_af(void)
           fc[0x2732u], fc[0x2730u], fc[0x2734u]);
 
     /* (b) Real U2 Person#2 boxes: UPIN Buckets 0/1/2 intact + skip2=1. */
+    live->up_native_seen_cv = z8p_test_cv;
+    live->up_lock_valid = 1u; live->up_lock_x = 31u; live->up_lock_y = 168u;
+    live->up_lock_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     memset(bb, 0, sizeof(bb));
     bb[0].x = 26u; bb[0].y = 171u; bb[0].w = 23u; bb[0].h = 23u;
-    bb[0].score = 355u; bb[0].cls = 5u;
+    bb[0].score = 355u; bb[0].cls = 7u;
     bb[1].x = 36u; bb[1].y = 172u; bb[1].w = 24u; bb[1].h = 23u;
-    bb[1].score = 347u; bb[1].cls = 6u;
+    bb[1].score = 347u; bb[1].cls = 7u;
     bb[2].x = 43u; bb[2].y = 183u; bb[2].w = 33u; bb[2].h = 32u;
     bb[2].score = 335u; bb[2].cls = 8u;
     bb[3].x = 29u; bb[3].y = 168u; bb[3].w = 8u;  bb[3].h = 8u;
-    bb[3].score = 323u; bb[3].cls = 3u;
+    bb[3].score = 323u; bb[3].cls = 2u;
     np2k_h2_boxes_arg(bb, 4u, h2_va);
     CHECK(fc[0x2732u] == 1u && fc[0x2730u] == 0u && fc[0x2734u] == 0u &&
           np2k_get32(bkt + 0u * 0x148u + 0x140u) == 1u &&
@@ -11196,14 +11639,16 @@ static void test_rel0479_clean_merge_af(void)
 
     /* (c) done0 == 0 odd60 U1 eye+head boxes: Buckets 0/2/4/5 intact,
      * skip[2] = 1 and skip[0]/skip[4]/done flags unaffected. */
+    live->up_lock_x = 235u; live->up_lock_y = 100u;
+    live->up_lock_cv = z8p_test_cv;
     np2k_init_h2_frame(0x711u, 0u, 0u);
     memset(bb, 0, sizeof(bb));
     bb[0].x = 233u; bb[0].y = 94u;  bb[0].w = 9u;  bb[0].h = 9u;
-    bb[0].score = 443u; bb[0].cls = 1u;
+    bb[0].score = 443u; bb[0].cls = 0u;
     bb[1].x = 246u; bb[1].y = 93u;  bb[1].w = 8u;  bb[1].h = 9u;
     bb[1].score = 326u; bb[1].cls = 0u;
     bb[2].x = 235u; bb[2].y = 100u; bb[2].w = 41u; bb[2].h = 37u;
-    bb[2].score = 518u; bb[2].cls = 9u;
+    bb[2].score = 518u; bb[2].cls = 3u;
     np2k_h2_boxes_arg(bb, 3u, h2_va);
     CHECK(fc[0x2732u] == 1u && fc[0x2730u] == 0u && fc[0x2734u] == 0u &&
           fc[0x26D0u] == 1u && fc[0x26D4u] == 1u &&
@@ -11371,7 +11816,7 @@ static void test_rel0479_clean_merge_af(void)
     bb[0].x = 233u; bb[0].y = 94u; bb[0].w = 9u; bb[0].h = 9u;
     bb[0].score = 443u; bb[0].cls = 0u;
     bb[1].x = 235u; bb[1].y = 100u; bb[1].w = 41u; bb[1].h = 37u;
-    bb[1].score = 518u; bb[1].cls = 9u;
+    bb[1].score = 518u; bb[1].cls = 3u;
     np2k_h2_boxes(bb, 2u);
 
     /* mode == 1 active tracker record: rejected, zero bridge counters. */
@@ -11756,6 +12201,377 @@ static void test_rel0480_h20_pressure_guard(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* 05.29 anti-false-positive regressions.                              */
+/* ------------------------------------------------------------------ */
+static z8p_np2k_live_t *np2k_0529_setup(z8p_control_t *c)
+{
+    z8p_np2k_live_t *live;
+
+    memset(z8p_test_control, 0, 16384u);
+    memset(z8p_test_dma, 0, sizeof(z8p_test_dma));
+    b2_setup();
+    np2k_setup_v2();
+    c->cntfrq = 62500000ull;
+    c->r16.lv_on = 1u;
+    z8p_test_cv = 3000000000ull;
+    z8p_np2k_reset(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    c->np2k_dual.h1_last_ctx = Z8P_NP2K_CTX_STATE_VA;
+    live = z8p_np2k_live();
+    live->magic = Z8P_NP2K_LIVE_MAGIC;
+    return live;
+}
+
+static void np2k_0529_warm_lock(z8p_np2k_live_t *live, uint32_t x, uint32_t y)
+{
+    live->up_native_seen_cv = z8p_test_cv;
+    live->up_lock_valid = 1u;
+    live->up_lock_x = (uint16_t)x;
+    live->up_lock_y = (uint16_t)y;
+    live->up_lock_cv = z8p_test_cv;
+}
+
+static void test_rel0529_anti_fp(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_live_t *live;
+    uint8_t *bkt = g_np2k_ctx2 + 0x60u;
+    uint64_t h2_va = Z8P_NP2K_CTX_STATE_VA + 0x29A8ull;
+    np2k_tbox_t bb[3];
+    uint8_t before[0x110];
+    uint8_t *r, *rec;
+    uint32_t i, warm;
+
+    /* 1. Case 2 empty-scene noise (263 / 444), cold and warm: no writes. */
+    for (warm = 0u; warm < 2u; warm++) {
+        for (i = 0u; i < 2u; i++) {
+            live = np2k_0529_setup(c);
+            if (warm != 0u) {
+                live->saved_ppl_valid = 1u;
+                live->saved_ppl_cv = z8p_test_cv;
+                live->saved_ppl_cx = (uint16_t)z8p_np2k_map_x(192u);
+                live->saved_ppl_cy = (uint16_t)z8p_np2k_map_y(128u);
+            }
+            memset(bb, 0, sizeof(bb));
+            bb[0].x = 192u; bb[0].y = 128u; bb[0].w = 10u; bb[0].h = 8u;
+            bb[0].score = (i == 0u) ? 263u : 444u; bb[0].cls = 0u;
+            np2k_h2_boxes(bb, 1u);
+            r = np2k_new_result(0x100000u, 0u, 1u);
+            put32le(r + 0x10u + 0x14u, 6u);
+            memcpy(before, r, sizeof(before));
+            CHECK(z8p_np2k_people_fuse(c, r) == 0 &&
+                  memcmp(before, r, sizeof(before)) == 0,
+                  "0529 Case2 noise sc=%u warm=%u fabricates nothing",
+                  bb[0].score, warm);
+        }
+    }
+
+    /* 2a. Tier 2 (head + nose, no eye): Case 1 Face record untouched. */
+    memset(bb, 0, sizeof(bb));
+    bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u;
+    bb[0].score = 400u; bb[0].cls = 3u;
+    bb[1].x = 200u; bb[1].y = 100u; bb[1].w = 8u; bb[1].h = 8u;
+    bb[1].score = 350u; bb[1].cls = 1u;
+    (void)np2k_0529_setup(c);
+    np2k_h2_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 2u, 2u);
+    rec = r + 0x10u;
+    np2k_people_rec(r, 900u);
+    np2k_part(rec, 0u, (uint32_t)z8p_np2k_map_x(200u),
+              (uint32_t)z8p_np2k_map_y(100u), 600u, 600u, 900u, 0u);
+    memcpy(before, r, sizeof(before));
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 &&
+          memcmp(before, r, sizeof(before)) == 0,
+          "0529 Tier2 Case1 never writes P4");
+
+    /* 2b. Tier 2 through the Case 2 warm bridge: P4 stays inactive. */
+    live = np2k_0529_setup(c);
+    live->saved_ppl_valid = 1u;
+    live->saved_ppl_cv = z8p_test_cv;
+    live->saved_ppl_cx = (uint16_t)z8p_np2k_map_x(200u);
+    live->saved_ppl_cy = (uint16_t)z8p_np2k_map_y(100u);
+    np2k_h2_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 0u, 3u);
+    rec = r + 0x10u;
+    put32le(rec + 0x14u, 6u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 1 &&
+          np2k_get16(rec + 0x7Eu) == 1u && np2k_get16(rec + 0x74u) == 0u &&
+          np2k_get16(rec + 0x2Eu) == 0u,
+          "0529 Tier2 Case2 P0 only, P4 flag=%u", np2k_get16(rec + 0x7Eu));
+
+    /* 2c. Tier 2 in UPIN State 0: never Buckets 4/5. */
+    live = np2k_0529_setup(c);
+    np2k_0529_warm_lock(live, 200u, 100u);
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    put32le(bkt + 0x00u, 1000u);
+    put32le(bkt + 0x04u, 500u);
+    put32le(bkt + 0x08u, 120u);
+    put32le(bkt + 0x140u, 1u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(np2k_get32(bkt + 4u * 0x148u + 0x140u) == 0u &&
+          np2k_get32(bkt + 5u * 0x148u + 0x140u) == 0u,
+          "0529 Tier2 State0 never writes eye buckets");
+
+    /* 3. Downstream Tier 2b (nose + shoulder) obeys the record ROI. */
+    for (i = 0u; i < 2u; i++) {
+        uint32_t x = (i == 0u) ? 20u : 192u;
+        uint32_t y = (i == 0u) ? 40u : 128u;
+        int got;
+        (void)np2k_0529_setup(c);
+        memset(bb, 0, sizeof(bb));
+        bb[0].x = (uint16_t)x; bb[0].y = (uint16_t)y;
+        bb[0].w = 8u; bb[0].h = 8u; bb[0].score = 400u; bb[0].cls = 1u;
+        bb[1].x = (uint16_t)x; bb[1].y = (uint16_t)(y + 22u);
+        bb[1].w = 24u; bb[1].h = 24u; bb[1].score = 400u; bb[1].cls = 7u;
+        np2k_h2_boxes(bb, 2u);
+        r = np2k_new_result(0x100000u, 2u, 4u);
+        rec = r + 0x10u;
+        np2k_people_rec(r, 900u);
+        np2k_part(rec, 1u, 4128u, 2752u, 800u, 1200u, 800u, 0u);
+        got = z8p_np2k_people_fuse(c, r);
+        CHECK(got == (int)i && np2k_get16(rec + 0x74u) == 0u &&
+              (np2k_get16(rec + 0x28u) != 0u) == (i != 0u),
+              "0529 Tier2b ROI case=%u ret=%d", i, got);
+        if (i != 0u) {
+            /* P0 w/h must be sensor-scaled, not raw 384x256 units. */
+            CHECK(np2k_get16(rec + 0x28u) >= 180u &&
+                  np2k_get16(rec + 0x2Au) >= 180u,
+                  "0529 Tier2b head size %ux%u",
+                  np2k_get16(rec + 0x28u), np2k_get16(rec + 0x2Au));
+        }
+    }
+
+    /* 4. Warm behind-tree rescue near the lock; distant clutter rejected. */
+    for (i = 0u; i < 2u; i++) {
+        uint32_t x = (i == 0u) ? 300u : 104u; /* 200 px / 4 px from lock */
+        live = np2k_0529_setup(c);
+        np2k_0529_warm_lock(live, 100u, 100u);
+        memset(bb, 0, sizeof(bb));
+        bb[0].x = (uint16_t)x; bb[0].y = 100u; bb[0].w = 9u; bb[0].h = 9u;
+        bb[0].score = 350u; bb[0].cls = 0u;
+        bb[1].x = (uint16_t)x; bb[1].y = 140u; bb[1].w = 20u; bb[1].h = 20u;
+        bb[1].score = 300u; bb[1].cls = 7u;
+        np2k_init_h2_frame(0x713u, 1u, 0u);
+        np2k_h2_boxes_arg(bb, 2u, h2_va);
+        CHECK(live->upin.up_inject_total == i &&
+              np2k_get32(bkt + 2u * 0x148u + 0x140u) == i,
+              "0529 behind-tree x=%u inj=%u", x, live->upin.up_inject_total);
+    }
+
+    /* 5. Cold-start thresholds and 2-frame confirm; never turns warm. */
+    {
+        static const struct {
+            uint16_t s0, c0, s1, c1, y1, frames, inj;
+        } k[10] = {
+            {444u, 0u, 450u, 3u, 100u, 3u, 0u}, /* eye < 450            */
+            {450u, 0u, 290u, 3u, 100u, 3u, 0u}, /* head < 300           */
+            {450u, 0u, 310u, 7u, 140u, 3u, 0u}, /* shoulder < 320       */
+            {450u, 0u, 300u, 3u, 100u, 2u, 1u}, /* eye + head accept    */
+            {450u, 0u, 320u, 7u, 140u, 2u, 1u}, /* eye + shoulder       */
+            {430u, 3u, 400u, 1u, 104u, 3u, 0u}, /* T2 head < 440        */
+            {440u, 3u, 310u, 1u, 104u, 3u, 0u}, /* T2 nose < 320        */
+            {440u, 3u, 600u, 7u, 140u, 3u, 0u}, /* T2 face cue only     */
+            {440u, 3u, 320u, 1u, 104u, 2u, 1u}, /* T2 accept, head only */
+            {450u, 0u, 300u, 3u, 100u, 1u, 0u}, /* single frame         */
+        };
+        for (i = 0u; i < 10u; i++) {
+            uint32_t f;
+            live = np2k_0529_setup(c);
+            memset(bb, 0, sizeof(bb));
+            bb[0].x = 200u; bb[0].y = 100u;
+            bb[0].w = (k[i].c0 == 3u) ? 32u : 8u; bb[0].h = bb[0].w;
+            bb[0].score = k[i].s0; bb[0].cls = k[i].c0;
+            bb[1].x = 200u; bb[1].y = k[i].y1; bb[1].w = 24u; bb[1].h = 24u;
+            bb[1].score = k[i].s1; bb[1].cls = k[i].c1;
+            for (f = 0u; f < k[i].frames; f++) {
+                z8p_test_cv += 1050000ull;
+                np2k_init_h2_frame(0x713u, 1u, 0u);
+                np2k_h2_boxes_arg(bb, 2u, h2_va);
+            }
+            CHECK(live->upin.up_inject_total == k[i].inj &&
+                  np2k_get32(bkt + 2u * 0x148u + 0x140u) == k[i].inj &&
+                  live->up_native_seen_cv == 0ull,
+                  "0529 cold case=%u inj=%u streak=%u", i,
+                  live->upin.up_inject_total, live->up_cold_streak);
+            if (k[i].c0 == 3u) {
+                CHECK(np2k_get32(bkt + 4u * 0x148u + 0x140u) == 0u &&
+                      np2k_get32(bkt + 5u * 0x148u + 0x140u) == 0u,
+                      "0529 cold Tier2 case=%u wrote an eye", i);
+            }
+        }
+    }
+
+    /* 5b. Behind a pillar for > 1.5 s: warm tracking continues, then expires
+     * once injections stop. */
+    {
+        uint32_t f, tot;
+        uint64_t t0, last;
+        live = np2k_0529_setup(c);
+        memset(bb, 0, sizeof(bb));
+        bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 32u; bb[0].h = 32u;
+        bb[0].score = 350u; bb[0].cls = 3u;
+        bb[1].x = 200u; bb[1].y = 100u; bb[1].w = 8u; bb[1].h = 8u;
+        bb[1].score = 280u; bb[1].cls = 1u;
+        np2k_init_h2_frame(0x713u, 1u, 0u);
+        put32le(bkt + 0x00u, 1000u);   /* native IPU-700 face at (200,100)*5 */
+        put32le(bkt + 0x04u, 500u);
+        put32le(bkt + 0x08u, 120u);
+        put32le(bkt + 0x140u, 1u);
+        np2k_h2_boxes_arg(bb, 2u, h2_va);
+        t0 = z8p_test_cv;
+        CHECK(live->up_native_seen_cv == t0 && live->up_lock_valid == 1u,
+              "0529 pillar native lock=%u", live->up_lock_valid);
+        for (f = 0u; f < 8u; f++) {    /* 8 x 300 ms @ 62.5 MHz */
+            tot = live->upin.up_inject_total;
+            z8p_test_cv += 18750000ull;
+            np2k_init_h2_frame(0x713u, 1u, 0u);
+            np2k_h2_boxes_arg(bb, 2u, h2_va);
+            CHECK(live->upin.up_inject_total == tot + 1u &&
+                  live->up_native_seen_cv == z8p_test_cv &&
+                  np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u,
+                  "0529 pillar warm frame=%u inj=%u", f,
+                  live->upin.up_inject_total);
+        }
+        last = live->up_native_seen_cv;
+        tot = live->upin.up_inject_total;
+        CHECK(last - t0 > 125000000ull, "0529 pillar held past 2000 ms");
+        z8p_test_cv += 100000000ull;   /* 1.6 s with no detections */
+        for (f = 0u; f < 3u; f++) {
+            np2k_init_h2_frame(0x713u, 1u, 0u);
+            np2k_h2_boxes_arg(bb, 2u, h2_va);
+            z8p_test_cv += 1050000ull;
+        }
+        CHECK(live->upin.up_inject_total == tot &&
+              live->up_native_seen_cv == last &&
+              np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u,
+              "0529 pillar expired to cold inj=%u", live->upin.up_inject_total);
+    }
+
+    /* 6. C30 60 Hz overlap: H1(B) runs before H2(A) returns. */
+    {
+        uint64_t ctx_a = Z8P_NP2K_CTX_STATE_VA;
+        uint64_t ctx_b = Z8P_NP2K_CTX_STATE_VA + 0x100ull;
+        z8p_np2k_ipu_probe_t *ip;
+        live = np2k_0529_setup(c);
+        z8p_h1_safe_launch(ctx_a, Z8P_NP2K_FRAME_LO_VA);
+        z8p_h1_safe_launch(ctx_b, Z8P_NP2K_FRAME_LO_VA);
+        c->np2k_dual.mode_2c94 = 2u;
+        g_np2k_ctx[Z8P_NP2K_IS_NP2K_1F_OFF] = 1u;
+        ip = z8p_np2k_ipu_probe();
+        np2k_0529_warm_lock(live, 200u, 100u);
+        np2k_init_h2_frame(0x713u, 1u, 0u);
+        memset(bb, 0, sizeof(bb));
+        bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 8u; bb[0].h = 8u;
+        bb[0].score = 520u; bb[0].cls = 0u;
+        bb[1].x = 200u; bb[1].y = 100u; bb[1].w = 32u; bb[1].h = 32u;
+        bb[1].score = 450u; bb[1].cls = 3u;
+        np2k_h2_boxes_arg(bb, 2u, h2_va);
+        CHECK(c->np2k_dual.h1_last_ctx == ctx_b &&
+              g_np2k_ctx2[0x2732u] == 1u && ip->h2_np2k_skip == 1u &&
+              live->upin.up_inject_total == 1u &&
+              np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u,
+              "0529 C30 overlap skip2=%u skip=%u inj=%u",
+              g_np2k_ctx2[0x2732u], ip->h2_np2k_skip,
+              live->upin.up_inject_total);
+    }
+
+    /* 7. 05.29 eye-lock stickiness restore (warm thresholds). */
+    {
+        int got;
+        /* (a) warm Tier 1 eye 260 + shoulder/elbow 225 (dist 100): upstream
+         * Bucket 4 and downstream P4 both lock. */
+        for (i = 0u; i < 2u; i++) {
+            uint32_t pcls = (i == 0u) ? 7u : 8u;
+            live = np2k_0529_setup(c);
+            np2k_0529_warm_lock(live, 200u, 100u);
+            memset(bb, 0, sizeof(bb));
+            bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 8u; bb[0].h = 8u;
+            bb[0].score = 260u; bb[0].cls = 0u;
+            bb[1].x = 200u; bb[1].y = 200u; bb[1].w = 24u; bb[1].h = 24u;
+            bb[1].score = 225u; bb[1].cls = (uint16_t)pcls;
+            np2k_init_h2_frame(0x713u, 1u, 1u);
+            put32le(bkt + 0x00u, 1000u);
+            put32le(bkt + 0x04u, 500u);
+            put32le(bkt + 0x08u, 120u);
+            put32le(bkt + 0x140u, 1u);
+            np2k_h2_boxes_arg(bb, 2u, h2_va);
+            CHECK(np2k_get32(bkt + 4u * 0x148u + 0x140u) == 1u,
+                  "0529 warm T1 260+225 pcls=%u upstream B4=%u", pcls,
+                  np2k_get32(bkt + 4u * 0x148u + 0x140u));
+            (void)np2k_0529_setup(c);
+            np2k_h2_boxes(bb, 2u);
+            r = np2k_new_result(0x100000u, 2u, 20u + i);
+            rec = r + 0x10u;
+            np2k_people_rec(r, 900u);
+            np2k_part(rec, 0u, (uint32_t)z8p_np2k_map_x(200u),
+                      (uint32_t)z8p_np2k_map_y(100u), 600u, 600u, 900u, 0u);
+            got = z8p_np2k_people_fuse(c, r);
+            CHECK(got == 1 && np2k_get16(rec + 0x74u) == z8p_np2k_map_x(200u),
+                  "0529 warm T1 260+225 pcls=%u downstream P4=%u ret=%d", pcls,
+                  np2k_get16(rec + 0x74u), got);
+        }
+
+        /* (b) State 0 Face-confirmed Tier 1b single eye (290) promotes into
+         * Bucket 4; Tier 2 head+nose still writes zero eye buckets. */
+        for (i = 0u; i < 2u; i++) {
+            live = np2k_0529_setup(c);
+            np2k_0529_warm_lock(live, 200u, 100u);
+            memset(bb, 0, sizeof(bb));
+            if (i == 0u) {
+                bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 8u; bb[0].h = 8u;
+                bb[0].score = 290u; bb[0].cls = 0u;
+            } else {
+                bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u;
+                bb[0].score = 300u; bb[0].cls = 3u;
+                bb[1].x = 200u; bb[1].y = 100u; bb[1].w = 8u; bb[1].h = 8u;
+                bb[1].score = 240u; bb[1].cls = 1u;
+            }
+            np2k_init_h2_frame(0x713u, 1u, 1u);
+            put32le(bkt + 0x00u, 1000u);
+            put32le(bkt + 0x04u, 500u);
+            put32le(bkt + 0x08u, 120u);
+            put32le(bkt + 0x140u, 1u);
+            np2k_h2_boxes_arg(bb, (i == 0u) ? 1u : 2u, h2_va);
+            CHECK(np2k_get32(bkt + 4u * 0x148u + 0x140u) == ((i == 0u) ? 1u : 0u) &&
+                  np2k_get32(bkt + 5u * 0x148u + 0x140u) == 0u,
+                  "0529 State0 case=%u B4=%u B5=%u", i,
+                  np2k_get32(bkt + 4u * 0x148u + 0x140u),
+                  np2k_get32(bkt + 5u * 0x148u + 0x140u));
+        }
+
+        /* (c) Case 2 warm bridge holds at frame 45 / 800 ms; cold noise and
+         * expired bridges are rejected. */
+        for (i = 0u; i < 4u; i++) {
+            live = np2k_0529_setup(c);
+            if (i != 1u) {
+                live->saved_ppl_valid = 1u;
+                live->saved_ppl_cv = z8p_test_cv;
+                live->saved_ppl_cx = (uint16_t)z8p_np2k_map_x(192u);
+                live->saved_ppl_cy = (uint16_t)z8p_np2k_map_y(128u);
+                live->saved_ppl_bridge_run = (i == 2u) ? 60u : 45u;
+            }
+            z8p_test_cv += (i == 3u) ? 68750000ull : 50000000ull;
+            memset(bb, 0, sizeof(bb));
+            bb[0].x = 192u; bb[0].y = 128u; bb[0].w = 10u; bb[0].h = 8u;
+            bb[0].score = 260u; bb[0].cls = 0u;
+            bb[1].x = 192u; bb[1].y = 150u; bb[1].w = 24u; bb[1].h = 24u;
+            bb[1].score = 225u; bb[1].cls = 7u;
+            np2k_h2_boxes(bb, 2u);
+            r = np2k_new_result(0x100000u, 0u, 30u + i);
+            rec = r + 0x10u;
+            put32le(rec + 0x14u, 6u);
+            got = z8p_np2k_people_fuse(c, r);
+            CHECK(got == ((i == 0u) ? 1 : 0) &&
+                  ((i != 0u) || np2k_get16(rec + 0x74u) != 0u),
+                  "0529 Case2 bridge case=%u ret=%d", i, got);
+        }
+    }
+
+    printf("R0529 anti-FP PASS Case2-noise, Tier2-no-eye, Tier2b-ROI, "
+           "near-lock-rescue/clutter-reject, cold-2f, pillar-warm>1.5s, C30-ctx-ring\n");
+}
+
+/* ------------------------------------------------------------------ */
 /* 04.81.00 h20-fast-reacq: exact same-frame d0_0 0x1F relay in Hook   */
 /* #13, 350 ms up_lock release, Tier 3 Face unlock + tier scores,     */
 /* Tier 4 48 px whip-pan confirm, H20D up_d0_relays at [200..203].    */
@@ -11785,10 +12601,11 @@ static void test_rel0481_h20_fast_reacq(void)
     live->magic = Z8P_NP2K_LIVE_MAGIC;
     memset(bb, 0, sizeof(bb));
     bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 24u; bb[0].h = 24u;
-    bb[0].score = 520u; bb[0].cls = 9u;
+    bb[0].score = 520u; bb[0].cls = 3u;
     bb[1].x = 200u; bb[1].y = 96u;  bb[1].w = 8u;  bb[1].h = 8u;
     bb[1].score = 380u; bb[1].cls = 0u;
     z8p_test_cv += 1050000ull;
+    live->up_native_seen_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 0u, 0u); /* Stage 1 still pending */
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->up_pend_fctx == Z8P_NP2K_CTX_STATE_VA &&
@@ -11820,6 +12637,7 @@ static void test_rel0481_h20_fast_reacq(void)
     live = z8p_np2k_live();
     live->magic = Z8P_NP2K_LIVE_MAGIC;
     z8p_test_cv += 1050000ull;
+    live->up_native_seen_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 0u, 0u);
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->up_pend_fctx == Z8P_NP2K_CTX_STATE_VA &&
@@ -11843,6 +12661,7 @@ static void test_rel0481_h20_fast_reacq(void)
     live = z8p_np2k_live();
     live->magic = Z8P_NP2K_LIVE_MAGIC;
     z8p_test_cv += 1050000ull;
+    live->up_native_seen_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 0u, 0u);
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(live->up_pend_fctx == Z8P_NP2K_CTX_STATE_VA &&
@@ -11871,7 +12690,7 @@ static void test_rel0481_h20_fast_reacq(void)
     /* ---- 4. up_lock expires cleanly after 350 ms ------------------- */
     memset(bb, 0, sizeof(bb));
     bb[0].x = 200u; bb[0].y = 100u; bb[0].w = 10u; bb[0].h = 8u;
-    bb[0].score = 250u; bb[0].cls = 0u; /* lone tree-peek eye (Tier 1b) */
+    bb[0].score = 400u; bb[0].cls = 0u; /* lone tree-peek eye (Tier 1b) */
     np2k_0480_setup(c, 0x10000000ull);
     live = z8p_np2k_live();
     live->magic = Z8P_NP2K_LIVE_MAGIC;
@@ -11884,6 +12703,7 @@ static void test_rel0481_h20_fast_reacq(void)
     z8p_test_cv += 1050000ull;
     /* Re-anchor the 300 ms stamp to the actual H2 read time. */
     live->up_lock_cv = z8p_test_cv - (uint64_t)300u * (uint64_t)ms;
+    live->up_native_seen_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 1u, h2_va);
     CHECK(live->upin.up_inject_total == 1u &&
@@ -11899,35 +12719,37 @@ static void test_rel0481_h20_fast_reacq(void)
     live->up_lock_valid = 1u;
     live->up_lock_x = 200u;
     live->up_lock_y = 100u;
-    live->up_lock_cv = z8p_test_cv - (uint64_t)400u * (uint64_t)ms;
+    live->up_lock_cv = z8p_test_cv - (uint64_t)750u * (uint64_t)ms;
     live->up_lone_eye_cv = 0ull;
     live->up_lone_eye_streak = 0u;
     z8p_test_cv += 1050000ull;
-    live->up_lock_cv = z8p_test_cv - (uint64_t)400u * (uint64_t)ms;
+    live->up_lock_cv = z8p_test_cv - (uint64_t)750u * (uint64_t)ms;
+    live->up_native_seen_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 1u, h2_va);
     CHECK(live->upin.up_inject_total == 0u &&
           np2k_get32(bkt + 0u * 0x148u + 0x140u) == 0u &&
           np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u &&
           live->up_lone_eye_streak == 0u,
-          "0481 up_lock expired at 400ms inj=%u streak=%u",
+          "0481 up_lock expired at 750ms inj=%u streak=%u",
           live->upin.up_inject_total, live->up_lone_eye_streak);
 
     /* ---- 5. Tier 3a/3b without ear populates Face 880 + Head + Body - */
     memset(bb, 0, sizeof(bb));
-    /* Tier 3a: dual shoulders + elbow (NO ear cls 3/4). */
+    /* Tier 3a: dual shoulders + elbow (NO ear cls 2). */
     bb[0].x = 100u; bb[0].y = 100u; bb[0].w = 20u; bb[0].h = 20u;
-    bb[0].score = 250u; bb[0].cls = 5u;
+    bb[0].score = 310u; bb[0].cls = 7u;
     bb[1].x = 120u; bb[1].y = 100u; bb[1].w = 20u; bb[1].h = 20u;
-    bb[1].score = 252u; bb[1].cls = 6u;
+    bb[1].score = 312u; bb[1].cls = 7u;
     bb[2].x = 110u; bb[2].y = 140u; bb[2].w = 16u; bb[2].h = 16u;
-    bb[2].score = 240u; bb[2].cls = 7u;
+    bb[2].score = 260u; bb[2].cls = 8u;
     np2k_0480_setup(c, 0x12000000ull);
     live = z8p_np2k_live();
     live->magic = Z8P_NP2K_LIVE_MAGIC;
     z8p_test_cv += 1050000ull;
     live->up_lock_valid = 1u; live->up_lock_x = 110u; live->up_lock_y = 110u;
     live->up_lock_cv = z8p_test_cv;
+    live->up_native_seen_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 3u, h2_va);
     CHECK(np2k_get32(bkt + 0u * 0x148u + 0x140u) == 1u &&
@@ -11942,17 +12764,18 @@ static void test_rel0481_h20_fast_reacq(void)
           np2k_get32(bkt + 1u * 0x148u + 0x140u));
 
     memset(bb, 0, sizeof(bb));
-    /* Tier 3b: single shoulder + elbow (NO ear cls 3/4). */
+    /* Tier 3b: single shoulder + elbow (NO ear cls 2). */
     bb[0].x = 100u; bb[0].y = 100u; bb[0].w = 20u; bb[0].h = 20u;
-    bb[0].score = 250u; bb[0].cls = 5u;
+    bb[0].score = 330u; bb[0].cls = 7u;
     bb[1].x = 102u; bb[1].y = 140u; bb[1].w = 16u; bb[1].h = 16u;
-    bb[1].score = 240u; bb[1].cls = 7u;
+    bb[1].score = 300u; bb[1].cls = 8u;
     np2k_0480_setup(c, 0x13000000ull);
     live = z8p_np2k_live();
     live->magic = Z8P_NP2K_LIVE_MAGIC;
     z8p_test_cv += 1050000ull;
     live->up_lock_valid = 1u; live->up_lock_x = 100u; live->up_lock_y = 110u;
     live->up_lock_cv = z8p_test_cv;
+    live->up_native_seen_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 2u, h2_va);
     CHECK(np2k_get32(bkt + 0u * 0x148u + 0x140u) == 1u &&
@@ -11966,16 +12789,17 @@ static void test_rel0481_h20_fast_reacq(void)
           np2k_get32(bkt + 2u * 0x148u + 0x14u),
           np2k_get32(bkt + 1u * 0x148u + 0x140u));
 
-    /* ---- 6. Tier 4 2-frame lone head: 40 px confirms, 60 px rejects - */
+    /* ---- 6. Tier 4 2-frame lone head: 28 px confirms, 40/60 reject -- */
     memset(bb, 0, sizeof(bb));
     bb[0].x = 100u; bb[0].y = 100u; bb[0].w = 14u; bb[0].h = 14u;
-    bb[0].score = 365u; bb[0].cls = 9u;
+    bb[0].score = 365u; bb[0].cls = 3u;
     np2k_0480_setup(c, 0x14000000ull);
     live = z8p_np2k_live();
     live->magic = Z8P_NP2K_LIVE_MAGIC;
     z8p_test_cv += 1050000ull;
     live->up_lock_valid = 1u; live->up_lock_x = 100u; live->up_lock_y = 100u;
     live->up_lock_cv = z8p_test_cv;
+    live->up_native_seen_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 1u, h2_va);
     CHECK(live->up_lone_streak == 1u &&
@@ -11983,30 +12807,37 @@ static void test_rel0481_h20_fast_reacq(void)
           "0481 Tier4 frame1 lone head rejected streak=%u",
           live->up_lone_streak);
     z8p_test_cv += 1050000ull;
-    bb[0].x = 140u; /* +40 px jump, <= 48 px */
+    bb[0].x = 140u; /* +40 px jump, > 32 px: restarts the streak */
+    np2k_init_h2_frame(0x713u, 1u, 0u);
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK(live->up_lone_streak == 1u && live->upin.up_inject_total == 0u,
+          "0529 Tier4 40px jump rejected streak=%u", live->up_lone_streak);
+    z8p_test_cv += 1050000ull;
+    bb[0].x = 112u; /* 28 px from the previous head */
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 1u, h2_va);
     CHECK(live->up_lone_streak == 2u &&
           np2k_get32(bkt + 0u * 0x148u + 0x140u) == 1u &&
           np2k_get32(bkt + 1u * 0x148u + 0x140u) == 1u &&
           np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u,
-          "0481 Tier4 40px jump confirmed streak=%u e2=%u",
+          "0481 Tier4 28px step confirmed streak=%u e2=%u",
           live->up_lone_streak,
           np2k_get32(bkt + 2u * 0x148u + 0x140u));
 
     memset(bb, 0, sizeof(bb));
     bb[0].x = 100u; bb[0].y = 100u; bb[0].w = 14u; bb[0].h = 14u;
-    bb[0].score = 365u; bb[0].cls = 9u;
+    bb[0].score = 365u; bb[0].cls = 3u;
     np2k_0480_setup(c, 0x15000000ull);
     live = z8p_np2k_live();
     live->magic = Z8P_NP2K_LIVE_MAGIC;
     z8p_test_cv += 1050000ull;
     live->up_lock_valid = 1u; live->up_lock_x = 100u; live->up_lock_y = 100u;
     live->up_lock_cv = z8p_test_cv;
+    live->up_native_seen_cv = z8p_test_cv;
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 1u, h2_va);
     z8p_test_cv += 1050000ull;
-    bb[0].x = 160u; /* +60 px jump, > 48 px */
+    bb[0].x = 160u; /* +60 px jump, > 32 px */
     np2k_init_h2_frame(0x713u, 1u, 0u);
     np2k_h2_boxes_arg(bb, 1u, h2_va);
     CHECK(live->up_lone_streak == 1u &&
@@ -12045,7 +12876,9 @@ static void test_rel0481_h20_fast_reacq(void)
 
     printf("R0481 h20-fast-reacq PASS d0_0-same-frame-relay/yield, "
            "cross-frame-isolation, up_lock-350ms, Tier3-Face880, "
-           "Tier4-40px-confirm/60px-reject, H20D-up_d0_relays[200]\n");
+           "Tier4-28px-confirm/40px+60px-reject, H20D-up_d0_relays[200]\n");
+
+    test_rel0529_anti_fp();
 }
 
 /* ------------------------------------------------------------------ */
@@ -12279,6 +13112,2823 @@ static void test_rel0514_ipu_guard_probe(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* 05.29 Bird v4 + Spinal-Centerline People v4 solver behaviour.       */
+/* ------------------------------------------------------------------ */
+static void np2k_v4_box(np2k_tbox_t *b, uint32_t x, uint32_t y, uint32_t w,
+                        uint32_t h, uint32_t score, uint32_t cls)
+{
+    b->x = (uint16_t)x; b->y = (uint16_t)y;
+    b->w = (uint16_t)w; b->h = (uint16_t)h;
+    b->score = (uint16_t)score; b->cls = (uint16_t)cls;
+}
+
+/* Mode-1 Animal record with only a Body P1: the solver must add the head. */
+static uint8_t *np2k_v4_bird_result(void)
+{
+    uint8_t *r = np2k_new_result(0x100000u, 1u, 1u);
+    uint8_t *rec = r + 0x10u;
+
+    put32le(r + 0x08u, 0x00010101u);
+    put32le(rec + 0x10u, 2u); put32le(rec + 0x14u, 2u);
+    put32le(rec + 0x18u, 1u); put32le(rec + 0x1Cu, 880u);
+    np2k_part(rec, 0u, 0u, 0u, 0u, 0u, 0u, 1u);
+    np2k_part(rec, 1u, 4000u, 2600u, 900u, 700u, 880u, 0u);
+    np2k_part(rec, 3u, 0u, 0u, 0u, 0u, 0u, 1u);
+    np2k_part(rec, 4u, 0u, 0u, 0u, 0u, 0u, 1u);
+    return r;
+}
+
+/* Mode-0 People record with only a Body P1. */
+static uint8_t *np2k_v4_people_result(void)
+{
+    uint8_t *r = np2k_new_result(0x100000u, 0u, 1u);
+    uint8_t *rec = r + 0x10u;
+
+    np2k_people_rec(r, 900u);
+    np2k_part(rec, 0u, 0u, 0u, 0u, 0u, 0u, 1u);
+    np2k_part(rec, 1u, 4128u, 2752u, 3000u, 3000u, 900u, 0u);
+    return r;
+}
+
+static void test_rel0529_v4_solvers(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_live_t *live;
+    uint8_t *bkt = g_np2k_ctx2 + 0x60u;
+    uint64_t h2_va = Z8P_NP2K_CTX_STATE_VA + 0x29A8ull;
+    np2k_tbox_t bb[6];
+    uint8_t *r, *rec;
+    uint32_t i;
+    int got;
+
+    /* ---- Bird (a) stray head_box never vetoes eye+crown; (b) beakless
+     * sleeping crane (eye+crown only) locks with a tight synthetic P0. -- */
+    for (i = 0u; i < 2u; i++) {
+        (void)np2k_0529_setup(c);
+        c->np2k_dual.mode_2c94 = 5u;
+        np2k_v4_box(&bb[0], 186u, 121u, 8u, 8u, 520u, 0u);    /* eye   */
+        np2k_v4_box(&bb[1], 190u, 116u, 10u, 10u, 450u, 3u);  /* crown */
+        np2k_v4_box(&bb[2], 320u, 200u, 40u, 40u, 700u, 1u);  /* stray */
+        np2k_h3_boxes(bb, (i == 0u) ? 3u : 2u);
+        r = np2k_v4_bird_result();
+        rec = r + 0x10u;
+        got = z8p_np2k_bird_fuse(c, r);
+        CHECK(got == 1 &&
+              np2k_get16(rec + 0x74u) == z8p_np2k_map_x(186u) &&
+              np2k_get16(rec + 0x76u) == z8p_np2k_map_y(121u),
+              "v4 Bird case=%u eye+crown lock ret=%d P4=%u,%u", i, got,
+              np2k_get16(rec + 0x74u), np2k_get16(rec + 0x76u));
+        CHECK(np2k_get16(rec + 0x24u) == z8p_np2k_map_x(188u) &&
+              np2k_get16(rec + 0x26u) == z8p_np2k_map_y(118u) &&
+              np2k_get16(rec + 0x28u) == z8p_np2k_map_x(34u),
+              "v4 Bird case=%u tight P0=%u,%u w=%u", i,
+              np2k_get16(rec + 0x24u), np2k_get16(rec + 0x26u),
+              np2k_get16(rec + 0x28u));
+    }
+
+    /* (c) anti-wing-drift: a wing alone never corroborates an eye. */
+    (void)np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    np2k_v4_box(&bb[0], 186u, 121u, 8u, 8u, 560u, 0u);
+    np2k_v4_box(&bb[1], 190u, 121u, 30u, 20u, 420u, 4u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_v4_bird_result();
+    rec = r + 0x10u;
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 0 && np2k_get16(rec + 0x74u) == 0u &&
+          np2k_get16(rec + 0x2Eu) == 1u,
+          "v4 Bird lone wing eye rejected ret=%d", got);
+
+    /* (d) legs/tail/body alone give nothing; with a crown the target stays
+     * on the head and is never pulled toward them. */
+    for (i = 0u; i < 2u; i++) {
+        (void)np2k_0529_setup(c);
+        c->np2k_dual.mode_2c94 = 5u;
+        np2k_v4_box(&bb[0], 190u, 150u, 20u, 30u, 600u, 5u);  /* legs  */
+        np2k_v4_box(&bb[1], 220u, 140u, 30u, 20u, 600u, 6u);  /* tail  */
+        np2k_v4_box(&bb[2], 200u, 140u, 60u, 40u, 700u, 7u);  /* body  */
+        np2k_v4_box(&bb[3], 188u, 112u, 10u, 10u, 520u, 3u);  /* crown */
+        np2k_h3_boxes(bb, (i == 0u) ? 3u : 4u);
+        r = np2k_v4_bird_result();
+        rec = r + 0x10u;
+        got = z8p_np2k_bird_fuse(c, r);
+        CHECK(got == (int)i && np2k_get16(rec + 0x74u) == 0u &&
+              np2k_get16(rec + 0x2Eu) == ((i == 0u) ? 1u : 0u),
+              "v4 Bird body-parts case=%u ret=%d no P4", i, got);
+        if (i != 0u) {
+            CHECK(np2k_get16(rec + 0x24u) == z8p_np2k_map_x(188u) &&
+                  np2k_get16(rec + 0x26u) == z8p_np2k_map_y(112u),
+                  "v4 Bird buried head P0=%u,%u",
+                  np2k_get16(rec + 0x24u), np2k_get16(rec + 0x26u));
+        }
+    }
+
+    /* ---- People (a) two merged-class eyes split by x: le < re --------- */
+    live = np2k_0529_setup(c);
+    np2k_0529_warm_lock(live, 200u, 100u);
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    np2k_v4_box(&bb[0], 210u, 100u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 194u, 101u, 8u, 8u, 480u, 0u);
+    np2k_v4_box(&bb[2], 202u, 102u, 40u, 40u, 500u, 3u);
+    np2k_h2_boxes_arg(bb, 3u, h2_va);
+    CHECK(np2k_get32(bkt + 4u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 5u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x00u) == 970u &&   /* 194*5 */
+          np2k_get32(bkt + 5u * 0x148u + 0x00u) == 1050u,    /* 210*5 */
+          "v4 People dual eye le=%u re=%u",
+          np2k_get32(bkt + 4u * 0x148u + 0x00u),
+          np2k_get32(bkt + 5u * 0x148u + 0x00u));
+
+    /* (b) 90-degree profile: nose+ear -> head only. */
+    (void)np2k_0529_setup(c);
+    np2k_v4_box(&bb[0], 190u, 100u, 8u, 8u, 420u, 1u);
+    np2k_v4_box(&bb[1], 210u, 98u, 8u, 8u, 380u, 2u);
+    np2k_h2_boxes(bb, 2u);
+    r = np2k_v4_people_result();
+    rec = r + 0x10u;
+    got = z8p_np2k_people_fuse(c, r);
+    CHECK(got == 1 && np2k_get16(rec + 0x74u) == 0u &&
+          np2k_get16(rec + 0x24u) == z8p_np2k_map_x(190u) &&
+          np2k_get16(rec + 0x26u) == z8p_np2k_map_y(100u),
+          "v4 People profile ret=%d P0=%u,%u", got,
+          np2k_get16(rec + 0x24u), np2k_get16(rec + 0x26u));
+
+    /* (c) upright 3-point spine, (d) tilted/bent spine, (e) chest only. */
+    {
+        static const struct {
+            uint16_t nx, ny, cx, cy, px, py, hx, hy;
+        } s[3] = {
+            {192u, 80u, 192u, 110u, 192u, 144u, 192u, 56u},
+            {200u, 100u, 230u, 115u, 260u, 130u, 177u, 88u},
+            {192u, 90u, 192u, 122u, 0u, 0u, 192u, 66u},
+        };
+        for (i = 0u; i < 3u; i++) {
+            (void)np2k_0529_setup(c);
+            np2k_v4_box(&bb[0], s[i].nx, s[i].ny, 10u, 10u, 500u, 4u);
+            np2k_v4_box(&bb[1], s[i].cx, s[i].cy, 10u, 10u, 450u, 5u);
+            np2k_v4_box(&bb[2], s[i].px, s[i].py, 10u, 10u, 450u, 6u);
+            np2k_h2_boxes(bb, (s[i].px != 0u) ? 3u : 2u);
+            r = np2k_v4_people_result();
+            rec = r + 0x10u;
+            got = z8p_np2k_people_fuse(c, r);
+            CHECK(got == 1 && np2k_get16(rec + 0x74u) == 0u &&
+                  np2k_get16(rec + 0x78u) == 0u &&
+                  np2k_get16(rec + 0x24u) == z8p_np2k_map_x(s[i].hx) &&
+                  np2k_get16(rec + 0x26u) == z8p_np2k_map_y(s[i].hy),
+                  "v4 People spine case=%u ret=%d P0=%u,%u", i, got,
+                  np2k_get16(rec + 0x24u), np2k_get16(rec + 0x26u));
+        }
+    }
+
+    /* (c2) the same spine upstream: Head bucket, never Face or eyes. */
+    live = np2k_0529_setup(c);
+    np2k_0529_warm_lock(live, 192u, 56u);
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    np2k_v4_box(&bb[0], 192u, 80u, 10u, 10u, 500u, 4u);
+    np2k_v4_box(&bb[1], 192u, 110u, 10u, 10u, 450u, 5u);
+    np2k_v4_box(&bb[2], 192u, 144u, 10u, 10u, 450u, 6u);
+    np2k_h2_boxes_arg(bb, 3u, h2_va);
+    CHECK(np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x00u) == 960u &&   /* 192*5 */
+          np2k_get32(bkt + 2u * 0x148u + 0x04u) == 280u &&   /*  56*5 */
+          np2k_get32(bkt + 0u * 0x148u + 0x140u) == 0u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x140u) == 0u &&
+          np2k_get32(bkt + 5u * 0x148u + 0x140u) == 0u,
+          "v4 People UPIN spine head-only y=%u",
+          np2k_get32(bkt + 2u * 0x148u + 0x04u));
+
+    /* (f) tree-peek shoulder+elbow with body_box association: the pair is
+     * accepted inside one body_box and rejected when a box splits it. */
+    for (i = 0u; i < 2u; i++) {
+        (void)np2k_0529_setup(c);
+        np2k_v4_box(&bb[0], 150u, 120u, 24u, 24u, 400u, 7u);
+        np2k_v4_box(&bb[1], 152u, 156u, 16u, 16u, 350u, 8u);
+        if (i == 0u) {
+            np2k_v4_box(&bb[2], 150u, 110u, 40u, 30u, 600u, 9u);
+        } else {
+            np2k_v4_box(&bb[2], 150u, 150u, 60u, 100u, 600u, 9u);
+        }
+        np2k_v4_box(&bb[3], 300u, 150u, 60u, 100u, 600u, 9u);
+        np2k_h2_boxes(bb, 4u);
+        r = np2k_v4_people_result();
+        rec = r + 0x10u;
+        got = z8p_np2k_people_fuse(c, r);
+        CHECK(got == (int)i && np2k_get16(rec + 0x74u) == 0u,
+              "v4 People body_box case=%u ret=%d", i, got);
+        if (i != 0u) {
+            CHECK(np2k_get16(rec + 0x24u) == z8p_np2k_map_x(151u) &&
+                  np2k_get16(rec + 0x26u) == z8p_np2k_map_y(95u),
+                  "v4 People tree-peek P0=%u,%u",
+                  np2k_get16(rec + 0x24u), np2k_get16(rec + 0x26u));
+        }
+    }
+
+    printf("R0529 v4 solvers PASS Bird stray-box/beakless/wing/body-parts, "
+           "People dual-eye/profile/spine/body_box\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* 05.30 Rev6: Bird UPIN (People-style cooperative at H2) + clean fuse. */
+/* ------------------------------------------------------------------ */
+static void np2k_init_h3_frame(void)
+{
+    uint8_t *fc = g_np2k_ctx2;
+    uint8_t *h3 = fc + 0x29F8u;
+    memset(fc + 0x60u, 0, 0x2A00u - 0x60u);
+    np2k_put16(h3 + 0x10u, 1920u);
+    np2k_put16(h3 + 0x12u, 1280u);
+    np2k_put64(h3 + 0x20u, 0ull);
+    np2k_put64(h3 + 0x28u, 0ull);
+    np2k_put64(h3 + 0x30u, 5120ull);
+    np2k_put64(h3 + 0x40u, Z8P_NP2K_CTX_STATE_VA + 0x60ull);
+}
+
+static void np2k_h3_boxes_arg(const np2k_tbox_t *b, uint32_t n, uint64_t h3_arg)
+{
+    uint8_t *a = g_np2k_arena;
+    uint32_t i;
+    for (i = 0u; i < n; i++) np2k_put_box12(a + 0xD00u + 12u * i, &b[i]);
+    np2k_put16(a + 0xC00u, (uint16_t)n);
+    z8p_h3_bird_capture(h3_arg);
+}
+
+static uint32_t np2k_0530_b32(uint32_t bkt_idx, uint32_t off)
+{
+    return np2k_get32(g_np2k_ctx2 + 0x60u + bkt_idx * 0x148u + off);
+}
+
+static uint32_t np2k_0530_cnt(void)
+{
+    return np2k_0530_b32(6u, 0x140u) + np2k_0530_b32(7u, 0x140u) +
+           np2k_0530_b32(10u, 0x140u) + np2k_0530_b32(11u, 0x140u);
+}
+
+/* body + head_box + crown + eye, all around (200 + dx, 100). */
+static void np2k_0530_strong(np2k_tbox_t *bb, uint32_t dx)
+{
+    np2k_v4_box(&bb[0], 200u + dx, 100u, 8u, 8u, 520u, 0u);   /* eye   */
+    np2k_v4_box(&bb[1], 203u + dx, 96u, 10u, 10u, 420u, 3u);  /* crown */
+    np2k_v4_box(&bb[2], 200u + dx, 98u, 30u, 30u, 450u, 1u);  /* head  */
+    np2k_v4_box(&bb[3], 200u + dx, 150u, 80u, 60u, 500u, 7u); /* body  */
+}
+
+static uint8_t *np2k_0530_bird_rec(uint32_t mode, uint32_t seq, uint32_t px,
+                                   uint32_t py, uint32_t ew)
+{
+    uint8_t *r = np2k_new_result(0x100000u, mode, seq);
+    uint8_t *rec = r + 0x10u;
+
+    put32le(r + 0x08u, 0x00010101u);
+    put32le(rec + 0x10u, 2u);
+    put32le(rec + 0x14u, (mode == 1u) ? 2u : 1u);
+    put32le(rec + 0x18u, 1u);
+    put32le(rec + 0x1Cu, 900u);
+    if (mode == 1u) {
+        np2k_part(rec, 0u, 4000u, 2600u, 500u, 400u, 900u, 0u);
+        np2k_part(rec, 4u, px, py, ew, ew, 900u, 0u);
+    } else {
+        np2k_part(rec, 3u, px, py, 200u, 160u, 800u, 0u);
+    }
+    return r;
+}
+
+/* Rev6: populate the H2 (0x1F) frame header + the read-only IPU-744 raw
+ * boxes, then run the H2 Bird UPIN entry with is_np2k_1f == 0. */
+static void np2k_0530_h2_raw(const np2k_tbox_t *raw, uint32_t n,
+                             uint64_t h2_arg)
+{
+    uint8_t *x = g_np2k_ctx;
+    uint8_t *h2 = g_np2k_ctx2 + 0x29A8u;
+    uint32_t i;
+
+    memset(x + Z8P_NP2K_BOX_1F_OFF, 0, 16u * 16u);
+    for (i = 0u; i < n; i++) {
+        uint8_t *p = x + Z8P_NP2K_BOX_1F_OFF + 16u * i;
+        np2k_put16(p + 0u, raw[i].x);
+        np2k_put16(p + 2u, raw[i].y);
+        np2k_put16(p + 4u, raw[i].w);
+        np2k_put16(p + 6u, raw[i].h);
+        put32le(p + 8u, raw[i].cls);
+        put32le(p + 12u, raw[i].score);
+    }
+    np2k_put64(x + Z8P_NP2K_DESC_1F_OFF, NP2K_ARENA_VA_T);
+    put32le(x + Z8P_NP2K_IS_NP2K_1F_OFF, 0u);
+    put32le(g_np2k_arena + 0x40u, n);
+    np2k_put16(h2 + 0x10u, 1920u);
+    np2k_put16(h2 + 0x12u, 1280u);
+    np2k_put64(h2 + 0x20u, 0ull);
+    np2k_put64(h2 + 0x28u, 0ull);
+    np2k_put64(h2 + 0x30u, 5120ull);
+    np2k_put64(h2 + 0x40u, Z8P_NP2K_CTX_STATE_VA + 0x60ull);
+    z8p_h2_people_capture(h2_arg);
+}
+
+/* Rev13 Order 2: H2 (Bird UPIN entry) first marks the exact frame, then H3
+ * (0x20 Bird) injects on the same frame.  done[2] is set and the H3 header
+ * matches the H2 header. */
+static void np2k_0530_frame(const np2k_tbox_t *bb, uint32_t n,
+                            const np2k_tbox_t *raw, uint32_t nr)
+{
+    uint8_t *fc = g_np2k_ctx2;
+
+    np2k_init_h3_frame();
+    fc[0x26D2u] = 1u;
+    np2k_0530_h2_raw(raw, nr, Z8P_NP2K_CTX_STATE_VA + 0x29A8ull);
+    np2k_h3_boxes_arg(bb, n, Z8P_NP2K_CTX_STATE_VA + 0x29F8ull);
+}
+
+static void test_rel0530_bird_upin(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_live_t *live;
+    uint8_t *fc = g_np2k_ctx2;
+    uint64_t h3_va = Z8P_NP2K_CTX_STATE_VA + 0x29F8ull;
+    uint64_t h2_va = Z8P_NP2K_CTX_STATE_VA + 0x29A8ull;
+    np2k_tbox_t bb[5], raw[4];
+    uint8_t *r, *rec;
+    uint32_t i, ex, ey, f, seq = 600u;
+    int got;
+
+    /* (a) weak / single-part frames never inject nor arm the streak. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 520u, 0u);       /* lone eye */
+    np2k_0530_frame(bb, 1u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 0u &&
+          fc[0x2733u] == 1u,
+          "0530 weak lone eye cnt=%u streak=%u skip3=%u", np2k_0530_cnt(),
+          live->h1_pad75[0], fc[0x2733u]);
+    np2k_v4_box(&bb[0], 200u, 100u, 30u, 30u, 400u, 1u);     /* lone head */
+    np2k_0530_frame(bb, 1u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 0u,
+          "0530 weak lone head streak=%u", live->h1_pad75[0]);
+    np2k_v4_box(&bb[0], 200u, 100u, 10u, 10u, 420u, 3u);     /* crown + weak body */
+    np2k_v4_box(&bb[1], 200u, 150u, 80u, 60u, 300u, 7u);
+    np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 0u,
+          "0530 weak crown+body300 streak=%u", live->h1_pad75[0]);
+
+    /* (b) strong body+head+eye: frame 1 holds, frame 2 injects. */
+    np2k_0530_strong(bb, 0u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 1u &&
+          live->h1_pad78 == (200u | (150u << 16)) && fc[0x2733u] == 1u,
+          "0530 frame1 hold cnt=%u streak=%u xy=0x%x", np2k_0530_cnt(),
+          live->h1_pad75[0], live->h1_pad78);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 2u &&
+          live->h1_pad78 == (200u | (150u << 16)) &&
+          z8p_np2k_rev14()->bird_cold_hold == 0u,
+          "Rev14 0530 Auto-Area frame2 VERIFY cnt=%u streak=%u",
+          np2k_0530_cnt(), live->h1_pad75[0]);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(live->h1_pad75[0] == 3u && fc[0x2733u] == 1u &&
+          np2k_0530_b32(7u, 0x140u) == 1u &&
+          np2k_0530_b32(7u, 0x00u) == 1000u &&
+          np2k_0530_b32(7u, 0x04u) == 750u &&
+          np2k_0530_b32(7u, 0x14u) == 840u &&
+          np2k_0530_b32(7u, 0x18u) == 7u &&
+          np2k_0530_b32(7u, 0x1Cu) == 6u &&
+          (np2k_0530_b32(7u, 0x144u) & 0xFFFFu) == 500u,
+          "0530 frame2 body cnt=%u x=%u sc=%u raw=%u max=%u",
+          np2k_0530_b32(7u, 0x140u), np2k_0530_b32(7u, 0x00u),
+          np2k_0530_b32(7u, 0x14u), np2k_0530_b32(7u, 0x1Cu),
+          np2k_0530_b32(7u, 0x144u) & 0xFFFFu);
+    CHECK(np2k_0530_b32(6u, 0x140u) == 1u &&
+          np2k_0530_b32(6u, 0x00u) == 1000u &&
+          np2k_0530_b32(6u, 0x04u) == 490u &&
+          np2k_0530_b32(6u, 0x14u) == 850u &&
+          np2k_0530_b32(6u, 0x18u) == 6u &&
+          np2k_0530_b32(6u, 0x1Cu) == 7u &&
+          (np2k_0530_b32(6u, 0x144u) & 0xFFFFu) == 500u,
+          "0530 frame2 head cnt=%u y=%u sc=%u raw=%u",
+          np2k_0530_b32(6u, 0x140u), np2k_0530_b32(6u, 0x04u),
+          np2k_0530_b32(6u, 0x14u), np2k_0530_b32(6u, 0x1Cu));
+    CHECK(np2k_0530_b32(11u, 0x140u) == 1u &&
+          np2k_0530_b32(11u, 0x00u) == 1000u &&
+          np2k_0530_b32(11u, 0x04u) == 500u &&
+          np2k_0530_b32(11u, 0x08u) == 40u &&
+          np2k_0530_b32(11u, 0x0Cu) == 40u &&
+          np2k_0530_b32(11u, 0x14u) == 860u &&
+          np2k_0530_b32(11u, 0x18u) == 11u &&
+          np2k_0530_b32(11u, 0x1Cu) == 8u &&
+          (np2k_0530_b32(11u, 0x144u) & 0xFFFFu) == 500u &&
+          np2k_0530_b32(10u, 0x140u) == 0u,
+          "0530 frame2 LEye cnt=%u sc=%u raw=%u REye=%u",
+          np2k_0530_b32(11u, 0x140u), np2k_0530_b32(11u, 0x14u),
+          np2k_0530_b32(11u, 0x1Cu), np2k_0530_b32(10u, 0x140u));
+    CHECK(live->fuse.bird_last_eye_xy ==
+              (z8p_np2k_map_x(200u) | (z8p_np2k_map_y(100u) << 16)) &&
+          live->bird_last_eye_cv != 0u,
+          "0530 stamped bird_last_eye_xy=0x%x cv=0x%x",
+          live->fuse.bird_last_eye_xy, live->bird_last_eye_cv);
+
+    /* (c) frame 2 farther than 40 px restarts the streak (no injection). */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    np2k_0530_strong(bb, 0u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    np2k_0530_strong(bb, 60u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 1u,
+          "0530 60px jump restarts cnt=%u streak=%u", np2k_0530_cnt(),
+          live->h1_pad75[0]);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 2u,
+          "Rev14 0530 60px restart frame2 hold cnt=%u streak=%u",
+          np2k_0530_cnt(), live->h1_pad75[0]);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_b32(7u, 0x140u) == 1u && np2k_0530_b32(6u, 0x140u) == 1u &&
+          np2k_0530_b32(11u, 0x140u) == 1u,
+          "0530 confirmed after restart body=%u head=%u leye=%u",
+          np2k_0530_b32(7u, 0x140u), np2k_0530_b32(6u, 0x140u),
+          np2k_0530_b32(11u, 0x140u));
+
+    /* (c2) an empty 0x20 frame breaks the cold streak. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    np2k_0530_strong(bb, 0u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(live->h1_pad75[0] == 1u, "0530 pre-empty streak=%u",
+          live->h1_pad75[0]);
+    memset(bb, 0, sizeof(bb));
+    np2k_0530_frame(bb, 0u, raw, 0u);
+    CHECK(live->h1_pad75[0] == 0u && fc[0x2733u] == 1u,
+          "0530 empty frame streak=%u skip3=%u", live->h1_pad75[0],
+          fc[0x2733u]);
+    np2k_0530_strong(bb, 0u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 1u,
+          "0530 post-empty hold cnt=%u streak=%u", np2k_0530_cnt(),
+          live->h1_pad75[0]);
+
+    /* (d) buried / occluded eye (upside-down white-eye in flowers):
+     * body + head_box + legs, no eye -> body + head only, zero fake eye. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 200u, 150u, 80u, 60u, 500u, 7u);     /* body */
+    np2k_v4_box(&bb[1], 200u, 110u, 36u, 36u, 460u, 1u);     /* head_box */
+    np2k_v4_box(&bb[2], 205u, 175u, 20u, 30u, 350u, 5u);     /* legs */
+    np2k_0530_frame(bb, 3u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 1u,
+          "0530 buried frame1 hold cnt=%u", np2k_0530_cnt());
+    np2k_0530_frame(bb, 3u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 2u,
+          "Rev14 0530 buried frame2 hold cnt=%u streak=%u",
+          np2k_0530_cnt(), live->h1_pad75[0]);
+    np2k_0530_frame(bb, 3u, raw, 0u);
+    CHECK(np2k_0530_b32(7u, 0x140u) == 1u && np2k_0530_b32(7u, 0x1Cu) == 6u &&
+          np2k_0530_b32(6u, 0x140u) == 1u && np2k_0530_b32(6u, 0x1Cu) == 7u &&
+          np2k_0530_b32(6u, 0x00u) == 1000u &&
+          np2k_0530_b32(6u, 0x04u) == 550u &&
+          np2k_0530_b32(10u, 0x140u) == 0u &&
+          np2k_0530_b32(11u, 0x140u) == 0u &&
+          live->fuse.bird_last_eye_xy == 0u && fc[0x2733u] == 1u,
+          "0530 buried body=%u head=%u REye=%u LEye=%u eye_xy=0x%x",
+          np2k_0530_b32(7u, 0x140u), np2k_0530_b32(6u, 0x140u),
+          np2k_0530_b32(10u, 0x140u), np2k_0530_b32(11u, 0x140u),
+          live->fuse.bird_last_eye_xy);
+
+    /* (d2) crown+beak pair and body+legs-only multi-part also confirm,
+     * still never with an eye. */
+    for (i = 0u; i < 2u; i++) {
+        live = np2k_0529_setup(c);
+        c->np2k_dual.mode_2c94 = 5u;
+        memset(bb, 0, sizeof(bb));
+        if (i == 0u) {
+            np2k_v4_box(&bb[0], 200u, 100u, 10u, 10u, 420u, 3u);  /* crown */
+            np2k_v4_box(&bb[1], 215u, 100u, 10u, 10u, 420u, 2u);  /* beak  */
+        } else {
+            np2k_v4_box(&bb[0], 200u, 150u, 80u, 60u, 500u, 7u);  /* body  */
+            np2k_v4_box(&bb[1], 205u, 175u, 20u, 30u, 350u, 5u);  /* legs  */
+        }
+        for (f = 0u; f < 3u; f++) np2k_0530_frame(bb, 2u, raw, 0u);
+        if (i == 0u) {
+            CHECK(np2k_0530_b32(7u, 0x140u) == 1u &&
+                  np2k_0530_b32(6u, 0x140u) == 1u &&
+                  np2k_0530_b32(10u, 0x140u) == 0u &&
+                  np2k_0530_b32(11u, 0x140u) == 0u,
+                  "0530 multipart crown+beak body=%u head=%u eyes=%u/%u",
+                  np2k_0530_b32(7u, 0x140u), np2k_0530_b32(6u, 0x140u),
+                  np2k_0530_b32(10u, 0x140u), np2k_0530_b32(11u, 0x140u));
+        } else {
+            /* Rev13: cold body+legs (no eye/head/crown+beak) must NOT
+             * fabricate a Tier 2c head. */
+            CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 0u,
+                  "0530 cold body+legs rejected cnt=%u streak=%u",
+                  np2k_0530_cnt(), live->h1_pad75[0]);
+        }
+    }
+
+    /* (e) mode isolation: People (mode 2) and Vehicle (mode 4) never run it,
+     * yet skip[3] stays unconditional on the NeuPro-S 0x20 completion. */
+    for (i = 0u; i < 2u; i++) {
+        live = np2k_0529_setup(c);
+        c->np2k_dual.mode_2c94 = (i == 0u) ? 2u : 4u;
+        np2k_0530_strong(bb, 0u);
+        for (f = 0u; f < 3u; f++) np2k_0530_frame(bb, 4u, raw, 0u);
+        CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 0u &&
+              live->h1_pad78 == 0u && fc[0x2733u] == 1u &&
+              live->fuse.bird_last_eye_xy == 0u,
+              "0530 mode isolation mode=%u cnt=%u streak=%u skip3=%u",
+              c->np2k_dual.mode_2c94, np2k_0530_cnt(), live->h1_pad75[0],
+              fc[0x2733u]);
+    }
+
+    /* (p2) pause > 500 ms: the first H3+H2 pair starts cold, the second
+     * confirms. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(live->h1_pad75[0] == 1u && np2k_0530_cnt() == 0u,
+          "0530 pre-pause streak=%u cnt=%u", live->h1_pad75[0],
+          np2k_0530_cnt());
+    z8p_test_cv += 40000000ull; /* +640 ms @ 62.5 MHz > 500 ms */
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(live->h1_pad75[0] == 1u && np2k_0530_cnt() == 0u,
+          "0530 post-pause first pair streak=%u cnt=%u", live->h1_pad75[0],
+          np2k_0530_cnt());
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(live->h1_pad75[0] == 2u && np2k_0530_cnt() == 0u,
+          "Rev14 0530 post-pause frame2 VERIFY streak=%u",
+          live->h1_pad75[0]);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(live->h1_pad75[0] == 3u && np2k_0530_b32(7u, 0x140u) == 1u &&
+          np2k_0530_b32(6u, 0x140u) == 1u && np2k_0530_b32(11u, 0x140u) == 1u,
+          "0530 post-pause confirm streak=%u body=%u head=%u eye=%u",
+          live->h1_pad75[0], np2k_0530_b32(7u, 0x140u),
+          np2k_0530_b32(6u, 0x140u), np2k_0530_b32(11u, 0x140u));
+
+    /* (p3) Rev13 same-frame handshake replaces the old 25 ms freshness gate:
+     * H3 first (done2=0) defers the count, H2 second relays the exact same
+     * frame even after 43 ms. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 5u;
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    np2k_init_h3_frame();
+    np2k_h3_boxes_arg(bb, 4u, h3_va);
+    z8p_test_cv += 2687500ull; /* +43 ms @ 62.5 MHz */
+    np2k_0530_h2_raw(raw, 0u, h2_va);
+    CHECK(np2k_0530_cnt() > 0u && live->h1_pad75[1] == 4u,
+          "0530 Order1 same-frame relay after 43ms cnt=%u gate=%u",
+          np2k_0530_cnt(), live->h1_pad75[1]);
+
+    /* (f) State 0 native eye present (cls 8 or 9 >= 800): 100% yield,
+     * raw boxes untouched, warm gate armed, bird_last_eye_xy updated. */
+    for (i = 0u; i < 2u; i++) {
+        uint32_t rcls = (i == 0u) ? 8u : 9u;
+        uint8_t *rp = g_np2k_ctx + Z8P_NP2K_BOX_1F_OFF;
+        live = np2k_0529_setup(c);
+        c->np2k_dual.mode_2c94 = 5u;
+        np2k_0530_strong(bb, 0u);
+        memset(raw, 0, sizeof(raw));
+        np2k_v4_box(&raw[0], 120u, 80u, 8u, 8u, 900u, rcls);
+        np2k_0530_frame(bb, 4u, raw, 1u);
+        CHECK(np2k_0530_cnt() == 0u &&
+              np2k_get16(rp + 0u) == 120u && np2k_get16(rp + 2u) == 80u &&
+              np2k_get16(rp + 4u) == 8u && np2k_get16(rp + 6u) == 8u &&
+              np2k_get32(rp + 8u) == rcls && np2k_get32(rp + 12u) == 900u &&
+              live->h1_pad75[1] == 32u && live->h1_pad75[0] == 0u &&
+              live->fuse.bird_last_eye_xy ==
+                  (z8p_np2k_map_x(120u) | (z8p_np2k_map_y(80u) << 16)) &&
+              live->fuse.bird_last_eye_score == 900u,
+              "0530 State0 native eye cls=%u yield cnt=%u gate=%u xy=0x%x",
+              rcls, np2k_0530_cnt(), live->h1_pad75[1],
+              live->fuse.bird_last_eye_xy);
+    }
+
+    /* (f2) zero-size native eye (cls 8, score 900, w=h=0): must NOT trigger
+     * State 0 yield; arms warm gate 32 and rescues immediately via skeleton. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    np2k_0530_strong(bb, 0u);
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 120u, 80u, 0u, 0u, 900u, 8u);
+    np2k_0530_frame(bb, 4u, raw, 1u);
+    CHECK(live->h1_pad75[1] == 32u &&
+          np2k_0530_b32(7u, 0x140u) == 1u &&
+          np2k_0530_b32(6u, 0x140u) == 1u &&
+          np2k_0530_b32(11u, 0x140u) == 1u &&
+          np2k_0530_b32(11u, 0x14u) == 860u &&
+          live->fuse.bird_last_eye_xy ==
+              (z8p_np2k_map_x(200u) | (z8p_np2k_map_y(100u) << 16)),
+          "0530 zero-size raw eye rescue gate=%u b7=%u b6=%u b11=%u sc=%u xy=0x%x",
+          live->h1_pad75[1], np2k_0530_b32(7u, 0x140u),
+          np2k_0530_b32(6u, 0x140u), np2k_0530_b32(11u, 0x140u),
+          np2k_0530_b32(11u, 0x14u), live->fuse.bird_last_eye_xy);
+
+    /* (g) State 0 promote: native body/head without an eye. */
+    /* g1: strong eye matching the native body -> bkt 11 880 + missing head,
+     * no bkt 7 body. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    np2k_0530_strong(bb, 0u);
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 150u, 80u, 80u, 900u, 6u);
+    np2k_0530_frame(bb, 4u, raw, 1u);
+    CHECK(np2k_0530_b32(11u, 0x140u) == 1u &&
+          np2k_0530_b32(11u, 0x14u) == 880u &&
+          np2k_0530_b32(11u, 0x08u) == 40u &&
+          np2k_0530_b32(11u, 0x0Cu) == 40u &&
+          np2k_0530_b32(6u, 0x140u) == 1u &&
+          np2k_0530_b32(6u, 0x14u) == 850u &&
+          np2k_0530_b32(7u, 0x140u) == 0u &&
+          live->h1_pad75[1] == 32u &&
+          live->fuse.bird_last_eye_xy ==
+              (z8p_np2k_map_x(200u) | (z8p_np2k_map_y(100u) << 16)),
+          "0530 State0 promote eye cnt=%u sc=%u head=%u body=%u",
+          np2k_0530_b32(11u, 0x140u), np2k_0530_b32(11u, 0x14u),
+          np2k_0530_b32(6u, 0x140u), np2k_0530_b32(7u, 0x140u));
+
+    /* g2: Rev13 removed the uncorroborated warm body-only eye fallback, so a
+     * native body + lone 0x20 eye (no head/beak/crown) is NOT promoted. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 270u, 0u);
+    np2k_v4_box(&bb[1], 200u, 100u, 80u, 80u, 420u, 7u);
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 100u, 80u, 80u, 900u, 6u);
+    np2k_0530_frame(bb, 2u, raw, 1u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[1] == 32u &&
+          live->fuse.bird_last_eye_xy == 0u,
+          "0530 State0 uncorroborated eye rejected cnt=%u gate=%u",
+          np2k_0530_cnt(), live->h1_pad75[1]);
+
+    /* g3: eye outside the native bird's body/head -> not promoted. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    np2k_0530_strong(bb, 0u);
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 100u, 100u, 80u, 60u, 900u, 6u);
+    np2k_0530_frame(bb, 4u, raw, 1u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[1] == 32u &&
+          live->fuse.bird_last_eye_xy == 0u,
+          "0530 State0 eye outside native bird rejected cnt=%u",
+          np2k_0530_cnt());
+
+    /* g4: two native birds; the eye matches ONLY the second one -> still
+     * promoted (bkt 11 cnt == 1). */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    np2k_0530_strong(bb, 0u);
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 60u, 60u, 60u, 50u, 900u, 6u);
+    np2k_v4_box(&raw[1], 200u, 150u, 80u, 80u, 900u, 6u);
+    np2k_0530_frame(bb, 4u, raw, 2u);
+    CHECK(np2k_0530_b32(11u, 0x140u) == 1u &&
+          np2k_0530_b32(11u, 0x14u) == 880u &&
+          np2k_0530_b32(7u, 0x140u) == 0u,
+          "0530 State0 two-bird second match eye=%u sc=%u body=%u",
+          np2k_0530_b32(11u, 0x140u), np2k_0530_b32(11u, 0x14u),
+          np2k_0530_b32(7u, 0x140u));
+
+    /* g5: native body + real skeleton head, no eye -> bkt 6 head only,
+     * zero fake eye. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 200u, 150u, 80u, 60u, 500u, 7u);
+    np2k_v4_box(&bb[1], 200u, 110u, 36u, 36u, 460u, 1u);
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 150u, 80u, 60u, 900u, 6u);
+    np2k_0530_frame(bb, 2u, raw, 1u);
+    CHECK(np2k_0530_b32(6u, 0x140u) == 1u &&
+          np2k_0530_b32(6u, 0x14u) == 850u &&
+          np2k_0530_b32(11u, 0x140u) == 0u &&
+          np2k_0530_b32(10u, 0x140u) == 0u &&
+          np2k_0530_b32(7u, 0x140u) == 0u,
+          "0530 State0 real head no eye head=%u eye=%u/%u body=%u",
+          np2k_0530_b32(6u, 0x140u), np2k_0530_b32(10u, 0x140u),
+          np2k_0530_b32(11u, 0x140u), np2k_0530_b32(7u, 0x140u));
+
+    /* (h) warm miss (empty IPU-744 while h1_pad75[1] > 0): frame 1 rescue
+     * bkt 7 + 6 + 11, plus the +0x144 cutoff clamp (0->500, 800->800,
+     * 900->800). */
+    for (i = 0u; i < 3u; i++) {
+        uint16_t old = (i == 0u) ? 0u : ((i == 1u) ? 800u : 900u);
+        uint16_t want = (i == 0u) ? 500u : 800u;
+        live = np2k_0529_setup(c);
+        c->np2k_dual.mode_2c94 = 5u;
+        live->h1_pad75[1] = 45u;
+        memset(raw, 0, sizeof(raw));
+        np2k_0530_strong(bb, 0u);
+        np2k_init_h3_frame();
+        np2k_h3_boxes_arg(bb, 4u, h3_va);
+        np2k_put16(fc + 0x60u + 6u * 0x148u + 0x144u, old);
+        np2k_put16(fc + 0x60u + 7u * 0x148u + 0x144u, old);
+        np2k_put16(fc + 0x60u + 11u * 0x148u + 0x144u, old);
+        np2k_0530_h2_raw(raw, 0u, h2_va);
+        CHECK(np2k_0530_b32(7u, 0x140u) == 1u &&
+              np2k_0530_b32(6u, 0x140u) == 1u &&
+              np2k_0530_b32(11u, 0x140u) == 1u &&
+              np2k_0530_b32(7u, 0x14u) == 840u &&
+              np2k_0530_b32(6u, 0x14u) == 850u &&
+              np2k_0530_b32(11u, 0x14u) == 860u &&
+              np2k_0530_b32(11u, 0x08u) == 40u &&
+              np2k_0530_b32(11u, 0x0Cu) == 40u &&
+              (np2k_0530_b32(7u, 0x144u) & 0xFFFFu) == want &&
+              (np2k_0530_b32(6u, 0x144u) & 0xFFFFu) == want &&
+              (np2k_0530_b32(11u, 0x144u) & 0xFFFFu) == want &&
+              live->h1_pad75[0] == 0u,
+              "0530 warm miss old=%u cutoff=%u/%u/%u", (unsigned)old,
+              np2k_0530_b32(7u, 0x144u) & 0xFFFFu,
+              np2k_0530_b32(6u, 0x144u) & 0xFFFFu,
+              np2k_0530_b32(11u, 0x144u) & 0xFFFFu);
+    }
+
+    /* (i) native IPU-744 raw Bird warm gate at H2 with h2_arg == 0. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    put32le(g_np2k_ctx + Z8P_NP2K_IS_NP2K_1F_OFF, 0u);
+    np2k_put64(g_np2k_ctx + Z8P_NP2K_DESC_1F_OFF, NP2K_ARENA_VA_T);
+    put32le(g_np2k_arena + 0x40u, 5u);
+    put32le(g_np2k_ctx + Z8P_NP2K_BOX_1F_OFF + 8u, 5u);
+    put32le(g_np2k_ctx + Z8P_NP2K_BOX_1F_OFF + 12u, 999u);
+    for (i = 0u; i < 4u; i++) {
+        uint32_t base = Z8P_NP2K_BOX_1F_OFF + 16u * (i + 1u);
+        put32le(g_np2k_ctx + base + 8u, i + 6u);
+        put32le(g_np2k_ctx + base + 12u, 799u);
+    }
+    z8p_h2_people_capture(0ull);
+    CHECK(live->h1_pad75[1] == 0u,
+          "0530 IPU-744 raw all<800 gate=%u", live->h1_pad75[1]);
+    put32le(g_np2k_ctx + Z8P_NP2K_BOX_1F_OFF + 16u + 12u, 900u);
+    z8p_h2_people_capture(0ull);
+    CHECK(live->h1_pad75[1] == 32u,
+          "0530 IPU-744 raw bird>=800 gate=%u", live->h1_pad75[1]);
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    put32le(g_np2k_ctx + Z8P_NP2K_IS_NP2K_1F_OFF, 0u);
+    np2k_put64(g_np2k_ctx + Z8P_NP2K_DESC_1F_OFF, NP2K_ARENA_VA_T);
+    put32le(g_np2k_arena + 0x40u, 1u);
+    put32le(g_np2k_ctx + Z8P_NP2K_BOX_1F_OFF + 8u, 7u);
+    put32le(g_np2k_ctx + Z8P_NP2K_BOX_1F_OFF + 12u, 800u);
+    np2k_put16(g_np2k_ctx + Z8P_NP2K_THR_1F_OFF + 7u * 2u, 0u);
+    z8p_h2_people_capture(0ull);
+    CHECK(live->h1_pad75[1] == 32u,
+          "0530 IPU-744 zero-thr fallback gate=%u", live->h1_pad75[1]);
+
+    /* (i2) warm gate expiry: H1 mode!=5, stale cv_20. */
+    live = np2k_0529_setup(c);
+    live->h1_pad75[0] = 7u;
+    live->h1_pad75[1] = 45u;
+    put32le(g_np2k_arena + 0x1000u + 0x2C94u, 2u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(live->h1_pad75[0] == 0u && live->h1_pad75[1] == 0u,
+          "0530 H1 mode!=5 pads=%u/%u", live->h1_pad75[0],
+          live->h1_pad75[1]);
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_init_h3_frame();
+    np2k_h3_boxes_arg(bb, 0u, h3_va);
+    live->h1_pad75[0] = 9u;
+    live->h1_pad75[1] = 45u;
+    z8p_test_cv += 40000000ull;
+    np2k_init_h3_frame();
+    np2k_h3_boxes_arg(bb, 0u, h3_va);
+    CHECK(live->h1_pad75[0] == 0u && live->h1_pad75[1] == 0u,
+          "0530 stale cv_20 pads=%u/%u", live->h1_pad75[0],
+          live->h1_pad75[1]);
+
+    /* (i3) H3 empty frame keeps the warm gate; the H2 entry decrements it
+     * one Bird frame at a time. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    live->h1_pad75[1] = 5u;
+    np2k_init_h3_frame();
+    np2k_h3_boxes_arg(bb, 0u, h3_va);
+    CHECK(live->h1_pad75[1] == 5u && live->h1_pad75[0] == 0u,
+          "0530 H3 empty keeps gate=%u", live->h1_pad75[1]);
+    np2k_0530_h2_raw(raw, 0u, h2_va);
+    CHECK(live->h1_pad75[1] == 4u, "0530 H2 empty fade1=%u",
+          live->h1_pad75[1]);
+    np2k_0530_h2_raw(raw, 0u, h2_va);
+    CHECK(live->h1_pad75[1] == 3u && live->h1_pad75[0] == 0u,
+          "0530 H2 empty fade2=%u", live->h1_pad75[1]);
+
+    /* (j) cold FP never arms the warm gate nor unlocks 250/220 floors. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 270u, 0u);
+    np2k_v4_box(&bb[1], 203u, 96u, 10u, 10u, 230u, 3u);
+    for (f = 0u; f < 3u; f++) np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[1] == 0u &&
+          live->h1_pad75[0] == 0u,
+          "0530 cold 270/230 cnt=%u gate=%u streak=%u",
+          np2k_0530_cnt(), live->h1_pad75[1], live->h1_pad75[0]);
+
+    /* (k) cold Tier 2c support floors reject. */
+    {
+        static const struct {
+            uint16_t bsc, pcls, psc, py;
+        } rc[4] = {
+            {425u, 6u, 360u, 146u},
+            {440u, 5u, 325u, 175u},
+            {440u, 6u, 340u, 146u},
+            {440u, 1u, 230u, 110u},
+        };
+        for (i = 0u; i < 4u; i++) {
+            live = np2k_0529_setup(c);
+            c->np2k_dual.mode_2c94 = 5u;
+            memset(bb, 0, sizeof(bb));
+            memset(raw, 0, sizeof(raw));
+            np2k_v4_box(&bb[0], 200u, 150u, 80u, 60u, rc[i].bsc, 7u);
+            np2k_v4_box(&bb[1], 200u, rc[i].py, 20u, 10u, rc[i].psc,
+                        rc[i].pcls);
+            for (f = 0u; f < 2u; f++) np2k_0530_frame(bb, 2u, raw, 0u);
+            CHECK(np2k_0530_cnt() == 0u,
+                  "0530 cold T2c reject case=%u cnt=%u", i, np2k_0530_cnt());
+        }
+    }
+
+    /* (l) only a clearly inverted tail flips the head below body center.
+     * Rev13 keeps Tier 2c warm-only, so this path needs warm_bird != 0. */
+    for (i = 0u; i < 2u; i++) {
+        uint32_t ty = (i == 0u) ? 146u : 135u;
+        uint32_t wy = (i == 0u) ? 135u : 165u;
+        live = np2k_0529_setup(c);
+        c->np2k_dual.mode_2c94 = 5u;
+        live->h1_pad75[1] = 45u;
+        memset(bb, 0, sizeof(bb));
+        memset(raw, 0, sizeof(raw));
+        np2k_v4_box(&bb[0], 200u, 150u, 80u, 60u, 440u, 7u);
+        np2k_v4_box(&bb[1], 200u, ty, 20u, 10u, 360u, 6u);
+        for (f = 0u; f < 2u; f++) np2k_0530_frame(bb, 2u, raw, 0u);
+        CHECK(np2k_0530_b32(7u, 0x140u) == 1u &&
+              np2k_0530_b32(6u, 0x140u) == 1u &&
+              np2k_0530_b32(6u, 0x04u) == wy * 5u &&
+              np2k_0530_b32(6u, 0x14u) == 810u &&
+              np2k_0530_b32(7u, 0x14u) == 840u,
+              "0530 tail case=%u head_y=%u head_sc=%u body_sc=%u", i,
+              np2k_0530_b32(6u, 0x04u), np2k_0530_b32(6u, 0x14u),
+              np2k_0530_b32(7u, 0x14u));
+    }
+
+    /* (m) Rev13 removed the uncorroborated warm body-only eye fallback: it
+     * must reject; a Tier 2 head still yields; a wing never corroborates. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 45u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 270u, 0u);
+    np2k_v4_box(&bb[1], 200u, 100u, 80u, 80u, 420u, 7u);
+    np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u,
+          "0530 warm body-only eye rejected cnt=%u",
+          np2k_0530_cnt());
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 45u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 270u, 0u);
+    np2k_v4_box(&bb[1], 200u, 100u, 80u, 80u, 420u, 7u);
+    np2k_v4_box(&bb[2], 240u, 140u, 20u, 20u, 400u, 1u);
+    np2k_0530_frame(bb, 3u, raw, 0u);
+    CHECK(np2k_0530_b32(7u, 0x140u) == 1u &&
+          np2k_0530_b32(6u, 0x140u) == 1u &&
+          np2k_0530_b32(6u, 0x14u) == 850u &&
+          np2k_0530_b32(10u, 0x140u) == 0u &&
+          np2k_0530_b32(11u, 0x140u) == 0u,
+          "0530 warm eye yields to T2a head=%u eye=%u/%u",
+          np2k_0530_b32(6u, 0x14u), np2k_0530_b32(10u, 0x140u),
+          np2k_0530_b32(11u, 0x140u));
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 45u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 270u, 0u);
+    np2k_v4_box(&bb[1], 200u, 100u, 80u, 80u, 420u, 7u);
+    np2k_v4_box(&bb[2], 240u, 140u, 10u, 10u, 300u, 3u);
+    for (f = 0u; f < 2u; f++) np2k_0530_frame(bb, 3u, raw, 0u);
+    CHECK(np2k_0530_b32(7u, 0x140u) == 1u &&
+          np2k_0530_b32(6u, 0x140u) == 1u &&
+          np2k_0530_b32(6u, 0x14u) == 810u &&
+          np2k_0530_b32(10u, 0x140u) == 0u &&
+          np2k_0530_b32(11u, 0x140u) == 0u,
+          "0530 warm eye yields to T2c head=%u eye=%u/%u",
+          np2k_0530_b32(6u, 0x14u), np2k_0530_b32(10u, 0x140u),
+          np2k_0530_b32(11u, 0x140u));
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 45u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 270u, 0u);
+    np2k_v4_box(&bb[1], 200u, 100u, 80u, 80u, 420u, 7u);
+    np2k_v4_box(&bb[2], 200u, 100u, 30u, 20u, 360u, 4u);
+    for (f = 0u; f < 2u; f++) np2k_0530_frame(bb, 3u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u, "0530 warm wing eye reject cnt=%u",
+          np2k_0530_cnt());
+
+    /* (n) cold streak anchor stays on body center across tier flicker. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(live->h1_pad75[0] == 1u &&
+          live->h1_pad78 == (200u | (150u << 16)) && np2k_0530_cnt() == 0u,
+          "0530 cold tier1 anchor streak=%u xy=0x%x", live->h1_pad75[0],
+          live->h1_pad78);
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 200u, 110u, 36u, 36u, 460u, 1u);
+    np2k_v4_box(&bb[1], 200u, 150u, 80u, 60u, 500u, 7u);
+    np2k_v4_box(&bb[2], 200u, 180u, 20u, 10u, 360u, 6u);
+    np2k_0530_frame(bb, 3u, raw, 0u);
+    CHECK(live->h1_pad75[0] == 2u &&
+          live->h1_pad78 == (200u | (150u << 16)) &&
+          np2k_0530_cnt() == 0u,
+          "Rev14 0530 cold tier2 anchor frame2 hold streak=%u xy=0x%x",
+          live->h1_pad75[0], live->h1_pad78);
+    np2k_0530_frame(bb, 3u, raw, 0u);
+    CHECK(live->h1_pad75[0] == 3u &&
+          live->h1_pad78 == (200u | (150u << 16)) &&
+          np2k_0530_b32(7u, 0x140u) == 1u,
+          "0530 cold tier2 anchor streak=%u xy=0x%x body=%u",
+          live->h1_pad75[0], live->h1_pad78, np2k_0530_b32(7u, 0x140u));
+
+    /* (o) warm eye=360 + part=230 scores 810, never 920. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 45u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 360u, 0u);
+    np2k_v4_box(&bb[1], 203u, 96u, 10u, 10u, 230u, 3u);
+    np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(np2k_0530_b32(7u, 0x140u) == 1u &&
+          np2k_0530_b32(6u, 0x140u) == 1u &&
+          np2k_0530_b32(11u, 0x140u) == 1u &&
+          np2k_0530_b32(7u, 0x14u) == 810u &&
+          np2k_0530_b32(6u, 0x14u) == 810u &&
+          np2k_0530_b32(11u, 0x14u) == 810u &&
+          live->h1_pad75[0] == 0u,
+          "0530 warm 360/230 body=%u head=%u eye=%u",
+          np2k_0530_b32(7u, 0x14u), np2k_0530_b32(6u, 0x14u),
+          np2k_0530_b32(11u, 0x14u));
+
+    /* (q1) downstream: Mode 1 native P4 eye -> 100% yield, coordinates
+     * untouched, bird_last_eye_xy refreshed to the native eye. */
+    ex = z8p_np2k_map_x(186u);
+    ey = z8p_np2k_map_y(121u);
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 186u, 121u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 190u, 116u, 10u, 10u, 450u, 3u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_0530_bird_rec(1u, ++seq, ex + 200u, ey, 80u);
+    rec = r + 0x10u;
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 0 && np2k_get16(rec + 0x74u) == ex + 200u &&
+          np2k_get16(rec + 0x76u) == ey &&
+          live->fuse.bird_last_eye_xy == ((ex + 200u) | (ey << 16)) &&
+          live->bird_last_eye_cv != 0u,
+          "0530 mode1 P4 native yield ret=%d xy=%u,%u eye=0x%x", got,
+          np2k_get16(rec + 0x74u), np2k_get16(rec + 0x76u),
+          live->fuse.bird_last_eye_xy);
+
+    /* (q2) downstream: Mode 2 tight P3 eye (<= 220) -> 100% yield, box
+     * untouched, bird_last_eye_xy refreshed to the native P3 centre. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 186u, 121u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 190u, 116u, 10u, 10u, 450u, 3u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_0530_bird_rec(2u, ++seq, ex + 200u, ey, 80u);
+    rec = r + 0x10u;
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 0 && np2k_get16(rec + 0x60u) == ex + 200u &&
+          np2k_get16(rec + 0x62u) == ey &&
+          live->fuse.bird_last_eye_xy == ((ex + 200u) | (ey << 16)) &&
+          live->bird_last_eye_cv != 0u,
+          "0530 mode2 tight P3 native yield ret=%d xy=%u,%u eye=0x%x", got,
+          np2k_get16(rec + 0x60u), np2k_get16(rec + 0x62u),
+          live->fuse.bird_last_eye_xy);
+
+    /* (q3) Rev7: a live P3 yields regardless of width.  Even with a fresh
+     * ipu760_last_cv nothing is refined; the P3 keeps steering AF. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 186u, 121u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 190u, 116u, 10u, 10u, 450u, 3u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 2u, ++seq);
+    rec = r + 0x10u;
+    put32le(r + 0x08u, 0x00010101u);
+    put32le(rec + 0x10u, 2u);
+    put32le(rec + 0x14u, 1u);
+    put32le(rec + 0x18u, 1u);
+    put32le(rec + 0x1Cu, 900u);
+    np2k_part(rec, 3u, ex + 200u, ey, 260u, 160u, 800u, 0u);
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 0 && np2k_get16(rec + 0x60u) == ex + 200u &&
+          np2k_get16(rec + 0x62u) == ey &&
+          live->fuse.bird_last_eye_xy == ((ex + 200u) | (ey << 16)),
+          "0530 large live P3 yields ret=%d xy=%u,%u", got,
+          np2k_get16(rec + 0x60u), np2k_get16(rec + 0x62u));
+    live->ipu760_last_cv = z8p_test_cv;
+    r = np2k_new_result(0x100000u, 2u, ++seq);
+    rec = r + 0x10u;
+    put32le(r + 0x08u, 0x00010101u);
+    put32le(rec + 0x10u, 2u);
+    put32le(rec + 0x14u, 1u);
+    put32le(rec + 0x18u, 1u);
+    put32le(rec + 0x1Cu, 900u);
+    np2k_part(rec, 3u, ex + 200u, ey, 260u, 160u, 800u, 0u);
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 0 && live->fuse.bird_reject_gate == 0u &&
+          np2k_get16(rec + 0x60u) == ex + 200u,
+          "0530 large live P3 ignores ipu760 gate ret=%d rejects=%u", got,
+          live->fuse.bird_reject_gate);
+
+    /* Body-only P0 (mode 2) with fresh ipu760 still refines to the eye. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 192u, 110u, 10u, 10u, 500u, 3u); /* crown */
+    np2k_v4_box(&bb[1], 192u, 140u, 80u, 60u, 500u, 7u); /* body  */
+    np2k_h3_boxes(bb, 2u);
+    live->ipu760_last_cv = z8p_test_cv;
+    r = np2k_new_result(0x100000u, 2u, ++seq);
+    rec = r + 0x10u;
+    put32le(r + 0x08u, 0x00010101u);
+    put32le(rec + 0x10u, 2u);
+    put32le(rec + 0x14u, 1u);
+    put32le(rec + 0x18u, 1u);
+    put32le(rec + 0x1Cu, 900u);
+    np2k_part(rec, 0u, 4128u, 2752u, 400u, 300u, 900u, 0u);
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 1 && np2k_get16(rec + 0x60u) == z8p_np2k_map_x(192u) &&
+          np2k_get16(rec + 0x62u) == z8p_np2k_map_y(110u),
+          "0530 body-only P0 fresh ipu760 refines ret=%d xy=%u,%u",
+          got, np2k_get16(rec + 0x60u), np2k_get16(rec + 0x62u));
+
+    /* Body-only P1_ANIMAL (mode 1) with fresh ipu760 still refines. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 192u, 110u, 10u, 10u, 500u, 3u);
+    np2k_v4_box(&bb[1], 192u, 140u, 80u, 60u, 500u, 7u);
+    np2k_h3_boxes(bb, 2u);
+    live->ipu760_last_cv = z8p_test_cv;
+    r = np2k_v4_bird_result();
+    rec = r + 0x10u;
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 1, "0530 body-only P1_ANIMAL fresh ipu760 refines ret=%d",
+          got);
+
+    /* (q4) Rev7: a small live P3 (21x22, below the 32 px P3 activation
+     * floor) with a live P0 body still yields; the P3 is never overwritten
+     * and bird_last_eye_xy follows the P3 centre. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 186u, 121u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 190u, 116u, 10u, 10u, 450u, 3u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 2u, ++seq);
+    rec = r + 0x10u;
+    put32le(r + 0x08u, 0x00010101u);
+    put32le(rec + 0x10u, 2u);
+    put32le(rec + 0x14u, 1u);
+    put32le(rec + 0x18u, 1u);
+    put32le(rec + 0x1Cu, 900u);
+    np2k_part(rec, 0u, 4128u, 2752u, 400u, 300u, 900u, 0u); /* live P0 */
+    np2k_part(rec, 3u, 2000u, 1500u, 21u, 22u, 800u, 0u);   /* small P3 */
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 0 && np2k_get16(rec + 0x60u) == 2000u &&
+          np2k_get16(rec + 0x62u) == 1500u &&
+          np2k_get16(rec + 0x64u) == 21u &&
+          np2k_get16(rec + 0x66u) == 22u &&
+          np2k_get16(rec + 0x6Au) == 0u &&
+          live->fuse.bird_last_eye_xy == (2000u | (1500u << 16)) &&
+          live->bird_last_eye_cv != 0u &&
+          live->fuse.bird_reject_gate == 0u,
+          "0530 small live P3 yields ret=%d P3=%ux%u eye=0x%x", got,
+          np2k_get16(rec + 0x64u), np2k_get16(rec + 0x66u),
+          live->fuse.bird_last_eye_xy);
+
+    /* (q5a) Rev7: flagged stale P3 (400x300, flag==1) with a live P0 and a
+     * fresh 0x20 Tier-1 eye reloads the anchor from P0 and promotes the eye
+     * into P3 with flag cleared. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 186u, 121u, 8u, 8u, 520u, 0u);   /* eye   */
+    np2k_v4_box(&bb[1], 190u, 116u, 10u, 10u, 450u, 3u); /* crown */
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 2u, ++seq);
+    rec = r + 0x10u;
+    put32le(r + 0x08u, 0x00010101u);
+    put32le(rec + 0x10u, 2u);
+    put32le(rec + 0x14u, 1u);
+    put32le(rec + 0x18u, 1u);
+    put32le(rec + 0x1Cu, 900u);
+    np2k_part(rec, 0u, 4128u, 2752u, 400u, 300u, 900u, 0u); /* live P0 */
+    np2k_part(rec, 3u, 2000u, 1500u, 400u, 300u, 800u, 1u); /* stale P3 */
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 1 && live->fuse.bird_promote_p3 == 1u,
+          "0530 flagged P3 promotes from live P0 ret=%d promote=%u", got,
+          live->fuse.bird_promote_p3);
+    CHECK(np2k_get16(rec + 0x60u) == z8p_np2k_map_x(186u) &&
+          np2k_get16(rec + 0x62u) == z8p_np2k_map_y(121u) &&
+          np2k_get16(rec + 0x64u) == ((400u * 115u + 128u) >> 8) &&
+          np2k_get16(rec + 0x66u) == ((300u * 128u + 128u) >> 8) &&
+          np2k_get16(rec + 0x68u) == 900u &&
+          np2k_get16(rec + 0x6Au) == 0u,
+          "0530 promoted P3 %u,%u %ux%u sc=%u flag=%u",
+          np2k_get16(rec + 0x60u), np2k_get16(rec + 0x62u),
+          np2k_get16(rec + 0x64u), np2k_get16(rec + 0x66u),
+          np2k_get16(rec + 0x68u), np2k_get16(rec + 0x6Au));
+
+    /* (q5b) Rev7: a flagged stale P3 with NO live P0 (zero size) is rejected
+     * and the record is left untouched. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 186u, 121u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 190u, 116u, 10u, 10u, 450u, 3u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 2u, ++seq);
+    rec = r + 0x10u;
+    put32le(r + 0x08u, 0x00010101u);
+    put32le(rec + 0x10u, 2u);
+    put32le(rec + 0x14u, 1u);
+    put32le(rec + 0x18u, 1u);
+    put32le(rec + 0x1Cu, 900u);
+    np2k_part(rec, 0u, 0u, 0u, 0u, 0u, 0u, 0u);             /* no live P0 */
+    np2k_part(rec, 3u, 2000u, 1500u, 400u, 300u, 800u, 1u); /* stale P3 */
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 0 && live->fuse.bird_promote_p3 == 0u &&
+          np2k_get16(rec + 0x60u) == 2000u &&
+          np2k_get16(rec + 0x62u) == 1500u &&
+          np2k_get16(rec + 0x64u) == 400u &&
+          np2k_get16(rec + 0x66u) == 300u &&
+          np2k_get16(rec + 0x6Au) == 1u,
+          "0530 flagged P3 no live P0 leaves record untouched ret=%d", got);
+
+    /* (q5c) Rev7: flagged P0 (flag==1) is not a live anchor either. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 186u, 121u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 190u, 116u, 10u, 10u, 450u, 3u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 2u, ++seq);
+    rec = r + 0x10u;
+    put32le(r + 0x08u, 0x00010101u);
+    put32le(rec + 0x10u, 2u);
+    put32le(rec + 0x14u, 1u);
+    put32le(rec + 0x18u, 1u);
+    put32le(rec + 0x1Cu, 900u);
+    np2k_part(rec, 0u, 4000u, 2600u, 400u, 300u, 900u, 1u); /* flagged P0 */
+    np2k_part(rec, 3u, 2000u, 1500u, 400u, 300u, 800u, 1u); /* stale P3 */
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 0 && live->fuse.bird_promote_p3 == 0u &&
+          np2k_get16(rec + 0x60u) == 2000u &&
+          np2k_get16(rec + 0x62u) == 1500u &&
+          np2k_get16(rec + 0x6Au) == 1u,
+          "0530 flagged P3 + flagged P0 rejected ret=%d", got);
+
+    /* Rev7: the active mode==1 frame latches the prototype; inactive mode==1
+     * placeholders (type 7 / cls 6 / valid 0) are rejected with NO Case 2
+     * synthetic bridge. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 212u, 121u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 218u, 121u, 8u, 8u, 600u, 2u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 1u, ++seq);
+    put32le(r + 0x08u, 0x00010101u);
+    rec = r + 0x10u;
+    put32le(rec + 0x10u, 2u);
+    put32le(rec + 0x14u, 2u);
+    put32le(rec + 0x18u, 1u);
+    put32le(rec + 0x1Cu, 880u);
+    np2k_part(rec, 0u, 4000u, 2600u, 500u, 400u, 880u, 0u);
+    np2k_part(rec, 4u, 0u, 0u, 0u, 0u, 0u, 1u);
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 1 && live->saved_bird_valid == 1u &&
+          live->saved_bird_mode == 1u,
+          "0530 mode1 prototype latch ret=%d valid=%u mode=%u", got,
+          live->saved_bird_valid, live->saved_bird_mode);
+    np2k_h3_boxes(bb, 2u);
+    live->ipu760_last_cv = z8p_test_cv;
+    r = np2k_new_result(0x100000u, 1u, ++seq);
+    put32le(r + 0x10u + 0x10u, 7u);
+    put32le(r + 0x10u + 0x14u, 6u);
+    put32le(r + 0x10u + 0x18u, 0u);
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 0 && live->saved_bird_bridge_run == 0u &&
+          np2k_get32(r + 0x10u + 0x10u) == 7u &&
+          np2k_get32(r + 0x10u + 0x14u) == 6u,
+          "0530 inactive mode1 placeholder rejected ret=%d run=%u", got,
+          live->saved_bird_bridge_run);
+    np2k_h3_boxes(bb, 2u);
+    z8p_test_cv += 4375000ull; /* +70 ms @ 62.5 MHz > 65 ms */
+    r = np2k_new_result(0x100000u, 1u, ++seq);
+    put32le(r + 0x10u + 0x10u, 7u);
+    put32le(r + 0x10u + 0x14u, 6u);
+    put32le(r + 0x10u + 0x18u, 0u);
+    got = z8p_np2k_bird_fuse(c, r);
+    CHECK(got == 0 && live->saved_bird_bridge_run == 0u,
+          "0530 inactive mode1 placeholder still rejected ret=%d run=%u",
+          got, live->saved_bird_bridge_run);
+
+    /* ---- Rev10: warm spatial lock proximity gate + border filter -------- */
+    /* Rev10-1: warm near target accepted on frame 1 and re-locks. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 150u, 80u, 60u, 900u, 6u);
+    np2k_0530_frame(bb, 0u, raw, 1u);
+    CHECK(live->h1_pad75[1] == 32u &&
+          live->h1_pad78 == (200u | (150u << 16)),
+          "Rev10-1 warm arm gate=%u xy=0x%x", live->h1_pad75[1],
+          live->h1_pad78);
+    memset(raw, 0, sizeof(raw));
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 220u, 90u, 8u, 8u, 520u, 0u);    /* eye   */
+    np2k_v4_box(&bb[1], 223u, 86u, 10u, 10u, 420u, 3u);  /* crown */
+    np2k_v4_box(&bb[2], 220u, 88u, 30u, 30u, 450u, 1u);  /* head  */
+    np2k_v4_box(&bb[3], 220u, 140u, 80u, 80u, 500u, 7u); /* body  */
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    /* Rev13: warm injection never overwrites h1_pad78; it stays pinned to
+     * the last native position. */
+    CHECK(np2k_0530_cnt() > 0u && live->h1_pad75[0] == 0u &&
+          live->h1_pad78 == (200u | (150u << 16)),
+          "Rev10-1 warm near frame1 cnt=%u streak=%u xy=0x%x",
+          np2k_0530_cnt(), live->h1_pad75[0], live->h1_pad78);
+
+    /* Rev10-2: warm far clutter rejected on frames 1, 2 and 3. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 100u, 120u, 80u, 60u, 900u, 6u);
+    np2k_0530_frame(bb, 0u, raw, 1u);
+    CHECK(live->h1_pad78 == (100u | (120u << 16)),
+          "Rev10-2 warm arm xy=0x%x", live->h1_pad78);
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&bb[0], 320u, 70u, 8u, 8u, 520u, 0u);    /* far eye   */
+    np2k_v4_box(&bb[1], 323u, 66u, 10u, 10u, 420u, 3u);  /* far crown */
+    np2k_v4_box(&bb[2], 320u, 68u, 30u, 30u, 450u, 1u);  /* far head  */
+    np2k_v4_box(&bb[3], 320u, 120u, 80u, 60u, 500u, 7u); /* far body  */
+    for (f = 0u; f < 3u; f++) np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 0u &&
+          live->h1_pad78 == (100u | (120u << 16)),
+          "Rev10-2 warm far reject cnt=%u streak=%u xy=0x%x",
+          np2k_0530_cnt(), live->h1_pad75[0], live->h1_pad78);
+
+    /* Rev10-3: clutter -> empty 0x20 frame -> clutter while warm. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 100u, 120u, 80u, 60u, 900u, 6u);
+    np2k_0530_frame(bb, 0u, raw, 1u);
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&bb[0], 320u, 70u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 323u, 66u, 10u, 10u, 420u, 3u);
+    np2k_v4_box(&bb[2], 320u, 68u, 30u, 30u, 450u, 1u);
+    np2k_v4_box(&bb[3], 320u, 120u, 80u, 60u, 500u, 7u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u &&
+          live->h1_pad78 == (100u | (120u << 16)),
+          "Rev10-3 clutter1 cnt=%u xy=0x%x", np2k_0530_cnt(),
+          live->h1_pad78);
+    memset(bb, 0, sizeof(bb));
+    np2k_0530_frame(bb, 0u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u &&
+          live->h1_pad78 == (100u | (120u << 16)),
+          "Rev10-3 empty cnt=%u xy=0x%x", np2k_0530_cnt(),
+          live->h1_pad78);
+    np2k_v4_box(&bb[0], 320u, 70u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 323u, 66u, 10u, 10u, 420u, 3u);
+    np2k_v4_box(&bb[2], 320u, 68u, 30u, 30u, 450u, 1u);
+    np2k_v4_box(&bb[3], 320u, 120u, 80u, 60u, 500u, 7u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u &&
+          live->h1_pad78 == (100u | (120u << 16)),
+          "Rev10-3 clutter2 cnt=%u xy=0x%x", np2k_0530_cnt(),
+          live->h1_pad78);
+
+    /* Rev10-4: near low-score bird beats far high-score clutter. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 100u, 120u, 80u, 60u, 900u, 6u);
+    np2k_0530_frame(bb, 0u, raw, 1u);
+    memset(raw, 0, sizeof(raw));
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 100u, 70u, 8u, 8u, 280u, 0u);    /* near eye   */
+    np2k_v4_box(&bb[1], 103u, 66u, 10u, 10u, 240u, 3u);  /* near crown */
+    np2k_v4_box(&bb[2], 100u, 120u, 120u, 120u, 500u, 7u); /* near body  */
+    np2k_v4_box(&bb[3], 320u, 70u, 8u, 8u, 700u, 0u);    /* far eye    */
+    np2k_v4_box(&bb[4], 323u, 66u, 10u, 10u, 600u, 3u);  /* far crown  */
+    np2k_0530_frame(bb, 5u, raw, 0u);
+    CHECK(np2k_0530_b32(7u, 0x140u) == 1u &&
+          np2k_0530_b32(7u, 0x00u) == 500u &&
+          np2k_0530_b32(7u, 0x04u) == 600u &&
+          np2k_0530_b32(11u, 0x140u) == 1u &&
+          np2k_0530_b32(11u, 0x00u) == 500u &&
+          np2k_0530_b32(11u, 0x04u) == 350u,
+          "Rev10-4 near wins body=%u/%u,%u eye=%u/%u,%u",
+          np2k_0530_b32(7u, 0x140u), np2k_0530_b32(7u, 0x00u),
+          np2k_0530_b32(7u, 0x04u), np2k_0530_b32(11u, 0x140u),
+          np2k_0530_b32(11u, 0x00u), np2k_0530_b32(11u, 0x04u));
+
+    /* Rev10-5: Rev13 tightened the lock radius to 44 px, so an eye 100 px
+     * from the native anchor that is NOT inside the body + 16 px margin is
+     * now rejected even when the body is large and centred on the anchor. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 150u, 80u, 60u, 900u, 6u);
+    np2k_0530_frame(bb, 0u, raw, 1u);
+    memset(raw, 0, sizeof(raw));
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 200u, 50u, 8u, 8u, 520u, 0u);      /* eye   */
+    np2k_v4_box(&bb[1], 203u, 46u, 10u, 10u, 420u, 3u);    /* crown */
+    np2k_v4_box(&bb[2], 200u, 150u, 120u, 120u, 500u, 7u); /* body  */
+    np2k_0530_frame(bb, 3u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u &&
+          live->h1_pad78 == (200u | (150u << 16)),
+          "Rev10-5 distant eye rejected cnt=%u xy=0x%x",
+          np2k_0530_cnt(), live->h1_pad78);
+
+    /* Rev10-6: zero-size native eye clears a stale cold lock and rescues. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad78 = (50u | (50u << 16));
+    live->h1_pad75[1] = 0u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 120u, 80u, 0u, 0u, 900u, 8u);
+    np2k_v4_box(&bb[0], 200u, 50u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 203u, 46u, 10u, 10u, 420u, 3u);
+    np2k_v4_box(&bb[2], 200u, 48u, 30u, 30u, 450u, 1u);
+    np2k_v4_box(&bb[3], 200u, 100u, 80u, 60u, 500u, 7u);
+    np2k_0530_frame(bb, 4u, raw, 1u);
+    /* A zero-size native eye arms the warm gate but clears the stale cold
+     * anchor; warm injection then keeps that cleared anchor (no overwrite). */
+    CHECK(live->h1_pad75[1] == 32u && np2k_0530_cnt() > 0u &&
+          live->h1_pad78 == 0u,
+          "Rev10-6 zero-size eye rescue gate=%u cnt=%u xy=0x%x",
+          live->h1_pad75[1], np2k_0530_cnt(), live->h1_pad78);
+
+    /* Rev10-7: h1_pad78 cleared on warm expiry, stale cv_20 and mode!=5. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 1u;
+    live->h1_pad78 = (123u | (45u << 16));
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_frame(bb, 0u, raw, 0u);
+    CHECK(live->h1_pad75[1] == 0u && live->h1_pad78 == 0u,
+          "Rev10-7a warm expiry gate=%u xy=0x%x", live->h1_pad75[1],
+          live->h1_pad78);
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_init_h3_frame();
+    np2k_h3_boxes_arg(bb, 0u, h3_va);
+    live->h1_pad75[0] = 9u;
+    live->h1_pad75[1] = 45u;
+    live->h1_pad78 = (77u | (88u << 16));
+    z8p_test_cv += 40000000ull;
+    np2k_init_h3_frame();
+    np2k_h3_boxes_arg(bb, 0u, h3_va);
+    CHECK(live->h1_pad75[0] == 0u && live->h1_pad75[1] == 0u &&
+          live->h1_pad78 == 0u,
+          "Rev10-7b stale cv_20 pads=%u/%u xy=0x%x", live->h1_pad75[0],
+          live->h1_pad75[1], live->h1_pad78);
+    live = np2k_0529_setup(c);
+    live->h1_pad78 = (66u | (77u << 16));
+    put32le(g_np2k_arena + 0x1000u + 0x2C94u, 2u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(live->h1_pad78 == 0u,
+          "Rev10-7c H1 mode!=5 xy=0x%x", live->h1_pad78);
+
+    /* Rev10-8: border padding filter at x=4 (score 379 vs 380). */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&bb[0], 4u, 100u, 8u, 8u, 480u, 0u);   /* border eye   */
+    np2k_v4_box(&bb[1], 4u, 100u, 10u, 10u, 379u, 3u); /* border crown */
+    np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 0u,
+          "Rev10-8a border 379 dropped cnt=%u streak=%u",
+          np2k_0530_cnt(), live->h1_pad75[0]);
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&bb[0], 4u, 100u, 8u, 8u, 480u, 0u);
+    np2k_v4_box(&bb[1], 4u, 100u, 10u, 10u, 380u, 3u);
+    np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 1u,
+          "Rev10-8b border 380 frame1 cnt=%u streak=%u",
+          np2k_0530_cnt(), live->h1_pad75[0]);
+    np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 2u,
+          "Rev10-8b border 380 frame2 cnt=%u streak=%u",
+          np2k_0530_cnt(), live->h1_pad75[0]);
+    np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(np2k_0530_cnt() > 0u,
+          "Rev10-8b border 380 frame3 cnt=%u", np2k_0530_cnt());
+
+    printf("R0530 Bird UPIN PASS (Rev13 same-frame H2<->H3) cold 2-frame "
+           "confirm/restart/empty-reset, buried-eye zero-fake-eye, mode "
+           "isolation, pause H2 gates, State0 native-eye 100%% yield, State0 "
+           "promote strong/second-bird/head-only (uncorroborated weak eye "
+           "rejected), warm miss rescue +0x144 clamp, IPU-744 warm gate "
+           "32/expiry, Tier2c warm-only/tail flip, Rev7 live-P3 yield "
+           "(small/large), flagged-P3 P0 reload/promote/reject, no Case2 "
+           "bridge\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Rev13: same-frame H2 <-> H3 Bird UPIN handshake + anti-flying-box.  */
+/* ------------------------------------------------------------------ */
+static void test_rel0513_bird_rev13(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_live_t *live;
+    uint8_t *fc = g_np2k_ctx2;
+    uint8_t *a = g_np2k_arena;
+    uint64_t h2_va = Z8P_NP2K_CTX_STATE_VA + 0x29A8ull;
+    uint64_t h3_va = Z8P_NP2K_CTX_STATE_VA + 0x29F8ull;
+    np2k_tbox_t bb[6], raw[3];
+    uint32_t f, off;
+    /* Rev15: strong eyes (520 + crown 420) now re-enter up to 60 px, so the
+     * strong clutter offsets start beyond 60 px. */
+    static const uint32_t offs[4] = {62u, 80u, 100u, 172u};
+
+    /* 1. Order 1: H3 first with done2 == 0 defers; H2 second relays. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 10u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    np2k_init_h3_frame();
+    np2k_h3_boxes_arg(bb, 4u, h3_va);
+    CHECK(np2k_0530_cnt() == 0u &&
+          live->up_pend_fctx == Z8P_NP2K_CTX_STATE_VA &&
+          live->up_pend_n == 4u,
+          "Rev13-1 Order1 H3-first defers fctx=0x%llx n=%u",
+          (unsigned long long)live->up_pend_fctx, live->up_pend_n);
+    np2k_0530_h2_raw(raw, 0u, h2_va);
+    CHECK(np2k_0530_cnt() > 0u && live->up_pend_fctx == 0ull &&
+          live->up_pend_n == 0u,
+          "Rev13-1 Order1 same-frame relay succeeds cnt=%u",
+          np2k_0530_cnt());
+
+    /* 2. Order 2: H2 first marks + done2 == 1, H3 second injects. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 10u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    np2k_init_h3_frame();
+    fc[0x26D2u] = 1u;
+    np2k_0530_h2_raw(raw, 0u, h2_va);
+    CHECK(live->h1_pad75[1] == 9u && np2k_0530_cnt() == 0u &&
+          live->up_pend_fctx == Z8P_NP2K_CTX_STATE_VA &&
+          (live->up_pend_n & 0x80000000u) != 0u,
+          "Rev13-2 Order2 H2 marks only gate=%u cnt=%u",
+          live->h1_pad75[1], np2k_0530_cnt());
+    np2k_h3_boxes_arg(bb, 4u, h3_va);
+    CHECK(live->h1_pad75[1] == 9u && np2k_0530_cnt() > 0u &&
+          live->up_pend_fctx == 0ull && live->up_pend_n == 0u &&
+          np2k_get16(a + 0xC00u) == 0u,
+          "Rev13-2 Order2 H3 injects gate=%u cnt=%u desc=%u",
+          live->h1_pad75[1], np2k_0530_cnt(), np2k_get16(a + 0xC00u));
+
+    /* 2b. Cold streak advances once per frame (H3 only, never H2). */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    np2k_init_h3_frame();
+    fc[0x26D2u] = 1u;
+    np2k_0530_h2_raw(raw, 0u, h2_va);
+    CHECK(live->h1_pad75[0] == 0u && np2k_0530_cnt() == 0u,
+          "Rev13-2b H2 alone advances no cold streak=%u",
+          live->h1_pad75[0]);
+    np2k_h3_boxes_arg(bb, 4u, h3_va);
+    CHECK(live->h1_pad75[0] == 1u && np2k_0530_cnt() == 0u,
+          "Rev13-2b H3 advances cold streak exactly once=%u cnt=%u",
+          live->h1_pad75[0], np2k_0530_cnt());
+
+    /* 3. Cross-frame rejection: stale frame N-1 boxes_20 must never be
+     * replayed by H2(N) when H1 starts frame N first. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 10u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    np2k_init_h3_frame();
+    np2k_h3_boxes_arg(bb, 4u, h3_va);        /* frame N-1 publishes boxes_20 */
+    CHECK(live->up_pend_fctx == Z8P_NP2K_CTX_STATE_VA &&
+          live->up_pend_n == 4u && live->n_20 >= 4u,
+          "Rev13-3 frame N-1 boxes_20 present n=%u", live->n_20);
+    put32le(fc + 0x28u, 0x703u);
+    put32le(a + 0x1000u + 0x2C94u, 5u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(live->up_pend_fctx == 0ull && live->up_pend_n == 0u,
+          "Rev13-3 H1 clears pending handshake");
+    np2k_init_h3_frame();
+    fc[0x26D2u] = 1u;
+    np2k_0530_h2_raw(raw, 0u, h2_va);        /* H2(N) before H3(N) */
+    CHECK(np2k_0530_cnt() == 0u &&
+          live->up_pend_n == 0x80000000u,
+          "Rev13-3 H2(N) never injects stale N-1 boxes cnt=%u pend=0x%x",
+          np2k_0530_cnt(), live->up_pend_n);
+
+    /* 4. Rev14: stale done2 == 1 without an H2 marker now defers cleanly;
+     * the following H2 consumes the same-frame boxes and injects. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 10u;
+    live->up_pend_fctx = 0ull;
+    live->up_pend_n = 0u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    np2k_init_h3_frame();
+    fc[0x26D2u] = 1u;
+    np2k_h3_boxes_arg(bb, 4u, h3_va);
+    CHECK(np2k_0530_cnt() == 0u &&
+          live->up_pend_fctx == Z8P_NP2K_CTX_STATE_VA &&
+          live->up_pend_n == 4u && live->h1_pad75[1] == 10u,
+          "Rev14-4 stale done2 defers cnt=%u pend=0x%x n=%u gate=%u",
+          np2k_0530_cnt(), (unsigned)live->up_pend_n,
+          live->up_pend_fctx == Z8P_NP2K_CTX_STATE_VA ? 4u : 0u,
+          live->h1_pad75[1]);
+    np2k_0530_h2_raw(raw, 0u, h2_va);
+    CHECK(np2k_0530_cnt() > 0u && live->up_pend_fctx == 0ull &&
+          live->up_pend_n == 0u,
+          "Rev14-4 stale done2 completes at H2 cnt=%u",
+          np2k_0530_cnt());
+
+    /* 5. H3-second native bucket present (cnt_body == 1) but raw count == 0:
+     * Blockers yields instead of falling into State 1/2. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 10u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    np2k_init_h3_frame();
+    fc[0x26D2u] = 1u;
+    np2k_0530_h2_raw(raw, 0u, h2_va);
+    put32le(fc + 0x60u + 7u * 0x148u + 0x140u, 1u);
+    np2k_h3_boxes_arg(bb, 4u, h3_va);
+    CHECK(np2k_0530_b32(7u, 0x140u) == 1u &&
+          np2k_0530_b32(6u, 0x140u) == 0u &&
+          np2k_0530_b32(10u, 0x140u) == 0u &&
+          np2k_0530_b32(11u, 0x140u) == 0u &&
+          live->h1_pad75[0] == 0u,
+          "Rev13-5 native bucket + raw0 yields b7=%u b6=%u streak=%u",
+          np2k_0530_b32(7u, 0x140u), np2k_0530_b32(6u, 0x140u),
+          live->h1_pad75[0]);
+
+    /* 6. Empty H3 (lpub == 0) resets the cold streak in BOTH orders. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[0] = 1u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_init_h3_frame();
+    np2k_h3_boxes_arg(bb, 0u, h3_va);
+    CHECK(live->h1_pad75[0] == 1u &&
+          live->up_pend_fctx == Z8P_NP2K_CTX_STATE_VA &&
+          live->up_pend_n == 0u,
+          "Rev13-6 Order1 empty H3 defers n=0");
+    np2k_0530_h2_raw(raw, 0u, h2_va);
+    CHECK(live->h1_pad75[0] == 0u && np2k_0530_cnt() == 0u,
+          "Rev13-6 Order1 empty H3 resets at H2 streak=%u",
+          live->h1_pad75[0]);
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[0] = 1u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_init_h3_frame();
+    fc[0x26D2u] = 1u;
+    np2k_0530_h2_raw(raw, 0u, h2_va);
+    CHECK(live->h1_pad75[0] == 1u,
+          "Rev13-6 Order2 H2 keeps streak until H3");
+    np2k_h3_boxes_arg(bb, 0u, h3_va);
+    CHECK(live->h1_pad75[0] == 0u && np2k_0530_cnt() == 0u,
+          "Rev13-6 Order2 empty H3 resets streak=%u",
+          live->h1_pad75[0]);
+
+    /* 7. Cold "nothing found" (warm_bird == 0, body + tail only) returns 0:
+     * no Tier 2c cold box and no (0,0) fabricated box. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&bb[0], 200u, 150u, 80u, 60u, 500u, 7u);  /* body */
+    np2k_v4_box(&bb[1], 200u, 146u, 20u, 10u, 360u, 6u);  /* tail */
+    for (f = 0u; f < 2u; f++) np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 0u,
+          "Rev13-7 cold body+tail fabricates nothing cnt=%u streak=%u",
+          np2k_0530_cnt(), live->h1_pad75[0]);
+
+    /* 8. Clutter 45..172 px from the native lock is rejected, and the warm
+     * anchor stays pinned to the last NATIVE position across 18 frames. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 100u, 120u, 80u, 60u, 900u, 6u);
+    np2k_init_h3_frame();
+    fc[0x26D2u] = 1u;
+    np2k_0530_h2_raw(raw, 1u, h2_va);
+    np2k_h3_boxes_arg(bb, 0u, h3_va);
+    CHECK(live->h1_pad75[1] == 32u &&
+          live->h1_pad78 == (100u | (120u << 16)),
+          "Rev13-8 native anchor armed gate=%u xy=0x%x",
+          live->h1_pad75[1], live->h1_pad78);
+    live->h1_pad75[1] = 40u;
+    for (f = 0u; f < 18u; f++) {
+        off = offs[f & 3u];
+        memset(bb, 0, sizeof(bb));
+        memset(raw, 0, sizeof(raw));
+        np2k_v4_box(&bb[0], 100u + off, 120u, 8u, 8u, 520u, 0u);
+        np2k_v4_box(&bb[1], 103u + off, 116u, 10u, 10u, 420u, 3u);
+        np2k_v4_box(&bb[2], 100u + off, 118u, 30u, 30u, 450u, 1u);
+        np2k_v4_box(&bb[3], 100u + off, 150u, 80u, 60u, 500u, 7u);
+        np2k_0530_frame(bb, 4u, raw, 0u);
+        CHECK(np2k_0530_cnt() == 0u &&
+              live->h1_pad78 == (100u | (120u << 16)),
+              "Rev13-8 clutter off=%u frame=%u cnt=%u xy=0x%x",
+              off, f, np2k_0530_cnt(), live->h1_pad78);
+    }
+
+    /* 8b. Rev15: a weak eye (320) + weak crown (240) stays rejected at 45 px
+     * because only strong eye+crown (best_sup >= 260) unlocks the 60 px
+     * radius; the default 44 px radius still applies. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 100u, 120u, 80u, 60u, 900u, 6u);
+    np2k_init_h3_frame();
+    fc[0x26D2u] = 1u;
+    np2k_0530_h2_raw(raw, 1u, h2_va);
+    np2k_h3_boxes_arg(bb, 0u, h3_va);
+    CHECK(live->h1_pad75[1] == 32u &&
+          live->h1_pad78 == (100u | (120u << 16)),
+          "Rev15-8b weak arm gate=%u xy=0x%x",
+          live->h1_pad75[1], live->h1_pad78);
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 145u, 120u, 8u, 8u, 320u, 0u);   /* weak eye   */
+    np2k_v4_box(&bb[1], 148u, 116u, 10u, 10u, 240u, 3u); /* weak crown */
+    np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u &&
+          live->h1_pad78 == (100u | (120u << 16)),
+          "Rev15-8b weak eye 320+crown240 at 45px rejected cnt=%u",
+          np2k_0530_cnt());
+
+    /* 9a. Large native head (w=h=90) with the eye 38 px from its centre but
+     * still inside the head box + 16 px margin is promoted in State 0. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 100u, 90u, 90u, 900u, 7u);
+    np2k_v4_box(&bb[0], 238u, 100u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 241u, 96u, 10u, 10u, 420u, 3u);
+    np2k_v4_box(&bb[2], 238u, 120u, 80u, 60u, 500u, 7u);
+    np2k_0530_frame(bb, 3u, raw, 1u);
+    CHECK(np2k_0530_b32(11u, 0x140u) == 1u &&
+          np2k_0530_b32(11u, 0x00u) == 238u * 5u &&
+          np2k_0530_b32(11u, 0x04u) == 100u * 5u &&
+          np2k_0530_b32(11u, 0x14u) == 880u &&
+          np2k_0530_b32(6u, 0x140u) == 0u,
+          "Rev13-9a large head eye promoted cnt=%u sc=%u",
+          np2k_0530_b32(11u, 0x140u), np2k_0530_b32(11u, 0x14u));
+
+    /* 9b. With a native head present, an eye only inside the native body
+     * (outside the head) is rejected: no body fallback when n_nh != 0. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 200u, 100u, 100u, 900u, 6u);
+    np2k_v4_box(&raw[1], 200u, 100u, 40u, 40u, 900u, 7u);
+    np2k_v4_box(&bb[0], 200u, 200u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 203u, 196u, 10u, 10u, 420u, 3u);
+    np2k_v4_box(&bb[2], 200u, 200u, 80u, 60u, 500u, 7u);
+    np2k_0530_frame(bb, 3u, raw, 2u);
+    CHECK(np2k_0530_cnt() == 0u &&
+          live->h1_pad78 == (200u | (200u << 16)),
+          "Rev13-9b native-head body fallback rejected cnt=%u xy=0x%x",
+          np2k_0530_cnt(), live->h1_pad78);
+
+    /* 10. State 0 clutter eye masking: the higher-score background eye is
+     * rejected by the native match, so the lower-score real eye wins. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 100u, 60u, 60u, 900u, 7u);
+    np2k_v4_box(&bb[0], 60u, 60u, 8u, 8u, 700u, 0u);      /* clutter eye */
+    np2k_v4_box(&bb[1], 63u, 56u, 10u, 10u, 500u, 3u);    /* clutter crown */
+    np2k_v4_box(&bb[2], 200u, 100u, 8u, 8u, 520u, 0u);    /* real eye */
+    np2k_v4_box(&bb[3], 203u, 96u, 10u, 10u, 420u, 3u);   /* real crown */
+    np2k_0530_frame(bb, 4u, raw, 1u);
+    CHECK(np2k_0530_b32(11u, 0x140u) == 1u &&
+          np2k_0530_b32(11u, 0x00u) == 200u * 5u &&
+          np2k_0530_b32(11u, 0x04u) == 100u * 5u &&
+          np2k_0530_b32(11u, 0x14u) == 880u,
+          "Rev13-10 real eye beats clutter eye cnt=%u xy=%u,%u",
+          np2k_0530_b32(11u, 0x140u), np2k_0530_b32(11u, 0x00u),
+          np2k_0530_b32(11u, 0x04u));
+
+    /* 11. H2/H3 header coordinate mismatch on the H3-second path skips
+     * injection cleanly. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 10u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    np2k_init_h3_frame();
+    fc[0x26D2u] = 1u;
+    np2k_0530_h2_raw(raw, 0u, h2_va);
+    np2k_put64(fc + 0x29A8u + 0x20u, 1234ull);
+    np2k_h3_boxes_arg(bb, 4u, h3_va);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[1] == 9u &&
+          live->up_pend_fctx == 0ull,
+          "Rev13-11 header mismatch skipped cnt=%u gate=%u",
+          np2k_0530_cnt(), live->h1_pad75[1]);
+
+    printf("R0513 Bird Rev13 PASS same-frame H2<->H3 both orders, "
+           "once-per-frame gate/streak, cross-frame anti-stickiness, "
+           "stale-done2 drop, blocker native bucket, empty-H3 both orders, "
+           "cold body+tail reject, 44px clutter reject + pinned 18-frame "
+           "anchor, large-native-head promote/no-body-fallback, clutter-eye "
+           "masking, H2/H3 header mismatch\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Rev14: Sony FoundStatus ROI, downstream seqlock, cold VERIFY/hold.  */
+/* ------------------------------------------------------------------ */
+static uint64_t np2k_rev14_pack_ts(uint32_t mode, uint32_t x1, uint32_t y1,
+                                   uint32_t x2, uint32_t y2, uint32_t ts28)
+{
+    return ((uint64_t)(x1 & 0x1FFu)) |
+           ((uint64_t)(y1 & 0xFFu) << 9) |
+           ((uint64_t)(x2 & 0x1FFu) << 17) |
+           ((uint64_t)(y2 & 0xFFu) << 26) |
+           ((uint64_t)(mode & 3u) << 34) |
+           (((uint64_t)(ts28 & 0x0FFFFFFFu)) << 36);
+}
+
+static uint64_t np2k_rev14_pack_cv(uint32_t mode, uint32_t x1, uint32_t y1,
+                                   uint32_t x2, uint32_t y2, uint64_t cv)
+{
+    return np2k_rev14_pack_ts(mode, x1, y1, x2, y2,
+                              (uint32_t)((cv >> 16) & 0x0FFFFFFFull));
+}
+
+/* Drive the real H1/td3 path so the atomic ROI pack is produced from the
+ * mock D[0]/D[2]/cfg fields, then return the H1 ctx mode to normal. */
+static void np2k_rev14_h1_roi(uint32_t subj_mode, uint32_t d0_mode,
+                              uint32_t cfg_mode, uint32_t d2_act,
+                              uint32_t d0_w, uint32_t d0_h,
+                              uint32_t d0_cx, uint32_t d0_cy,
+                              uint32_t cx1, uint32_t cy1,
+                              uint32_t cx2, uint32_t cy2)
+{
+    uint8_t *cfg = g_np2k_arena + 0x1000u;
+
+    memset(g_np2k_d, 0, sizeof(g_np2k_d));
+    put32le(g_np2k_d + 0x04u, d0_mode);
+    np2k_put16(g_np2k_d + 0x26u, (uint16_t)d0_w);
+    np2k_put16(g_np2k_d + 0x28u, (uint16_t)d0_h);
+    np2k_put16(g_np2k_d + 0x2Au, (uint16_t)d0_cx);
+    np2k_put16(g_np2k_d + 0x2Cu, (uint16_t)d0_cy);
+    g_np2k_d[0x244u] = (d2_act != 0u) ? 1u : 0u;
+    put32le(cfg + 0x58u, cfg_mode);
+    put32le(cfg + 0x2C94u, subj_mode);
+    np2k_put16(cfg + 0x248u, (uint16_t)cx1);
+    np2k_put16(cfg + 0x24Au, (uint16_t)cy1);
+    np2k_put16(cfg + 0x24Cu, (uint16_t)cx2);
+    np2k_put16(cfg + 0x24Eu, (uint16_t)cy2);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+}
+
+static z8p_np2k_live_t *np2k_rev14_people_prep(z8p_control_t *c)
+{
+    z8p_np2k_live_t *live = np2k_0529_setup(c);
+
+    c->np2k_dual.mode_2c94 = 2u;
+    live->saved_ppl_valid = 1u;
+    live->saved_ppl_cv = z8p_test_cv;
+    live->saved_ppl_cx = (uint16_t)z8p_np2k_map_x(192u);
+    live->saved_ppl_cy = (uint16_t)z8p_np2k_map_y(128u);
+    live->saved_ppl_bridge_run = 0u;
+    return live;
+}
+
+static void np2k_rev14_eye_part(np2k_tbox_t *bb, uint32_t x, uint32_t y)
+{
+    np2k_v4_box(&bb[0], x, y, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], x + 4u, y - 5u, 10u, 10u, 450u, 3u);
+}
+
+static uint8_t *np2k_rev14_bird_p0(uint32_t seq, uint32_t px, uint32_t py,
+                                   uint32_t w, uint32_t h)
+{
+    uint8_t *r = np2k_new_result(0x100000u, 2u, seq);
+    uint8_t *rec = r + 0x10u;
+
+    put32le(r + 0x08u, 0x00010101u);
+    put32le(rec + 0x10u, 2u);
+    put32le(rec + 0x14u, 1u);
+    put32le(rec + 0x18u, 1u);
+    put32le(rec + 0x1Cu, 900u);
+    np2k_part(rec, 0u, px, py, w, h, 900u, 0u);
+    return r;
+}
+
+static void test_rel0514_rev14(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_live_t *live;
+    z8p_np2k_rev14_t *rv;
+    uint8_t *fc = g_np2k_ctx2;
+    uint8_t *bkt = g_np2k_ctx2 + 0x60u;
+    uint64_t h2_va = Z8P_NP2K_CTX_STATE_VA + 0x29A8ull;
+    uint64_t h3_va = Z8P_NP2K_CTX_STATE_VA + 0x29F8ull;
+    np2k_tbox_t bb[12], raw[4];
+    uint8_t *r, *rec;
+    z8p_np2k_vel_t vel0;
+    uint32_t i, f, seq = 900u, rg0, st0;
+    uint32_t saved_cx, saved_cy, eye_xy, eye_cv;
+    uint32_t saved_npd_magic = 0u;
+
+    /* ---- 1. Downstream same-frame freshness + seqlock --------------- */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    np2k_rev14_eye_part(bb, 186u, 121u);
+    np2k_h3_boxes(bb, 2u);
+    z8p_test_cv += 2187500ull; /* +35 ms @ 62.5 MHz */
+    r = np2k_rev14_bird_p0(++seq, 4128u, 2752u, 400u, 300u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 1,
+          "Rev14-1 Bird 35ms normal freshness passes");
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    np2k_rev14_eye_part(bb, 186u, 121u);
+    np2k_h3_boxes(bb, 2u);
+    z8p_test_cv += 2812500ull; /* +45 ms > 40 ms normal */
+    r = np2k_rev14_bird_p0(++seq, 4128u, 2752u, 400u, 300u);
+    rg0 = live->fuse.bird_reject_gate;
+    CHECK(z8p_np2k_bird_fuse(c, r) == 0 &&
+          live->fuse.bird_reject_gate == rg0 + 1u,
+          "Rev14-1 Bird 45ms normal freshness rejects");
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 1u; /* relaxed Auto */
+    np2k_rev14_eye_part(bb, 186u, 121u);
+    np2k_h3_boxes(bb, 2u);
+    z8p_test_cv += 3750000ull; /* +60 ms <= 65 ms relaxed */
+    r = np2k_rev14_bird_p0(++seq, 4128u, 2752u, 400u, 300u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 1,
+          "Rev14-1 Bird 60ms relaxed Auto passes");
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    np2k_rev14_eye_part(bb, 186u, 121u);
+    np2k_h3_boxes(bb, 2u);
+    z8p_test_cv += 3750000ull;
+    live->ipu760_last_cv = z8p_test_cv; /* fresh 0x80 IPU-760 */
+    r = np2k_rev14_bird_p0(++seq, 4128u, 2752u, 400u, 300u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 1,
+          "Rev14-1 Bird 60ms relaxed ipu760 passes");
+
+    /* Bird sequence reuse: same rseq idempotent, new rseq + stale seq
+     * rejects with zero velocity/saved/eye mutation. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    np2k_rev14_eye_part(bb, 186u, 121u);
+    np2k_h3_boxes(bb, 2u);
+    /* P0 centred on the eye keeps the pre-check prototype anchor equal to
+     * the solved eye, so the stale-rseq reject must change zero saved/eye
+     * and zero velocity state. */
+    r = np2k_rev14_bird_p0(700u, z8p_np2k_map_x(186u),
+                           z8p_np2k_map_y(121u), 300u, 200u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 1, "Rev14-1 Bird seq first frame");
+    r = np2k_rev14_bird_p0(700u, z8p_np2k_map_x(186u),
+                           z8p_np2k_map_y(121u), 300u, 200u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 1,
+          "Rev14-1 Bird same rseq idempotent");
+    memcpy(&vel0, &live->vel_bird, sizeof(vel0));
+    saved_cx = live->saved_bird_cx;
+    saved_cy = live->saved_bird_cy;
+    eye_xy = live->fuse.bird_last_eye_xy;
+    eye_cv = live->bird_last_eye_cv;
+    r = np2k_rev14_bird_p0(701u, z8p_np2k_map_x(186u),
+                           z8p_np2k_map_y(121u), 300u, 200u);
+    rg0 = live->fuse.bird_reject_gate;
+    CHECK(z8p_np2k_bird_fuse(c, r) == 0 &&
+          live->fuse.bird_reject_gate == rg0 + 1u &&
+          memcmp(&vel0, &live->vel_bird, sizeof(vel0)) == 0 &&
+          live->saved_bird_cx == saved_cx &&
+          live->saved_bird_cy == saved_cy &&
+          live->fuse.bird_last_eye_xy == eye_xy &&
+          live->bird_last_eye_cv == eye_cv,
+          "Rev14-1 Bird new rseq/stale seq rejects with zero mutation");
+
+    /* People Case 2 normal 35/45, H20 relief 60, and seqlock reject. */
+    live = np2k_rev14_people_prep(c);
+    np2k_rev14_eye_part(bb, 192u, 128u);
+    np2k_h2_boxes(bb, 2u);
+    z8p_test_cv += 2187500ull;
+    r = np2k_new_result(0x100000u, 0u, ++seq);
+    put32le(r + 0x10u + 0x10u, 7u);
+    put32le(r + 0x10u + 0x14u, 6u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 1,
+          "Rev14-1 People 35ms normal freshness passes");
+    live = np2k_rev14_people_prep(c);
+    np2k_rev14_eye_part(bb, 192u, 128u);
+    np2k_h2_boxes(bb, 2u);
+    z8p_test_cv += 2812500ull;
+    r = np2k_new_result(0x100000u, 0u, ++seq);
+    put32le(r + 0x10u + 0x10u, 7u);
+    put32le(r + 0x10u + 0x14u, 6u);
+    st0 = live->skm.ppl_rej_stale;
+    rg0 = live->fuse.ppl_reject_gate;
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 &&
+          live->skm.ppl_rej_stale == st0 + 1u &&
+          live->fuse.ppl_reject_gate == rg0 + 1u,
+          "Rev14-1 People 45ms normal freshness rejects");
+    live = np2k_rev14_people_prep(c);
+    np2k_rev14_eye_part(bb, 192u, 128u);
+    np2k_h2_boxes(bb, 2u);
+    z8p_test_cv += 3750000ull;
+    live->h1_start_cv_lo = 1u; /* H20 pure-stock relief */
+    live->h1_start_was_1f = 0u;
+    r = np2k_new_result(0x100000u, 0u, ++seq);
+    put32le(r + 0x10u + 0x10u, 7u);
+    put32le(r + 0x10u + 0x14u, 6u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 1,
+          "Rev14-1 People 60ms H20 relief passes");
+    live = np2k_rev14_people_prep(c);
+    np2k_rev14_eye_part(bb, 192u, 128u);
+    np2k_h2_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 0u, 720u);
+    put32le(r + 0x10u + 0x10u, 7u);
+    put32le(r + 0x10u + 0x14u, 6u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 1,
+          "Rev14-1 People seq first frame");
+    memcpy(&vel0, &live->vel_ppl, sizeof(vel0));
+    saved_cx = live->saved_ppl_cx;
+    saved_cy = live->saved_ppl_cy;
+    eye_xy = live->fuse.ppl_last_eye_xy;
+    eye_cv = live->ppl_last_eye_cv;
+    r = np2k_new_result(0x100000u, 0u, 721u);
+    put32le(r + 0x10u + 0x10u, 7u);
+    put32le(r + 0x10u + 0x14u, 6u);
+    st0 = live->skm.ppl_rej_stale;
+    rg0 = live->fuse.ppl_reject_gate;
+    CHECK(z8p_np2k_people_fuse(c, r) == 0 &&
+          live->skm.ppl_rej_stale == st0 + 1u &&
+          live->fuse.ppl_reject_gate == rg0 + 1u &&
+          memcmp(&vel0, &live->vel_ppl, sizeof(vel0)) == 0 &&
+          live->saved_ppl_cx == saved_cx &&
+          live->saved_ppl_cy == saved_cy &&
+          live->fuse.ppl_last_eye_xy == eye_xy &&
+          live->ppl_last_eye_cv == eye_cv,
+          "Rev14-1 People new rseq/stale seq rejects with zero mutation");
+
+    /* Relaxed reuse: one reuse allowed, second reuse rejected. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 1u;
+    np2k_rev14_eye_part(bb, 186u, 121u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_rev14_bird_p0(740u, 4128u, 2752u, 400u, 300u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 1, "Rev14-1 relaxed reuse first");
+    r = np2k_rev14_bird_p0(741u, 4128u, 2752u, 400u, 300u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 1 &&
+          z8p_np2k_rev14()->bird_s20_reuse == 1u,
+          "Rev14-1 relaxed first reuse allowed reuse=%u",
+          z8p_np2k_rev14()->bird_s20_reuse);
+    r = np2k_rev14_bird_p0(742u, 4128u, 2752u, 400u, 300u);
+    rg0 = live->fuse.bird_reject_gate;
+    CHECK(z8p_np2k_bird_fuse(c, r) == 0 &&
+          live->fuse.bird_reject_gate == rg0 + 1u,
+          "Rev14-1 relaxed second reuse rejected");
+
+    /* ---- 2. Tier 1 near_sup leak closed ---------------------------- */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    live->h1_pad75[1] = 45u;
+    live->h1_pad78 = (200u | (100u << 16));
+    /* Rev15: the strong eye+crown/beak occlusion radius is 60 px, so the
+     * near_sup leak is tested just beyond it (65 px). */
+    np2k_v4_box(&bb[0], 265u, 100u, 8u, 8u, 520u, 0u);   /* eye 65 px away */
+    np2k_v4_box(&bb[1], 235u, 100u, 10u, 10u, 420u, 2u); /* beak 30 px away */
+    np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u,
+          "Rev14-2 near_sup eye 65px from lock rejected cnt=%u",
+          np2k_0530_cnt());
+
+    /* ---- 3. H3-first stale done2 defer + H2 completion ------------- */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    live->h1_pad75[1] = 10u;
+    live->up_pend_fctx = 0ull;
+    live->up_pend_n = 0u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    np2k_init_h3_frame();
+    fc[0x26D2u] = 1u;
+    np2k_h3_boxes_arg(bb, 4u, h3_va);
+    CHECK(np2k_0530_cnt() == 0u &&
+          live->up_pend_fctx == Z8P_NP2K_CTX_STATE_VA &&
+          live->up_pend_n == 4u,
+          "Rev14-3 stale done2 H3-first defers");
+    np2k_0530_h2_raw(raw, 0u, h2_va);
+    CHECK(np2k_0530_cnt() > 0u && live->up_pend_fctx == 0ull,
+          "Rev14-3 H2 completes deferred frame cnt=%u",
+          np2k_0530_cnt());
+
+    /* ---- 4. Sony FoundStatus cold High + 3-frame Auto VERIFY -------- */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    for (f = 0u; f < 2u; f++) {
+        np2k_0530_frame(bb, 4u, raw, 0u);
+        CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == f + 1u &&
+              z8p_np2k_rev14()->bird_cold_hold == 0u,
+              "Rev14-4 Auto cold VERIFY frame=%u streak=%u",
+              f, live->h1_pad75[0]);
+    }
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() > 0u && live->h1_pad75[0] == 3u &&
+          z8p_np2k_rev14()->bird_cold_hold == 1u &&
+          z8p_np2k_rev14()->bird_status == 5u,
+          "Rev14-4 Auto cold frame3 injects streak=%u",
+          live->h1_pad75[0]);
+    /* Post-VERIFY cold hold tracks a 35 px/frame move (<= 44 px). */
+    np2k_0530_strong(bb, 35u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(z8p_np2k_rev14()->bird_cold_hold == 1u &&
+          z8p_np2k_rev14()->bird_cold_miss == 0u &&
+          z8p_np2k_rev14()->bird_status == 5u &&
+          live->h1_pad78 == (235u | (150u << 16)) &&
+          live->h1_pad75[0] == 3u,
+          "Rev14-4 cold hold tracks 35px move xy=0x%x",
+          live->h1_pad78);
+    /* Up to 3 missed frames tolerated, 4th miss drops the hold. */
+    np2k_0530_frame(bb, 0u, raw, 0u);
+    CHECK(z8p_np2k_rev14()->bird_cold_hold == 1u &&
+          z8p_np2k_rev14()->bird_cold_miss == 1u &&
+          live->h1_pad75[0] == 3u,
+          "Rev15 cold hold tolerates miss1");
+    np2k_0530_frame(bb, 0u, raw, 0u);
+    CHECK(z8p_np2k_rev14()->bird_cold_hold == 1u &&
+          z8p_np2k_rev14()->bird_cold_miss == 2u &&
+          live->h1_pad75[0] == 3u,
+          "Rev15 cold hold tolerates miss2");
+    np2k_0530_frame(bb, 0u, raw, 0u);
+    CHECK(z8p_np2k_rev14()->bird_cold_hold == 1u &&
+          z8p_np2k_rev14()->bird_cold_miss == 3u &&
+          live->h1_pad75[0] == 3u,
+          "Rev15 cold hold tolerates miss3");
+    np2k_0530_frame(bb, 0u, raw, 0u);
+    CHECK(z8p_np2k_rev14()->bird_cold_hold == 0u &&
+          z8p_np2k_rev14()->bird_cold_miss == 0u &&
+          live->h1_pad75[0] == 0u,
+          "Rev15 cold hold drops on fourth miss");
+    /* > 44 px move breaks the cold hold without injecting. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    for (f = 0u; f < 3u; f++) np2k_0530_frame(bb, 4u, raw, 0u);
+    np2k_0530_strong(bb, 50u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(z8p_np2k_rev14()->bird_cold_hold == 0u &&
+          z8p_np2k_rev14()->bird_status == 4u &&
+          live->h1_pad75[0] == 1u,
+          "Rev14-4 cold hold drops on >44px move");
+    /* Cold High floor: 300/240 rejected. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 300u, 0u);
+    np2k_v4_box(&bb[1], 203u, 96u, 10u, 10u, 240u, 3u);
+    for (f = 0u; f < 3u; f++) np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 0u,
+          "Rev14-4 cold High floor rejects 300/240");
+
+    /* State-0 body-only moderate eye needs 2 frames (bird_s0_ver_cnt). */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 150u, 80u, 80u, 900u, 6u); /* native body */
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 350u, 0u);    /* moderate eye */
+    np2k_v4_box(&bb[1], 203u, 96u, 10u, 10u, 300u, 3u);   /* moderate crown */
+    np2k_0530_frame(bb, 2u, raw, 1u);
+    CHECK(np2k_0530_cnt() == 0u &&
+          z8p_np2k_rev14()->bird_s0_ver_cnt == 1u &&
+          z8p_np2k_rev14()->bird_s0_ver_x == 200u &&
+          z8p_np2k_rev14()->bird_s0_ver_y == 100u,
+          "Rev14-4 State0 moderate frame1 ver=%u",
+          z8p_np2k_rev14()->bird_s0_ver_cnt);
+    /* same frame_ctx does not advance the verifier twice */
+    np2k_0530_frame(bb, 2u, raw, 1u);
+    CHECK(np2k_0530_cnt() == 0u &&
+          z8p_np2k_rev14()->bird_s0_ver_cnt == 1u,
+          "Rev14-4 State0 single advance per frame");
+    z8p_np2k_rev14()->bird_s0_fctx = 0ull;
+    np2k_0530_frame(bb, 2u, raw, 1u);
+    CHECK(np2k_0530_cnt() > 0u,
+          "Rev14-4 State0 moderate frame2 promotes cnt=%u",
+          np2k_0530_cnt());
+    /* >24 px move resets the State-0 verifier to 1. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 150u, 80u, 80u, 900u, 6u);
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 350u, 0u);
+    np2k_v4_box(&bb[1], 203u, 96u, 10u, 10u, 300u, 3u);
+    np2k_0530_frame(bb, 2u, raw, 1u);
+    z8p_np2k_rev14()->bird_s0_fctx = 0ull;
+    np2k_v4_box(&bb[0], 230u, 125u, 8u, 8u, 350u, 0u);
+    np2k_v4_box(&bb[1], 233u, 121u, 10u, 10u, 300u, 3u);
+    np2k_0530_frame(bb, 2u, raw, 1u);
+    CHECK(np2k_0530_cnt() == 0u &&
+          z8p_np2k_rev14()->bird_s0_ver_cnt == 1u &&
+          z8p_np2k_rev14()->bird_s0_ver_x == 230u,
+          "Rev14-4 State0 >24px resets ver=%u",
+          z8p_np2k_rev14()->bird_s0_ver_cnt);
+    /* >500 ms resets the State-0 verifier to 1. */
+    z8p_np2k_rev14()->bird_s0_fctx = 0ull;
+    z8p_test_cv += 40000000ull; /* +640 ms > 500 ms */
+    np2k_0530_frame(bb, 2u, raw, 1u);
+    CHECK(np2k_0530_cnt() == 0u &&
+          z8p_np2k_rev14()->bird_s0_ver_cnt == 1u,
+          "Rev14-4 State0 >500ms resets ver=%u",
+          z8p_np2k_rev14()->bird_s0_ver_cnt);
+    /* body loss clears the State-0 verifier (warm State 1 path). */
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_frame(bb, 2u, raw, 0u);
+    CHECK(z8p_np2k_rev14()->bird_s0_ver_cnt == 0u,
+          "Rev14-4 State0 body loss clears verifier");
+    /* High eye promotes on frame 1. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 150u, 80u, 80u, 900u, 6u);
+    np2k_rev14_eye_part(bb, 200u, 100u);
+    np2k_0530_frame(bb, 2u, raw, 1u);
+    CHECK(np2k_0530_cnt() > 0u,
+          "Rev14-4 State0 High eye promotes frame1 cnt=%u",
+          np2k_0530_cnt());
+    /* n_nh != 0 promotes a moderate eye on frame 1. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 100u, 60u, 60u, 900u, 7u); /* native head */
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 350u, 0u);
+    np2k_v4_box(&bb[1], 203u, 96u, 10u, 10u, 300u, 3u);
+    np2k_0530_frame(bb, 2u, raw, 1u);
+    CHECK(np2k_0530_cnt() > 0u,
+          "Rev14-4 State0 n_nh!=0 promotes frame1 cnt=%u",
+          np2k_0530_cnt());
+    /* Mode switch (H1 mode != 5) clears the State-0 verifier and Bird pad. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 200u, 150u, 80u, 80u, 900u, 6u);
+    np2k_v4_box(&bb[0], 200u, 100u, 8u, 8u, 350u, 0u);
+    np2k_v4_box(&bb[1], 203u, 96u, 10u, 10u, 300u, 3u);
+    np2k_0530_frame(bb, 2u, raw, 1u);
+    CHECK(z8p_np2k_rev14()->bird_s0_ver_cnt == 1u,
+          "Rev14-4 pre-mode-switch ver=%u",
+          z8p_np2k_rev14()->bird_s0_ver_cnt);
+    put32le(g_np2k_arena + 0x1000u + 0x2C94u, 2u);
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(z8p_np2k_rev14()->bird_s0_ver_cnt == 0u &&
+          z8p_np2k_rev14()->bird_s0_fctx == 0ull,
+          "Rev14-4 mode switch clears State0 verifier");
+
+    /* ---- 5. Atomic af_roi_pack ownership/expiry -------------------- */
+    live = np2k_0529_setup(c);
+    if (z8p_npd_state() != 0) {
+        saved_npd_magic = z8p_npd_state()->magic;
+        z8p_npd_state()->magic = 0u;
+    }
+    np2k_rev14_h1_roi(2u, 2u, 2u, 0u, 0u, 0u, 0u, 0u,
+                      1000u, 800u, 1600u, 1200u);
+    rv = z8p_np2k_rev14();
+    CHECK(rv != 0 && rv->magic == Z8P_NP2K_REV14_MAGIC &&
+          rv->af_roi_pack != 0ull &&
+          ((rv->af_roi_pack >> 34) & 3u) == 1u,
+          "Rev14-5 AF_ALIGN pack works with uninitialized NPD state");
+    if (z8p_npd_state() != 0) z8p_npd_state()->magic = saved_npd_magic;
+    /* Invalid Active-3D (d0_w == 0) must clear, never fall through to the
+     * stale AF_ALIGN cfg coordinates. */
+    np2k_rev14_h1_roi(2u, 5u, 5u, 1u, 0u, 60u, 100u, 100u,
+                      1000u, 800u, 1600u, 1200u);
+    CHECK(z8p_np2k_rev14()->af_roi_pack == 0ull,
+          "Rev14-5 invalid 3D d0_w=0 clears pack (no cfg fallthrough)");
+    /* H1 early fail exit also clears the pack. */
+    np2k_rev14_h1_roi(2u, 2u, 2u, 0u, 0u, 0u, 0u, 0u,
+                      1000u, 800u, 1600u, 1200u);
+    CHECK(z8p_np2k_rev14()->af_roi_pack != 0ull,
+          "Rev14-5 pre-fail pack is nonzero");
+    c->r16.lv_on = 0u;
+    z8p_h1_safe_launch(Z8P_NP2K_CTX_STATE_VA, Z8P_NP2K_FRAME_LO_VA);
+    CHECK(z8p_np2k_rev14()->af_roi_pack == 0ull,
+          "Rev14-5 H1 early fail clears ROI pack");
+    c->r16.lv_on = 1u;
+    /* Fresh SLAVE ROI blocks an outside eye; expired > 60 ms allows it. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    rv = z8p_np2k_rev14();
+    rv->af_roi_pack = np2k_rev14_pack_ts(
+        2u, 300u, 200u, 350u, 250u,
+        (uint32_t)(((z8p_test_cv >> 16) & 0x0FFFFFFFull) - 500u));
+    np2k_rev14_eye_part(bb, 186u, 121u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_rev14_bird_p0(++seq, 4128u, 2752u, 400u, 300u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 1,
+          "Rev14-5 expired af_roi_pack >60ms ignored");
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    rv = z8p_np2k_rev14();
+    rv->af_roi_pack = np2k_rev14_pack_cv(
+        2u, 300u, 200u, 350u, 250u, z8p_test_cv);
+    np2k_rev14_eye_part(bb, 186u, 121u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_rev14_bird_p0(++seq, 4128u, 2752u, 400u, 300u);
+    rg0 = live->fuse.bird_reject_gate;
+    CHECK(z8p_np2k_bird_fuse(c, r) == 0 &&
+          live->fuse.bird_reject_gate == rg0 + 1u,
+          "Rev14-5 fresh af_roi_pack SLAVE blocks outside eye");
+
+    /* ---- 6. People AF_ALIGN AABB + pre-add filter + lock clear ----- */
+    /* head outside ROI, enclosing body overlaps ROI => passes. */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(2u, 2u, 2u, 0u, 0u, 0u, 0u, 0u,
+                      1000u, 800u, 1600u, 1200u);
+    live->up_native_seen_cv = z8p_test_cv;
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 300u, 128u, 24u, 24u, 400u, 3u);  /* head outside */
+    np2k_v4_box(&bb[1], 300u, 140u, 8u, 8u, 350u, 1u);    /* nose */
+    np2k_v4_box(&bb[2], 250u, 130u, 200u, 80u, 600u, 9u); /* body spans ROI */
+    np2k_h2_boxes_arg(bb, 3u, h2_va);
+    CHECK(np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u,
+          "Rev14-6 head outside ROI + enclosing body overlaps passes");
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(2u, 2u, 2u, 0u, 0u, 0u, 0u, 0u,
+                      1000u, 800u, 1600u, 1200u);
+    live->up_native_seen_cv = z8p_test_cv;
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va); /* head+nose only, no body */
+    CHECK(np2k_get32(bkt + 2u * 0x148u + 0x140u) == 0u,
+          "Rev14-6 head outside ROI without body is filtered");
+    /* 4 outside high-score bystanders cannot crowd out the 5th in-ROI. */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(2u, 2u, 2u, 0u, 0u, 0u, 0u, 0u,
+                      1000u, 800u, 1600u, 1200u);
+    live->up_native_seen_cv = z8p_test_cv;
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    memset(bb, 0, sizeof(bb));
+    for (i = 0u; i < 4u; i++) {
+        uint32_t bx = (i & 1u) ? 360u : 320u;
+        uint32_t by = (i & 2u) ? 190u : 70u;
+        np2k_v4_box(&bb[i * 2u], bx, by, 24u, 24u, 520u, 3u);
+        np2k_v4_box(&bb[i * 2u + 1u], bx, by + 10u, 8u, 8u, 450u, 1u);
+    }
+    np2k_v4_box(&bb[8], 200u, 128u, 24u, 24u, 400u, 3u);
+    np2k_v4_box(&bb[9], 200u, 140u, 8u, 8u, 350u, 1u);
+    np2k_h2_boxes_arg(bb, 10u, h2_va);
+    CHECK(np2k_get32(bkt + 2u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x00u) == 1000u &&
+          np2k_get32(bkt + 2u * 0x148u + 0x04u) == 640u,
+          "Rev14-6 in-ROI 5th person not crowded out head=%u,%u",
+          np2k_get32(bkt + 2u * 0x148u + 0x00u),
+          np2k_get32(bkt + 2u * 0x148u + 0x04u));
+    /* stale up_lock_valid outside ROI is cleared. */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(2u, 2u, 2u, 0u, 0u, 0u, 0u, 0u,
+                      1000u, 800u, 1600u, 1200u);
+    live->up_lock_valid = 1u;
+    live->up_lock_cv = z8p_test_cv;
+    live->up_lock_x = 350u;
+    live->up_lock_y = 220u;
+    live->up_lock_w = 20u;
+    live->up_lock_h = 20u;
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 200u, 128u, 24u, 24u, 100u, 3u); /* weak, no cand */
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK(live->up_lock_valid == 0u,
+          "Rev14-6 stale up_lock_valid outside ROI cleared");
+    /* State-0 native Face exemption keeps the outside-ROI eye promotion. */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(2u, 2u, 2u, 0u, 0u, 0u, 0u, 0u,
+                      1000u, 800u, 1600u, 1200u);
+    live->up_native_seen_cv = z8p_test_cv;
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    put32le(bkt + 0x00u, 1500u);
+    put32le(bkt + 0x04u, 620u);
+    put32le(bkt + 0x08u, 100u);
+    put32le(bkt + 0x140u, 1u);
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 300u, 128u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 300u, 124u, 20u, 20u, 420u, 3u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(np2k_get32(bkt + 4u * 0x148u + 0x140u) == 1u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x00u) == 1500u &&
+          np2k_get32(bkt + 4u * 0x148u + 0x04u) == 640u,
+          "Rev14-6 State0 native Face exempts outside-ROI eye promotion");
+
+    /* ---- 7. 3D-Tracking SLAVE Bird/People + escape hatch ----------- */
+    /* SLAVE Bird cold needs 2 frames (ROI active => spec_max == 2). */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(5u, 5u, 5u, 1u, 300u, 200u, 1378u, 918u,
+                      0u, 0u, 0u, 0u);
+    CHECK(c->np2k_dual.mode_2c94 == 5u &&
+          z8p_np2k_rev14()->af_roi_pack != 0ull,
+          "Rev14-7 SLAVE Bird ROI armed");
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 1u,
+          "Rev14-7 SLAVE Bird cold frame1 holds");
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() > 0u && live->h1_pad75[0] == 2u,
+          "Rev14-7 SLAVE Bird 2-frame cold VERIFY injects");
+    /* SLAVE moving box downstream (Bird). */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(5u, 5u, 5u, 1u, 300u, 200u, 1378u, 918u,
+                      0u, 0u, 0u, 0u);
+    c->np2k_dual.mode_2c94 = 5u;
+    np2k_rev14_eye_part(bb, 186u, 121u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_rev14_bird_p0(++seq, 4128u, 2752u, 300u, 200u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 1,
+          "Rev14-7 SLAVE moving Bird frame1");
+    np2k_rev14_eye_part(bb, 200u, 130u);
+    np2k_h3_boxes(bb, 2u);
+    r = np2k_rev14_bird_p0(++seq, 4300u, 2795u, 300u, 200u);
+    CHECK(z8p_np2k_bird_fuse(c, r) == 1,
+          "Rev14-7 SLAVE moving Bird frame2 tracks");
+    /* SLAVE moving box downstream (People Case 1). */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(2u, 5u, 5u, 1u, 300u, 200u, 1378u, 918u,
+                      0u, 0u, 0u, 0u);
+    np2k_rev14_eye_part(bb, 186u, 121u);
+    np2k_h2_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 2u, ++seq);
+    rec = r + 0x10u;
+    np2k_people_rec(r, 900u);
+    np2k_part(rec, 0u, 4128u, 2752u, 400u, 400u, 900u, 0u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 1,
+          "Rev14-7 SLAVE moving People frame1");
+    np2k_rev14_eye_part(bb, 200u, 130u);
+    np2k_h2_boxes(bb, 2u);
+    r = np2k_new_result(0x100000u, 2u, ++seq);
+    rec = r + 0x10u;
+    np2k_people_rec(r, 900u);
+    np2k_part(rec, 0u, 4300u, 2795u, 400u, 400u, 900u, 0u);
+    CHECK(z8p_np2k_people_fuse(c, r) == 1,
+          "Rev14-7 SLAVE moving People frame2 tracks");
+    /* State-0 n_nh != 0 ROI exemption under SLAVE. */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(5u, 5u, 5u, 1u, 300u, 200u, 1378u, 918u,
+                      0u, 0u, 0u, 0u);
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 100u, 100u, 60u, 60u, 900u, 7u); /* native head */
+    np2k_v4_box(&bb[0], 100u, 100u, 8u, 8u, 350u, 0u);    /* outside ROI */
+    np2k_v4_box(&bb[1], 103u, 96u, 10u, 10u, 300u, 3u);
+    np2k_0530_frame(bb, 2u, raw, 1u);
+    CHECK(np2k_0530_b32(11u, 0x140u) == 1u,
+          "Rev14-7 State0 n_nh!=0 ROI exemption cnt=%u",
+          np2k_0530_b32(11u, 0x140u));
+    /* 3-frame slave_out_nat_cnt escape hatch then 3-frame cold inject. */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(5u, 5u, 5u, 1u, 300u, 200u, 1378u, 918u,
+                      0u, 0u, 0u, 0u);
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_v4_box(&raw[0], 300u, 200u, 80u, 60u, 900u, 6u); /* outside ROI */
+    for (i = 0u; i < 3u; i++) np2k_0530_h2_raw(raw, 1u, h2_va);
+    CHECK(z8p_np2k_rev14()->slave_out_nat_cnt == 3u,
+          "Rev14-7 3-frame slave_out_nat_cnt escape cnt=%u",
+          z8p_np2k_rev14()->slave_out_nat_cnt);
+    live->h1_pad75[1] = 0u; /* cold again */
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 100u); /* boxes outside ROI */
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u,
+          "Rev14-7 escaped frame1 still VERIFY");
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u,
+          "Rev14-7 escaped frame2 still VERIFY");
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() > 0u,
+          "Rev14-7 escaped 3-frame cold outside ROI injects");
+    /* Auto-Area (d0_mode == 6) has no ROI pack and 3-frame full-frame. */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(5u, 6u, 5u, 1u, 300u, 200u, 1378u, 918u,
+                      1000u, 800u, 1600u, 1200u);
+    CHECK(z8p_np2k_rev14()->af_roi_pack == 0ull,
+          "Rev14-7 Auto-Area d0_mode=6 clears ROI pack");
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 100u);
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 1u,
+          "Rev14-7 Auto-Area frame1 VERIFY");
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() == 0u && live->h1_pad75[0] == 2u,
+          "Rev14-7 Auto-Area frame2 VERIFY");
+    np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(np2k_0530_cnt() > 0u && live->h1_pad75[0] == 3u,
+          "Rev14-7 Auto-Area 3-frame full-frame injects");
+
+    printf("R0514 Rev14 PASS downstream 40/65ms + seqlock/reuse, "
+           "near_sup leak closed, stale-done2 defer, cold High + 3-frame "
+           "Auto VERIFY + hold/miss, State0 2-frame verify, atomic ROI "
+           "pack/expiry/no-fallthrough, AF_ALIGN AABB + pre-add + lock "
+           "clear, SLAVE moving Bird/People + 2-frame + escape + Auto\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Rev15: 3D-Tracking anti-hijack, d2_act==0 live D[0] tracking, and    */
+/* People/Bird brief-occlusion LH hold.                                */
+/* ------------------------------------------------------------------ */
+static void test_rel0515_rev15(void)
+{
+    z8p_control_t *c = (z8p_control_t *)z8p_test_control;
+    z8p_np2k_live_t *live;
+    z8p_np2k_rev14_t *rv;
+    uint8_t *fc = g_np2k_ctx2;
+    uint8_t *bkt = g_np2k_ctx2 + 0x60u;
+    uint64_t h2_va = Z8P_NP2K_CTX_STATE_VA + 0x29A8ull;
+    uint64_t h3_va = Z8P_NP2K_CTX_STATE_VA + 0x29F8ull;
+    np2k_tbox_t bb[6], raw[2];
+    uint64_t p;
+    uint32_t i, f, ms;
+
+    /* ---- 1. 3D d2_act==0 live D[0] tracking (never snap to cfg) ------ */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(2u, 5u, 5u, 0u, 300u, 200u, 2000u, 500u,
+                      1000u, 800u, 1600u, 1200u);
+    p = z8p_np2k_rev14()->af_roi_pack;
+    CHECK(p != 0ull && ((p >> 34) & 3u) == 1u &&
+          (p & 0x1FFu) == 240u && ((p >> 9) & 0xFFu) == 38u &&
+          ((p >> 17) & 0x1FFu) == 318u && ((p >> 26) & 0xFFu) == 102u,
+          "Rev15-1 d0=5 d2_act=0 tracks moved D[0] AF_ALIGN x=%u..%u y=%u..%u",
+          (unsigned)(p & 0x1FFu), (unsigned)((p >> 17) & 0x1FFu),
+          (unsigned)((p >> 9) & 0xFFu), (unsigned)((p >> 26) & 0xFFu));
+    /* Invalid/zero D[0] (w=0) with d2_act==0 falls back to the cfg box. */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(2u, 5u, 5u, 0u, 0u, 0u, 2000u, 500u,
+                      1000u, 800u, 1600u, 1200u);
+    p = z8p_np2k_rev14()->af_roi_pack;
+    CHECK(p != 0ull && ((p >> 34) & 3u) == 1u &&
+          (p & 0x1FFu) == 123u && ((p >> 9) & 0xFFu) == 96u &&
+          ((p >> 17) & 0x1FFu) == 239u && ((p >> 26) & 0xFFu) == 183u,
+          "Rev15-1 invalid D[0] d2_act=0 falls back to cfg x=%u..%u y=%u..%u",
+          (unsigned)(p & 0x1FFu), (unsigned)((p >> 17) & 0x1FFu),
+          (unsigned)((p >> 9) & 0xFFu), (unsigned)((p >> 26) & 0xFFu));
+    /* Active 3D SLAVE tightened radius (26..52 / 26..48). */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(2u, 5u, 5u, 1u, 300u, 200u, 2000u, 500u,
+                      1000u, 800u, 1600u, 1200u);
+    p = z8p_np2k_rev14()->af_roi_pack;
+    CHECK(p != 0ull && ((p >> 34) & 3u) == 2u &&
+          (p & 0x1FFu) == 242u && ((p >> 9) & 0xFFu) == 40u &&
+          ((p >> 17) & 0x1FFu) == 316u && ((p >> 26) & 0xFFu) == 100u,
+          "Rev15-1 SLAVE tightened ROI x=%u..%u y=%u..%u",
+          (unsigned)(p & 0x1FFu), (unsigned)((p >> 17) & 0x1FFu),
+          (unsigned)((p >> 9) & 0xFFu), (unsigned)((p >> 26) & 0xFFu));
+    /* Active 3D with invalid D[0] still clears to 0ull (no cfg fallthrough). */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(2u, 5u, 5u, 1u, 0u, 0u, 2000u, 500u,
+                      1000u, 800u, 1600u, 1200u);
+    CHECK(z8p_np2k_rev14()->af_roi_pack == 0ull,
+          "Rev15-1 d2_act=1 invalid D[0] clears pack");
+
+    /* ---- 2. People 700 ms lock_fresh + SLAVE occlusion +16 px -------- */
+    for (i = 0u; i < 2u; i++) {
+        ms = (i == 0u) ? 550u : 750u;
+        live = np2k_0529_setup(c);
+        c->np2k_dual.mode_2c94 = 2u;
+        rv = z8p_np2k_rev14();
+        rv->af_roi_pack = np2k_rev14_pack_cv(1u, 50u, 50u, 350u, 200u,
+                                             z8p_test_cv);
+        live->up_native_seen_cv = z8p_test_cv;
+        live->up_lock_valid = 1u;
+        live->up_lock_x = 100u; live->up_lock_y = 100u;
+        live->up_lock_w = 20u; live->up_lock_h = 20u;
+        live->up_lock_cv = z8p_test_cv - (uint64_t)ms * 62500ull;
+        np2k_init_h2_frame(0x713u, 1u, 1u);
+        memset(bb, 0, sizeof(bb));
+        np2k_v4_box(&bb[0], 300u, 128u, 8u, 8u, 300u, 0u);
+        np2k_v4_box(&bb[1], 300u, 124u, 20u, 20u, 450u, 3u);
+        np2k_h2_boxes_arg(bb, 2u, h2_va);
+        if (i == 0u) {
+            CHECK(np2k_0530_b32(2u, 0x140u) == 0u &&
+                  live->up_lock_valid == 1u,
+                  "Rev15-2 lock_fresh holds at 550ms cnt=%u",
+                  np2k_0530_b32(2u, 0x140u));
+        } else {
+            CHECK(np2k_0530_b32(2u, 0x140u) == 1u,
+                  "Rev15-2 lock_fresh drops at 750ms cnt=%u",
+                  np2k_0530_b32(2u, 0x140u));
+        }
+    }
+    /* SLAVE brief-occlusion +16 px expansion during 80..600 ms recovers an
+     * emerging target just outside the original ROI. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    rv = z8p_np2k_rev14();
+    rv->af_roi_pack = np2k_rev14_pack_cv(2u, 150u, 100u, 250u, 180u,
+                                         z8p_test_cv);
+    live->up_native_seen_cv = z8p_test_cv;
+    live->up_last_ok_cv = z8p_test_cv - 300ull * 62500ull;
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 140u, 140u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 140u, 136u, 8u, 8u, 450u, 3u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(np2k_0530_b32(2u, 0x140u) == 1u &&
+          np2k_0530_b32(4u, 0x140u) == 1u,
+          "Rev15-2 SLAVE +16px occlusion expansion recovers target b2=%u",
+          np2k_0530_b32(2u, 0x140u));
+    /* Same boxes without the occlusion window: outside ROI -> rejected. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    rv = z8p_np2k_rev14();
+    rv->af_roi_pack = np2k_rev14_pack_cv(2u, 150u, 100u, 250u, 180u,
+                                         z8p_test_cv);
+    live->up_native_seen_cv = z8p_test_cv;
+    live->up_last_ok_cv = 0ull;
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 140u, 140u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 140u, 136u, 8u, 8u, 450u, 3u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(np2k_0530_b32(2u, 0x140u) == 0u,
+          "Rev15-2 no occlusion window rejects outside-ROI candidate");
+
+    /* ---- 3. People State 0 multi-slot ROI weld ----------------------- */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 2u;
+    rv = z8p_np2k_rev14();
+    rv->af_roi_pack = np2k_rev14_pack_cv(2u, 150u, 100u, 250u, 180u,
+                                         z8p_test_cv);
+    live->up_native_seen_cv = z8p_test_cv;
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    /* bkt0[0] outside ROI (but inside the +20 px protection box), 384-space
+     * centre (135,140); bkt0[1] inside ROI centre (200,140). */
+    put32le(bkt + 0x00u, 675u);
+    put32le(bkt + 0x04u, 700u);
+    put32le(bkt + 0x08u, 100u);
+    put32le(bkt + 0x0Cu, 100u);
+    put32le(bkt + 0x20u, 1000u);
+    put32le(bkt + 0x24u, 700u);
+    put32le(bkt + 0x28u, 100u);
+    put32le(bkt + 0x2Cu, 100u);
+    put32le(bkt + 0x140u, 2u);
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 200u, 140u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 200u, 136u, 20u, 20u, 450u, 3u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(live->up_lock_valid == 1u && live->up_lock_x == 200u &&
+          live->up_lock_y == 136u &&
+          np2k_0530_b32(4u, 0x140u) == 1u &&
+          np2k_0530_b32(4u, 0x00u) == 1000u &&
+          np2k_0530_b32(4u, 0x04u) == 700u &&
+          np2k_0530_b32(0u, 0x140u) == 2u,
+          "Rev15-3 State0 multi-slot welds in-ROI bkt0[1] lock=%u,%u eye=%u,%u",
+          live->up_lock_x, live->up_lock_y,
+          np2k_0530_b32(4u, 0x00u), np2k_0530_b32(4u, 0x04u));
+
+    /* ---- 4. People 3D active-tracking reversible bystander prune ----- */
+    live = np2k_0529_setup(c);
+    np2k_rev14_h1_roi(2u, 5u, 5u, 1u, 300u, 200u, 1378u, 918u,
+                      0u, 0u, 0u, 0u);
+    live->up_native_seen_cv = z8p_test_cv;
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    for (i = 0u; i < 3u; i++) {
+        uint32_t bo = i * 0x148u;
+        put32le(bkt + bo + 0x00u, 1600u);
+        put32le(bkt + bo + 0x04u, 250u);
+        put32le(bkt + bo + 0x08u, 100u);
+        put32le(bkt + bo + 0x0Cu, 100u);
+        put32le(bkt + bo + 0x140u, 1u);
+    }
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 192u, 128u, 8u, 8u, 520u, 0u);
+    np2k_v4_box(&bb[1], 192u, 124u, 20u, 20u, 450u, 3u);
+    np2k_h2_boxes_arg(bb, 2u, h2_va);
+    CHECK(np2k_0530_b32(0u, 0x140u) == 1u &&
+          np2k_0530_b32(0u, 0x00u) == 960u &&
+          np2k_0530_b32(2u, 0x140u) == 1u &&
+          np2k_0530_b32(4u, 0x140u) == 1u &&
+          np2k_0530_b32(4u, 0x00u) == 960u &&
+          np2k_0530_b32(4u, 0x04u) == 640u &&
+          z8p_np2k_rev14()->ppl_slave_out_cnt == 0u,
+          "Rev15-4 outside bystander pruned, inside 0x1F injects b0=%u b4=%u",
+          np2k_0530_b32(0u, 0x140u), np2k_0530_b32(4u, 0x140u));
+    /* Release d2_act=0: pruning stops and the outside native box survives. */
+    np2k_rev14_h1_roi(2u, 5u, 5u, 0u, 300u, 200u, 1378u, 918u,
+                      0u, 0u, 0u, 0u);
+    live->up_native_seen_cv = z8p_test_cv;
+    np2k_init_h2_frame(0x713u, 1u, 1u);
+    put32le(bkt + 0x00u, 1600u);
+    put32le(bkt + 0x04u, 250u);
+    put32le(bkt + 0x08u, 100u);
+    put32le(bkt + 0x0Cu, 100u);
+    put32le(bkt + 0x140u, 1u);
+    memset(bb, 0, sizeof(bb));
+    np2k_v4_box(&bb[0], 50u, 50u, 8u, 8u, 100u, 0u);
+    np2k_h2_boxes_arg(bb, 1u, h2_va);
+    CHECK(np2k_0530_b32(0u, 0x140u) == 1u &&
+          np2k_0530_b32(0u, 0x00u) == 1600u &&
+          z8p_np2k_rev14()->ppl_slave_out_cnt == 0u,
+          "Rev15-4 d2_act=0 stops pruning b0=%u x=%u",
+          np2k_0530_b32(0u, 0x140u), np2k_0530_b32(0u, 0x00u));
+    /* 4 consecutive empty-box frames with outside native: escape hatch keeps
+     * the native buckets on the 4th frame. */
+    np2k_rev14_h1_roi(2u, 5u, 5u, 1u, 300u, 200u, 1378u, 918u,
+                      0u, 0u, 0u, 0u);
+    for (f = 1u; f <= 4u; f++) {
+        live->up_native_seen_cv = z8p_test_cv;
+        np2k_init_h2_frame(0x713u, 1u, 1u);
+        for (i = 0u; i < 3u; i++) {
+            uint32_t bo = i * 0x148u;
+            put32le(bkt + bo + 0x00u, 1600u);
+            put32le(bkt + bo + 0x04u, 250u);
+            put32le(bkt + bo + 0x08u, 100u);
+            put32le(bkt + bo + 0x0Cu, 100u);
+            put32le(bkt + bo + 0x140u, 1u);
+        }
+        memset(bb, 0, sizeof(bb));
+        np2k_v4_box(&bb[0], 50u, 50u, 8u, 8u, 100u, 0u);
+        np2k_h2_boxes_arg(bb, 1u, h2_va);
+        if (f < 4u) {
+            CHECK(z8p_np2k_rev14()->ppl_slave_out_cnt == f &&
+                  np2k_0530_b32(0u, 0x140u) == 0u,
+                  "Rev15-4 prune frame=%u out_cnt=%u b0=%u", f,
+                  z8p_np2k_rev14()->ppl_slave_out_cnt,
+                  np2k_0530_b32(0u, 0x140u));
+        } else {
+            CHECK(z8p_np2k_rev14()->ppl_slave_out_cnt == 4u &&
+                  np2k_0530_b32(0u, 0x140u) == 1u &&
+                  np2k_0530_b32(0u, 0x00u) == 1600u,
+                  "Rev15-4 escape hatch preserves native b0=%u x=%u",
+                  np2k_0530_b32(0u, 0x140u), np2k_0530_b32(0u, 0x00u));
+        }
+    }
+
+    /* ---- 5. Bird brief-occlusion LH hold ----------------------------- */
+    /* Strong eye 520 + crown 420 re-enters at 55 px (<= 60); weak eye 320 +
+     * crown 240 at 48 px and strong at 65 px are rejected. */
+    {
+        static const struct {
+            uint32_t off, esc, csc, want;
+        } rc[3] = {
+            {55u, 520u, 420u, 1u},
+            {48u, 320u, 240u, 0u},
+            {65u, 520u, 420u, 0u},
+        };
+        for (i = 0u; i < 3u; i++) {
+            live = np2k_0529_setup(c);
+            c->np2k_dual.mode_2c94 = 5u;
+            memset(bb, 0, sizeof(bb));
+            memset(raw, 0, sizeof(raw));
+            np2k_v4_box(&raw[0], 100u, 120u, 80u, 60u, 900u, 6u);
+            np2k_init_h3_frame();
+            fc[0x26D2u] = 1u;
+            np2k_0530_h2_raw(raw, 1u, h2_va);
+            np2k_h3_boxes_arg(bb, 0u, h3_va);
+            CHECK(live->h1_pad75[1] == 32u &&
+                  live->h1_pad78 == (100u | (120u << 16)),
+                  "Rev15-5 arm gate=%u xy=0x%x", live->h1_pad75[1],
+                  live->h1_pad78);
+            memset(bb, 0, sizeof(bb));
+            memset(raw, 0, sizeof(raw));
+            np2k_v4_box(&bb[0], 100u + rc[i].off, 120u, 8u, 8u,
+                        rc[i].esc, 0u);
+            np2k_v4_box(&bb[1], 103u + rc[i].off, 116u, 10u, 10u,
+                        rc[i].csc, 3u);
+            np2k_0530_frame(bb, 2u, raw, 0u);
+            CHECK((np2k_0530_cnt() > 0u) == (rc[i].want != 0u),
+                  "Rev15-5 occlusion re-entry off=%u eye=%u crown=%u cnt=%u",
+                  rc[i].off, rc[i].esc, rc[i].csc, np2k_0530_cnt());
+        }
+    }
+    /* Post-VERIFY cold hold survives 3 missed frames, drops on 4th. */
+    live = np2k_0529_setup(c);
+    c->np2k_dual.mode_2c94 = 5u;
+    memset(bb, 0, sizeof(bb));
+    memset(raw, 0, sizeof(raw));
+    np2k_0530_strong(bb, 0u);
+    for (f = 0u; f < 3u; f++) np2k_0530_frame(bb, 4u, raw, 0u);
+    CHECK(z8p_np2k_rev14()->bird_cold_hold == 1u &&
+          live->h1_pad75[0] == 3u,
+          "Rev15-5 cold hold armed hold=%u",
+          z8p_np2k_rev14()->bird_cold_hold);
+    for (f = 0u; f < 3u; f++) {
+        np2k_0530_frame(bb, 0u, raw, 0u);
+        CHECK(z8p_np2k_rev14()->bird_cold_hold == 1u &&
+              z8p_np2k_rev14()->bird_cold_miss == f + 1u,
+              "Rev15-5 cold hold tolerates miss=%u", f + 1u);
+    }
+    np2k_0530_frame(bb, 0u, raw, 0u);
+    CHECK(z8p_np2k_rev14()->bird_cold_hold == 0u &&
+          z8p_np2k_rev14()->bird_cold_miss == 0u &&
+          live->h1_pad75[0] == 0u,
+          "Rev15-5 cold hold drops on 4th miss");
+    /* Bird SLAVE +16 px expansion only while warm gate < 30. */
+    for (i = 0u; i < 2u; i++) {
+        uint32_t gs = (i == 0u) ? 25u : 31u;
+        uint32_t want = (i == 0u) ? 1u : 0u;
+        live = np2k_0529_setup(c);
+        np2k_rev14_h1_roi(5u, 5u, 5u, 1u, 300u, 200u, 1378u, 918u,
+                          0u, 0u, 0u, 0u);
+        memset(bb, 0, sizeof(bb));
+        memset(raw, 0, sizeof(raw));
+        np2k_v4_box(&raw[0], 192u, 128u, 80u, 60u, 900u, 6u);
+        np2k_init_h3_frame();
+        fc[0x26D2u] = 1u;
+        np2k_0530_h2_raw(raw, 1u, h2_va);
+        np2k_h3_boxes_arg(bb, 0u, h3_va);
+        live->h1_pad75[1] = gs;
+        memset(bb, 0, sizeof(bb));
+        memset(raw, 0, sizeof(raw));
+        np2k_v4_box(&bb[0], 145u, 128u, 8u, 8u, 520u, 0u);
+        np2k_v4_box(&bb[1], 148u, 124u, 10u, 10u, 420u, 3u);
+        np2k_0530_frame(bb, 2u, raw, 0u);
+        CHECK((np2k_0530_cnt() > 0u) == (want != 0u),
+              "Rev15-5 Bird SLAVE expand gate=%u cnt=%u", gs,
+              np2k_0530_cnt());
+    }
+
+    printf("R0515 Rev15 PASS 3D d2_act=0 live D[0] AF_ALIGN + cfg fallback, "
+           "tight SLAVE 26..52/26..48, People 700ms lock_fresh + SLAVE "
+           "+16px occlusion, State0 multi-slot ROI weld, reversible "
+           "bystander prune + 4-frame escape, Bird 32-frame gate + 60px "
+           "strong re-entry + 3-miss cold hold + SLAVE +16px expansion\n");
+}
+
+/* ------------------------------------------------------------------ */
 /* Release 04.53.00: zero card FS emission, RAM logic unchanged        */
 /* ------------------------------------------------------------------ */
 #if !Z8P_CARD_LOGS_ENABLED
@@ -12358,6 +16008,11 @@ int main(int argc, char **argv)
     test_rel0482_bird_clean_merge();
     test_rel0483_clean_daily();
     test_rel0514_ipu_guard_probe();
+    test_rel0529_v4_solvers();
+    test_rel0530_bird_upin();
+    test_rel0513_bird_rev13();
+    test_rel0514_rev14();
+    test_rel0515_rev15();
     printf("r20_clean_dual_host checks=%d failures=%d %s\n",
            g_checks, g_failures, (g_failures == 0) ? "PASS" : "FAIL");
     return (g_failures == 0) ? 0 : 1;
@@ -12390,6 +16045,11 @@ int main(int argc, char **argv)
     test_rel0482_bird_clean_merge();
     test_rel0483_clean_daily();
     test_rel0514_ipu_guard_probe();
+    test_rel0529_v4_solvers();
+    test_rel0530_bird_upin();
+    test_rel0513_bird_rev13();
+    test_rel0514_rev14();
+    test_rel0515_rev15();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();
@@ -12433,6 +16093,7 @@ int main(int argc, char **argv)
     test_b2p_r8_rescue();
     test_b2p_r9_fixes((argc >= 7) ? argv[6] : "stage_s2b/parse_b2p.py",
                       argv[3]);
+    test_b2p_rev7_partflip_velocity();
     test_r8_zero_legacy_window(argv[4]);
     test_b2p_r3_land5((argc >= 8) ? argv[7] : "../artifacts",
                        (argc >= 7) ? argv[6] : "stage_s2b/parse_b2p.py",
@@ -12467,6 +16128,11 @@ int main(int argc, char **argv)
     test_rel0482_bird_clean_merge();
     test_rel0483_clean_daily();
     test_rel0514_ipu_guard_probe();
+    test_rel0529_v4_solvers();
+    test_rel0530_bird_upin();
+    test_rel0513_bird_rev13();
+    test_rel0514_rev14();
+    test_rel0515_rev15();
     test_r19_ascending_vote();
     test_r19_err_coast();
     test_r19_animal_apply();

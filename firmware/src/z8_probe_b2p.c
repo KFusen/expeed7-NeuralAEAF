@@ -446,6 +446,7 @@ uint32_t z8p_b2_hist24_nv12(const uint8_t *y, const uint8_t *uv,
     return total;
 }
 
+#ifndef Z8P_PARTB_NO_REID
 static uint32_t b2_hist_l1(const uint16_t *a, const uint16_t *b)
 {
     uint32_t i, sum = 0u;
@@ -553,6 +554,7 @@ void z8p_b2_swap_repair_test(uint8_t *rec0, uint8_t *reck,
     b2_swap_repair(rec0, reck, header_seq);
 }
 #endif
+#endif /* Z8P_PARTB_NO_REID */
 
 /* ------------------------------------------------------------------ */
 /* Non-blocking lock                                                   */
@@ -961,12 +963,7 @@ np2k_people_fused:
         int r19_applied =
             z8p_r19_animal_cpu0(c, (uint8_t *)(uintptr_t)result);
         uint32_t rcls = b2_load32(result + 0x10u + 0x14u);
-        uint32_t bird_ok = (rcls == 2u ||
-                            (c->np2k_dual.mode_2c94 == 5u &&
-                             (b2_is_idle_bg(result) != 0 ||
-                              b2_load32(result + 0x10u + 0x18u) == 0u)))
-                           ? 1u : 0u;
-        if (r19_applied == 0 && bird_ok != 0u &&
+        if (r19_applied == 0 && rcls == 2u &&
             z8p_np2k_bird_fuse(c, (uint8_t *)(uintptr_t)result) == 1) {
             z8p_b2_vis_any(result);
         }
@@ -1023,6 +1020,7 @@ int z8p_b2_capture_people(struct z8p_control *c, const uint8_t *result,
 /* ------------------------------------------------------------------ */
 /* Phase R3 Sticky Multi-Bird ReID                                    */
 /* ------------------------------------------------------------------ */
+#ifndef Z8P_PARTB_NO_REID
 static uint32_t b2_isqrt32(uint32_t v)
 {
     uint32_t bit = 1u << 30, root = 0u;
@@ -1132,8 +1130,8 @@ static int b2_reid_coast(z8p_b2_state_t *st, uint8_t *rec0,
 
     if (r->locked == 0u || r->saved_valid == 0u) return 0;
     if (now_ms - r->seen_ms > Z8P_R3_COAST_MS) return 0;
-    dx = (int32_t)predict_x - r->saved_cx;
-    dy = (int32_t)predict_y - r->saved_cy;
+    dx = (int32_t)predict_x - r->cx;
+    dy = (int32_t)predict_y - r->cy;
     for (i = 0u; i < Z8P_B2P_BIRD_REC_BYTES; i++) rec0[i] = r->saved_rec[i];
     /* 04.53.01 P0: refuse a zero-area coast stamp (never valid=1 on w/h==0). */
     if ((b2_load16(rec0 + 0x64u) == 0u || b2_load16(rec0 + 0x66u) == 0u) &&
@@ -1167,12 +1165,8 @@ static int b2_reid_coast(z8p_b2_state_t *st, uint8_t *rec0,
         b2_copy(alias, rec0, Z8P_B2P_BIRD_REC_BYTES);
         b2_put32(alias + 0x10u, 7u);
     }
-    r->cx = (int32_t)predict_x;
-    r->cy = (int32_t)predict_y;
     r->px = (int32_t)predict_x;
     r->py = (int32_t)predict_y;
-    r->vx = (r->vx * 3) / 4;
-    r->vy = (r->vy * 3) / 4;
     r->coast_holds++;
     return 1;
 }
@@ -1321,6 +1315,7 @@ static int b2_reid_lock(z8p_control_t *c, const uint8_t *rec0,
     r->locks++;
     return 1;
 }
+#endif /* Z8P_PARTB_NO_REID */
 
 /* ------------------------------------------------------------------ */
 /* Phase R8 Grade-A: cand26 slot header -> pool 0x2E0 objects -> rescue */
@@ -1506,6 +1501,7 @@ static int b2_r8_slot_part(z8p_control_t *c, const uint8_t *hdr,
     return 1;
 }
 
+#ifndef Z8P_PARTB_NO_REID
 static void b2_r8_collect_parts(z8p_control_t *c, const uint8_t *hdr,
                                 const uint8_t *pool, z8p_r8_parts_t *parts,
                                 z8p_b2_state_t *st)
@@ -1526,10 +1522,12 @@ static void b2_r8_collect_parts(z8p_control_t *c, const uint8_t *hdr,
             &parts->bad, st);
     }
 }
+#endif /* Z8P_PARTB_NO_REID */
 
 /* P3 (eye/AF) is preferred, P0 (body) is the proven fallback.  part_out
  * reports which role was actually decoded (3 or 0) so the tracker can tell a
  * temporary P3<->P0 transition of the SAME bird from a real scale change. */
+#ifndef Z8P_PARTB_NO_REID
 static int b2_r8_slot_primary(z8p_control_t *c, const uint8_t *hdr,
                               const uint8_t *pool, z8p_r8_box_t *out,
                               uint64_t *obj_out, uint32_t *bad,
@@ -1545,6 +1543,7 @@ static int b2_r8_slot_primary(z8p_control_t *c, const uint8_t *hdr,
     }
     return 0;
 }
+#endif /* Z8P_PARTB_NO_REID */
 
 /* 0xA04851C84 + 4/+6 is the live sensor/result scale pair.  Both are signed
  * 16-bit; the stock pipeline only maps boxes for 64..16384. */
@@ -1595,6 +1594,7 @@ static void b2_r8_map_box(const z8p_r8_box_t *raw, uint32_t denom_w,
  * that shares no part role with rec0 is skipped entirely: it is NOT a
  * mismatch.  Any decoded, role-matched disagreement revokes the latch; no
  * decoded role-matched candidate leaves the previous latch alone. */
+#ifndef Z8P_PARTB_NO_REID
 static void b2_r8_cal_gate(z8p_control_t *c, z8p_b2_state_t *st,
                            const uint8_t *cand26, const uint8_t *pool,
                            const uint8_t *rec0)
@@ -1662,6 +1662,7 @@ static void b2_r8_cal_gate(z8p_control_t *c, z8p_b2_state_t *st,
     }
     if (decoded != 0u) st->pool_cal_ok = agree;
 }
+#endif /* Z8P_PARTB_NO_REID */
 
 /* Read-only 26-slot / pool scan.  Runs on every tap, before the 200 ms
  * snapshot rate limit, so the obj counters and decoded boxes are live
@@ -1759,6 +1760,7 @@ static void b2_cand26_obj_scan(z8p_control_t *c, const uint8_t *cand26,
  * class_id (+0xD0) and every Nikon header/trailer field survive.  Only the
  * four Bird descriptors P0/P1/P3/P4 are replaced; absent pool objects are
  * explicitly deactivated (w=0, h=0, flag=1) instead of leaving ghosts. */
+#ifndef Z8P_PARTB_NO_REID
 static int b2_r8_rescue(z8p_control_t *c, z8p_b2_state_t *st,
                         const uint8_t *cand26, const uint8_t *pool,
                         uint8_t *rec0, uint32_t header_seq,
@@ -1827,6 +1829,11 @@ static int b2_r8_rescue(z8p_control_t *c, z8p_b2_state_t *st,
          * be rejected on scale; spatial + appearance still gate it. */
         if (part != r->locked_part) {
             scale = 0u;
+        } else if (part == 3u && r->locked_part == 3u &&
+                   w < 240u && r->body_w < 240u) {
+            /* Bug A: P3 eye/head boxes are small in both directions; do not
+             * reject the same locked P3 on its eye/head scale mismatch. */
+            scale = 0u;
         } else if (scale > Z8P_R8_RESCUE_SCALE_Q8) {
             continue;
         }
@@ -1884,32 +1891,34 @@ static int b2_r8_rescue(z8p_control_t *c, z8p_b2_state_t *st,
     dt = now_ms - r->seen_ms;
     if (dt > 1000u) dt = 1000u;
     r->last_k = 0u;
-    if (dt != 0u) {
-        int32_t vmx = ((int32_t)best_mapped.cx - (int32_t)predict_x) * 1000 /
-                      (int32_t)dt;
-        int32_t vmy = ((int32_t)best_mapped.cy - (int32_t)predict_y) * 1000 /
-                      (int32_t)dt;
-        r->vx = b2_clamp32((3 * r->vx + 2 * vmx) / 5, -4000, 4000);
-        r->vy = b2_clamp32((3 * r->vy + 2 * vmy) / 5, -4000, 4000);
-        r->cx = b2_clamp32((3 * (int32_t)best_mapped.cx +
-                            2 * (int32_t)predict_x) / 5,
-                           0, (int32_t)Z8P_R3_SRC_W - 1);
-        r->cy = b2_clamp32((3 * (int32_t)best_mapped.cy +
-                            2 * (int32_t)predict_y) / 5,
-                           0, (int32_t)Z8P_R3_SRC_H - 1);
-    } else {
+    if (best_part != r->locked_part) {
+        r->vx = 0;
+        r->vy = 0;
         r->cx = (int32_t)best_mapped.cx;
         r->cy = (int32_t)best_mapped.cy;
-    }
-    /* R9 Fix #2: a part-role change is a temporary P3<->P0 transition of the
-     * SAME bird, so adopt the new box directly instead of blending a P0 body
-     * size into a P3 head/eye size (that EMA is what made later frames look
-     * like a 221 % scale jump). */
-    if (best_part != r->locked_part) {
         r->body_w = best_mapped.w;
         r->body_h = best_mapped.h;
         r->locked_part = best_part;
     } else {
+        if (dt != 0u) {
+            int32_t dx_v = (int32_t)best_mapped.cx - r->cx;
+            int32_t dy_v = (int32_t)best_mapped.cy - r->cy;
+            int32_t vmx = (dx_v > -12 && dx_v < 12) ? 0
+                          : (dx_v * 1000 / (int32_t)dt);
+            int32_t vmy = (dy_v > -12 && dy_v < 12) ? 0
+                          : (dy_v * 1000 / (int32_t)dt);
+            r->vx = b2_clamp32((3 * r->vx + 2 * vmx) / 5, -4000, 4000);
+            r->vy = b2_clamp32((3 * r->vy + 2 * vmy) / 5, -4000, 4000);
+            r->cx = b2_clamp32((3 * (int32_t)best_mapped.cx +
+                                2 * (int32_t)predict_x) / 5,
+                               0, (int32_t)Z8P_R3_SRC_W - 1);
+            r->cy = b2_clamp32((3 * (int32_t)best_mapped.cy +
+                                2 * (int32_t)predict_y) / 5,
+                               0, (int32_t)Z8P_R3_SRC_H - 1);
+        } else {
+            r->cx = (int32_t)best_mapped.cx;
+            r->cy = (int32_t)best_mapped.cy;
+        }
         r->body_w = (17u * r->body_w + 3u * best_mapped.w + 10u) / 20u;
         r->body_h = (17u * r->body_h + 3u * best_mapped.h + 10u) / 20u;
     }
@@ -1946,6 +1955,7 @@ static int b2_r8_rescue(z8p_control_t *c, z8p_b2_state_t *st,
     }
     return 1;
 }
+#endif /* Z8P_PARTB_NO_REID */
 
 #ifndef Z8P_PARTB_NO_REID
 int z8p_b2_reid_step(struct z8p_control *c, const uint8_t *ctx,
@@ -2175,13 +2185,10 @@ int z8p_b2_reid_step(struct z8p_control *c, const uint8_t *ctx,
              * and adopt the new part size directly below. */
             scale = 0u;
         } else if (cand_part == 3u && r->locked_part == 3u &&
-                   (w < 96u || r->body_w < 96u)) {
-            /* Run #20 cand[6]: a 21x22 eye and a 72x65 head are both P3, so
-             * allow the 1.5x rescue gate instead of the 0.9x normal gate. */
-            if (scale > Z8P_R8_RESCUE_SCALE_Q8) {
-                r->rejects++;
-                continue;
-            }
+                   w < 240u && r->body_w < 240u) {
+            /* Bug A: a 21x22 eye and a 72x65 head are both P3, so an eye/
+             * head scale mismatch must not reject the same locked P3. */
+            scale = 0u;
         } else if (scale > Z8P_R3_SCALE_GATE_Q8) {
             r->rejects++;
             continue;
@@ -2248,36 +2255,44 @@ int z8p_b2_reid_step(struct z8p_control *c, const uint8_t *ctx,
         }
         if (best_k != 0xFFFFFFFFu) {
             if (was_coast != 0u && r->rejects != 0u) r->coast_recoveries++;
-            if (dt != 0u) {
-                int32_t vmx = ((int32_t)best_cx - (int32_t)predict_x) * 1000 /
-                              (int32_t)dt;
-                int32_t vmy = ((int32_t)best_cy - (int32_t)predict_y) * 1000 /
-                              (int32_t)dt;
-                r->vx = b2_clamp32((3 * r->vx + 2 * vmx) / 5, -4000, 4000);
-                r->vy = b2_clamp32((3 * r->vy + 2 * vmy) / 5, -4000, 4000);
-                r->cx = b2_clamp32((3 * (int32_t)best_cx +
-                                    2 * (int32_t)predict_x) / 5,
-                                   0, (int32_t)Z8P_R3_SRC_W - 1);
-                r->cy = b2_clamp32((3 * (int32_t)best_cy +
-                                    2 * (int32_t)predict_y) / 5,
-                                   0, (int32_t)Z8P_R3_SRC_H - 1);
-            } else {
+            if (best_part != r->locked_part) {
+                /* R9 Fix #2: P3<->P0 transition of the same bird.  Zero the
+                 * stale velocity and snap to the new part; never EMA a P0
+                 * body size into a P3 head/eye size. */
+                r->vx = 0;
+                r->vy = 0;
                 r->cx = (int32_t)best_cx;
                 r->cy = (int32_t)best_cy;
-            }
-            if (best_part != r->locked_part) {
-                /* R9 Fix #2: P3<->P0 transition of the same bird.  Adopt the
-                 * decoded part size directly; never EMA a P0 body size into a
-                 * P3 head/eye size. */
                 r->body_w = best_w;
                 r->body_h = best_h;
                 r->locked_part = best_part;
-            } else if (r->body_w == 0u || r->body_h == 0u) {
-                r->body_w = best_w;
-                r->body_h = best_h;
             } else {
-                r->body_w = (17u * r->body_w + 3u * best_w + 10u) / 20u;
-                r->body_h = (17u * r->body_h + 3u * best_h + 10u) / 20u;
+                if (dt != 0u) {
+                    int32_t dx_v = (int32_t)best_cx - r->cx;
+                    int32_t dy_v = (int32_t)best_cy - r->cy;
+                    int32_t vmx = (dx_v > -12 && dx_v < 12) ? 0
+                                  : (dx_v * 1000 / (int32_t)dt);
+                    int32_t vmy = (dy_v > -12 && dy_v < 12) ? 0
+                                  : (dy_v * 1000 / (int32_t)dt);
+                    r->vx = b2_clamp32((3 * r->vx + 2 * vmx) / 5, -4000, 4000);
+                    r->vy = b2_clamp32((3 * r->vy + 2 * vmy) / 5, -4000, 4000);
+                    r->cx = b2_clamp32((3 * (int32_t)best_cx +
+                                        2 * (int32_t)predict_x) / 5,
+                                       0, (int32_t)Z8P_R3_SRC_W - 1);
+                    r->cy = b2_clamp32((3 * (int32_t)best_cy +
+                                        2 * (int32_t)predict_y) / 5,
+                                       0, (int32_t)Z8P_R3_SRC_H - 1);
+                } else {
+                    r->cx = (int32_t)best_cx;
+                    r->cy = (int32_t)best_cy;
+                }
+                if (r->body_w == 0u || r->body_h == 0u) {
+                    r->body_w = best_w;
+                    r->body_h = best_h;
+                } else {
+                    r->body_w = (17u * r->body_w + 3u * best_w + 10u) / 20u;
+                    r->body_h = (17u * r->body_h + 3u * best_h + 10u) / 20u;
+                }
             }
             r->seen_cv = z8p_read_cv();
             r->seen_ms = now_ms;
@@ -2330,14 +2345,13 @@ int z8p_b2_reid_step(struct z8p_control *c, const uint8_t *ctx,
         r->releases++;
         b2_reid_release(st);
     } else {
-        r->cx = (int32_t)predict_x;
-        r->cy = (int32_t)predict_y;
-        r->vx = (r->vx * 3) / 4;
-        r->vy = (r->vy * 3) / 4;
+        r->px = (int32_t)predict_x;
+        r->py = (int32_t)predict_y;
     }
     return 0;
 }
 #else
+__attribute__((noipa))
 int z8p_b2_reid_step(struct z8p_control *c, const uint8_t *ctx,
                      uint32_t alias_count, uint32_t mode,
                      const uint8_t *cand26, const uint8_t *pool)

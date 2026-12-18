@@ -1028,11 +1028,12 @@ int z8p_l2_adapt_poll_at(z8p_control_t *c, uint32_t now_ms)
     max_gear = z8p_l2_r20_max_gear(c, st->ff_src, fresh);
     st->adapt_max_gear = max_gear;
 
-    /* 04.76: explicit real-Z8 People Subject-Detection mode keeps table[09]
-     * at stock full-width Gear 0 (96x104 / 4992); adaptive Gear 1/2 stays
-     * 100% unchanged in every other mode (0, 5, Part C QEMU, etc.).  Keep
+    /* 04.76: explicit real-Z8 People Subject-Detection mode (mode_2c94
+     * == 2) and Bird mode (mode_2c94 == 5) both keep table[09] at stock
+     * full-width Gear 0 (96x104 / 4992); adaptive Gear 1/2 stays unchanged
+     * in all other modes (0, 3, 4, Part C QEMU, etc.).  Keep
      * adapt_max_gear = max_gear (R20 capability telemetry). */
-    if (c->np2k_dual.mode_2c94 == 2u) {
+    if (c->np2k_dual.mode_2c94 == 2u || c->np2k_dual.mode_2c94 == 5u) {
         uint32_t prev_g = st->adapt_cur_gear;
         st->adapt_stable_ms = 0u;
         st->adapt_cooldown[1] = 0u;

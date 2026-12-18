@@ -68,13 +68,13 @@ import fat32_card as fat32  # noqa: E402
 
 QEMU = pathlib.Path("/root/z8-work/build/qemu-system-aarch64")
 RAW = pathlib.Path("/root/z8-work/z8-qemu/.local/liveview.raw")
-MANIFEST = ROOT / "dist-probe-0523-npdnet-v3" / "MANIFEST.json"
+MANIFEST = ROOT / "dist-probe-0529-s1-eye" / "MANIFEST.json"
 LINK_JSON = HERE.parent / "build_rel0512_npd_clean_rescue" / "z8_probe_link.json"
 PROBE_VA = 0x40BA0000
 PROBE_RESERVE = 0x20000
 ALIAS_VA = 0x40BC0000
 ALIAS_BYTES = 0x20000
-IDENTITY = "05.23.00"
+IDENTITY = "05.29.00"
 EG_BASE_VA = 0x40160000
 RUNTIME_ID_OFF = 0x14EAA90
 CONTROL_VA = 0xA101D4000
@@ -251,18 +251,19 @@ T9_TUNED = (3744, 72, 104, 2756, 1836, 72, 104)
 HOOKS = ((0x40DFF680, "z8_probe_result_trampoline"),
          (0x40DB56E0, "z8_probe_publish_trampoline"),
          (0x403805BC, "z8_probe_spawn_trampoline"),
-         (0x40E0E810, "z8_probe_static_servo_trampoline"),
          (0x40DFF66C, "z8_probe_mode_tap_trampoline"),
          (0x410F2F38, "z8_probe_cand_tap_trampoline"),
          (0x40E1F854, "z8_probe_r19_vote_trampoline"),
          (0x40DFFC78, "z8_probe_r19_err_trampoline"),
-         (0x40E0EB30, "z8_probe_rev_brake_trampoline"),
          (0x40FE76A8, "z8_probe_h2_trampoline"),
          (0x40FE7E68, "z8_probe_h3_trampoline"),
          (0x40FEBA20, "z8_probe_h1_trampoline"),
          (0x40FEA1E0, "z8_probe_s2_trampoline"),
          (0x40E2C1A4, "z8_probe_npd_trampoline"),
-         (0x40E0FCA0, "z8_probe_servo_op3_trampoline"))
+         (0x40E0FCA0, "z8_probe_servo_op3_trampoline"),
+         (0x40E15FBC, "z8_probe_s1_trampoline"),
+         (0x40E0EB30, "z8_probe_servo_op3_e530_trampoline"),
+         (0x40E0F570, "z8_probe_servo_op3_e530_trampoline"))
 STOCK_SITES = ((0x40695D28, 0xD29A1608),
                (0x40695D40, 0xD29A1608),
                (0x40217CB4, 0xB8287934),
@@ -271,7 +272,8 @@ STOCK_SITES = ((0x40695D28, 0xD29A1608),
                (0x402115F8, 0xB8287934),
                (0x402AD034, 0x794002BB),
                (0x4032DE68, 0xD2957209),
-               (0x40FE8CE0, 0xF94116C8))
+               (0x40FE8CE0, 0xF94116C8),
+               (0x40E0E810, 0x710B513F))
 MAGIC = 0x5A385035
 CTL_VERSION = 3
 EXPECTED_SLIM_CRC = 0x084F2EA9
@@ -853,9 +855,9 @@ ELF3_TABLE_SPECS = (
      struct.pack("<10H", *([180] * 10))),
     ("ANI Threshold_Table", 0x01A72F10, struct.pack("<3f", 0.18, 0.24, 0.70)),
     ("ANI CvIndex_Table", 0x01A7EA9C, bytes((
-        0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x02,
-        0x00, 0x03, 0x00, 0x04, 0x01, 0x05, 0x01, 0x06,
-        0x00, 0x07, 0x00, 0x08, 0x01, 0x09, 0x12, 0x09))),
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x01, 0x03,
+        0x12, 0x03, 0x01, 0x04, 0x01, 0x05, 0x01, 0x06,
+        0x01, 0x07, 0x01, 0x08, 0x01, 0x09, 0x12, 0x09))),
     ("VEH ClassEffectiveTh_Table", 0x01A7EAC8,
      struct.pack("<8H", 340, 340, 340, 340, 340, 340, 480, 340)),
     ("VEH ClassReferenceTh_Table", 0x01A7EAD8,
@@ -1031,7 +1033,7 @@ def inject_np2k_dual(g, symbols: dict, read_cv_va: int):
         qtest_write_bytes(g, people_va, bytes(people))
         qtest_write_bytes(g, box1f_va, struct.pack(
             "<12H", 192, 128, 10, 8, 380, 0,
-            192, 128, 20, 20, 500, 9))
+            192, 128, 20, 20, 500, 3))
         qtest_write_bytes(g, desc1f_va, struct.pack("<H6xQ", 2, box1f_va))
         call_hook_site(g, 0x40FE76A8, 0x40FE76AC, {}, B2_STACK_TOP)
 
@@ -1039,7 +1041,7 @@ def inject_np2k_dual(g, symbols: dict, read_cv_va: int):
         struct.pack_into("<III", bird, 0x00, 2, 0x469, 0x00010101)
         brec = 0x10
         struct.pack_into("<IIII", bird, brec + 0x10, 2, 1, 1, 900)
-        struct.pack_into("<6H", bird, brec + 0x60,
+        struct.pack_into("<6H", bird, brec + 0x24,
                          4128, 2752, 400, 300, 800, 0)
         qtest_write_bytes(g, bird_va, bytes(bird))
         qtest_write_bytes(g, box20_va, struct.pack(
@@ -1097,12 +1099,30 @@ def inject_np2k_dual(g, symbols: dict, read_cv_va: int):
         qtest_write_bytes(g, up_ctx_va + 0x60 + 5 * 0x148 + 0x144, struct.pack("<H", 850))
         call_hook_site(g, 0x40FEBA20, 0x40FEBA24,
                        {19: up_ctx_va, 21: x21_va}, B2_STACK_TOP)
-        # Tree-occluded person: REye(cls 1, 380) + Head(cls 9, 420) + RShoulder(cls 6, 350).
+        # 05.29 2-frame cold-start proof on live EL1:
+        # (1) Single-frame weak noise/occluded target (380/420) in cold start MUST NOT inject.
         qtest_write_bytes(g, box1f_va, struct.pack(
             "<18H",
-            192, 120, 10, 8, 380, 1,
-            196, 122, 32, 34, 420, 9,
-            212, 156, 20, 18, 350, 6))
+            192, 120, 10, 8, 380, 0,
+            196, 122, 32, 34, 420, 3,
+            212, 156, 20, 18, 350, 7))
+        qtest_write_bytes(g, desc1f_va, struct.pack("<H6xQ", 3, box1f_va))
+        qtest_write_bytes(g, np2k + 0x3F0, struct.pack("<I", 1))
+        call_hook_site(g, 0x40FE76A8, 0x40FE76AC,
+                       {0: h2_arg_va}, B2_STACK_TOP)
+        up_cold_weak_done0 = g.read_bytes(up_ctx_va + 0x26D0, 1)[0]
+        # (2) Frame 1 of a human (REye 620 + Head 650 + RShoulder 480) holds for 2-frame confirm.
+        qtest_write_bytes(g, box1f_va, struct.pack(
+            "<18H",
+            192, 120, 10, 8, 620, 0,
+            196, 122, 32, 34, 650, 3,
+            212, 156, 20, 18, 480, 7))
+        qtest_write_bytes(g, desc1f_va, struct.pack("<H6xQ", 3, box1f_va))
+        qtest_write_bytes(g, np2k + 0x3F0, struct.pack("<I", 1))
+        call_hook_site(g, 0x40FE76A8, 0x40FE76AC,
+                       {0: h2_arg_va}, B2_STACK_TOP)
+        up_cold_f1_done0 = g.read_bytes(up_ctx_va + 0x26D0, 1)[0]
+        # (3) Frame 2 confirms within 32 px and injects all 5 buckets cleanly.
         qtest_write_bytes(g, desc1f_va, struct.pack("<H6xQ", 3, box1f_va))
         qtest_write_bytes(g, np2k + 0x3F0, struct.pack("<I", 1))
         call_hook_site(g, 0x40FE76A8, 0x40FE76AC,
@@ -1114,6 +1134,8 @@ def inject_np2k_dual(g, symbols: dict, read_cv_va: int):
             for k in (0, 1, 2, 4, 5)]
         up_pose = list(struct.unpack("<HxxIH", g.read_bytes(up_ctx_va + 0x2780, 10)))
         upstream_obs = {
+            "cold_weak_done0": up_cold_weak_done0,
+            "cold_f1_done0": up_cold_f1_done0,
             "done0": up_done0,
             "done4": up_done4,
             "bkt_cnts": up_bkt_cnts,
@@ -1669,7 +1691,7 @@ def seed_stock_card(card: pathlib.Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--firmware", type=pathlib.Path,
-                    default=ROOT / "dist-probe-0523-npdnet-v3" / "Z_8_0523.bin")
+                    default=ROOT / "dist-probe-0529-s1-eye" / "Z_8_0529.bin")
     ap.add_argument("--card", type=pathlib.Path, default=None)
     ap.add_argument("--fresh-card", action="store_true")
     ap.add_argument("--seconds", type=int, default=35)
@@ -1699,11 +1721,11 @@ def main() -> int:
     link = json.loads(LINK_JSON.read_text(encoding="utf-8"))
     symbols = link["symbols"]
     firmware_sha = sha(args.firmware.read_bytes())
-    if firmware_sha != manifest["outputs"]["Z_8_0523.bin"]["sha256"]:
+    if firmware_sha != manifest["outputs"]["Z_8_0529.bin"]["sha256"]:
         raise SystemExit(
             "firmware SHA does not match manifest: {} {} != {}".format(
                 args.firmware, firmware_sha,
-                manifest["outputs"]["Z_8_0523.bin"]["sha256"]))
+                manifest["outputs"]["Z_8_0529.bin"]["sha256"]))
 
     stock_seed = None
     if fresh_card:
@@ -2146,7 +2168,8 @@ def main() -> int:
             np2k_dual_obs["diag"]["cls_hits_1f"][0] >= 1 and
             np2k_dual_obs["diag"]["cls_hits_1f"][1] >= 1 and
             np2k_dual_obs["diag"]["cls_hits_1f"][2] >= 1 and
-            np2k_dual_obs["diag"]["cls_hits_1f"][3] == 0 and
+            np2k_dual_obs["diag"]["cls_hits_1f"][3] >= 1 and
+            np2k_dual_obs["diag"]["cls_hits_1f"][4] == 0 and
             np2k_dual_obs["diag"]["peak_score_1f"] == 912 and
             np2k_dual_obs["diag"]["cls_hits_20"][0] >= 1 and
             np2k_dual_obs["diag"]["cls_hits_20"][7] >= 1 and
@@ -2158,16 +2181,18 @@ def main() -> int:
             np2k_dual_obs["fuse"]["bird_p3"][0] == 4128 and
             np2k_dual_obs["fuse"]["bird_p3"][1] == 2752 and
             np2k_dual_obs["fuse"]["stats"][2] >= 1 and
-            np2k_dual_obs["fuse"]["stats"][11] >= 1),
+            np2k_dual_obs["fuse"]["stats"][12] >= 1),
         "np2k_v2_upstream_ipu700_ok": (
+            np2k_dual_obs["upstream"]["cold_weak_done0"] == 0 and
+            np2k_dual_obs["upstream"]["cold_f1_done0"] == 0 and
             np2k_dual_obs["upstream"]["done0"] == 1 and
             np2k_dual_obs["upstream"]["done4"] == 1 and
-            np2k_dual_obs["upstream"]["bkt_cnts"] == [1, 1, 1, 0, 1] and
+            np2k_dual_obs["upstream"]["bkt_cnts"] == [1, 1, 1, 1, 0] and
             np2k_dual_obs["upstream"]["pose_guard"] == [0, 0, 1]),
         "np2k_live_fus1_upin_ok": (
             np2k_live_obs["magic"] == 0x564C504E and
             np2k_live_obs["fuse"][2] >= 1 and
-            np2k_live_obs["fuse"][11] >= 1 and
+            np2k_live_obs["fuse"][12] >= 1 and
             np2k_live_obs["upin"][1] >= 1 and
             np2k_live_obs["upin"][2] >= 1),
         "np2k_live_dual_fields_ok": (
@@ -2225,9 +2250,9 @@ def main() -> int:
         "probe_sha256": sha(probe) == manifest["probe"]["sha256"],
         "probe_tail_zero": not any(probe_tail),
         "second_128k_zero": not any(alias),
-        "fourteen_hooks_exact": hook_ok,
-        "rev_brake_site_bl": (
-            int.from_bytes(hook_words["0x40e0eb30"], "little") >> 26) == 0x25,
+        "sixteen_hooks_exact": hook_ok,
+        "s1_site_b": (
+            int.from_bytes(hook_words["0x40e15fbc"], "little") >> 26) == 0x05,
         "retired_stock_sites": stock_ok,
         "gui_theme_stock": gui_word == 0xD2957209,
         "zero_exceptions": not (g.data.get("exceptions") or []),
