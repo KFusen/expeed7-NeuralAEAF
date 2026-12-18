@@ -1,6 +1,12 @@
 /* C 5.29 / C 5.30 Active Eye-Center Distance-Weighted Multi-Cell Fusion
  * (S1-W) @ 0x40E15FBC.
  *
+ * Reference: The 0x40E15FBC T_raw finalizer hook site and unpooled 29x17
+ * Grid-A eye-center cell selection (Shadow-S1) analysis are referenced from
+ * https://github.com/Tony-Liu217/Nikon-Z8-Expeed7-AF-Research-and-Optimization .
+ * This module extends that foundation with pure-integer GPR distance-weighted
+ * 3x3 multi-cell fusion across People, Bird, and Animal eyes.
+ *
  * Replaces the stock T_raw of the primary Candidate A with the fused defocus
  * of up to 3x3 unpooled Grid-A cells around the Eye (or compact Bird Head)
  * centre (spatial x quality x depth-consistency weights, per-cell ch bias):

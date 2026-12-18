@@ -127,7 +127,7 @@ flowchart LR
 | **13** | S2 Eye | `0x40FEA1E0` | `0x00E8A1E0` | `04f3ff97` / `bl` | `z8_probe_s2_trampoline` | `C 4.74` | Stage-2 精眼协同、`d0_0` 同帧接力、跨帧隔离与快速回锁 |
 | **14** | Neural PDAF | `0x40E2C1A4` | `0x00CCC1A4` | `3005fc97` / `bl` | `z8_probe_npd_trampoline` | `C 4.84` | `4×4` 16 窗原始波形采集（`C 4.84 / 5.22 / 5.24`）→ Shadow（`C 4.85`）→ 120 Hz 全主动 NEON Neural PDAF 写回（`C 5.00..5.23`） |
 | **15** | Servo op=3 Guard | `0x40E0FCA0` | `0x00CAFCA0` | `0efdff97` / `bl` | `z8_probe_servo_op3_trampoline` | `C 5.20` | 拦截 `op=3` 连续速度前馈指令，仅对 `Profile 1`（唯卓仕 135/1.8 HyperVCM）启用 4 区间前馈与 350 ms 换向冷却；原厂 NIKKOR `Profile 0` 100% 无损旁路 |
-| **16** | S1-W Eye Fusion | `0x40E15FBC` | `0x00CB5FBC` | `20008052` / `b` | `z8_probe_s1_trampoline` | `C 5.29` | 接入 `S1-W` `T_raw` 完成点，执行人眼/鸟眼/动物眼心距离加权多格融合（防止横向扩窗被前景鼻尖/树枝一票否决），并向 Neural PDAF `v4.1` 推送精确眼部格坐标 |
+| **16** | S1-W Eye Fusion | `0x40E15FBC` | `0x00CB5FBC` | `20008052` / `b` | `z8_probe_s1_trampoline` | `C 5.29` | 接入 `S1-W` `T_raw` 完成点（挂钩点与未池化 `29×17` Grid A 眼心选格研究参考自 [Tony-Liu217/Nikon-Z8-Expeed7-AF-Research-and-Optimization](https://github.com/Tony-Liu217/Nikon-Z8-Expeed7-AF-Research-and-Optimization)），在此基础上扩展为人眼/鸟眼/动物眼心距离加权 `3×3` 多格融合，并向 Neural PDAF `v4.1` 推送精确眼部格坐标 |
 
 ---
 
@@ -373,7 +373,7 @@ flowchart LR
 ### 阶段七：`C 5.29` (Rev1–Rev15) & `C 5.30`（Hook #16 `S1-W`、`Z8-NPDNet-v4.1`、双 `v4` 全身解剖骨架、协同同帧 Bird UPIN 与 3D 追踪防跳锁/短遮挡持锁）
 
 #### `C 5.29` (Rev1–Rev3) & `C 5.30` — Hook #16 `S1-W` 眼心距离加权、`Z8-NPDNet-v4.1` 与双 `v4` 全身解剖骨架
-* **新增 Hook #16（`z8_probe_s1_trampoline`，VA `0x40E15FBC`，`firmware/src/z8_probe_s1.c`）**：在 `S1-W` `T_raw` 完成点对人眼/鸟眼/动物眼执行眼心距离加权多格融合（记录 `S1EY` 遥测），避免尼康横向 `2.74×` 扩窗后被前景鼻尖、眼镜框或细枝一票否决；同步向 `Z8-NPDNet-v4.1` 推送眼部权重格坐标。
+* **新增 Hook #16（`z8_probe_s1_trampoline`，VA `0x40E15FBC`，`firmware/src/z8_probe_s1.c`）**：挂钩点 `0x40E15FBC`（`T_raw` 完成点）与未池化 `29×17` Grid A 眼心选格（`Shadow-S1`）机理参考自 [Tony-Liu217/Nikon-Z8-Expeed7-AF-Research-and-Optimization](https://github.com/Tony-Liu217/Nikon-Z8-Expeed7-AF-Research-and-Optimization)，本仓在此基础上进一步实现纯整数 GPR 的 **眼心距离加权 `3×3` 多格融合（`S1-W`）**（覆盖人眼/鸟眼/动物眼，记录 `S1EY` 遥测），避免尼康横向 `2.74×` 扩窗后被前景鼻尖、眼镜框或细枝一票否决；同步向 `Z8-NPDNet-v4.1` 推送眼部权重格坐标。
 * **`Z8-NPDNet-v4.1`（`z8_probe_npd.c` / `z8_npd_infer_neon.c`）**：在 `Z8-NPDNet-v4` 跨窗自注意力之上叠加眼部引导加权与时间先验（`P23P` 遥测，突变瞬态立即重置），且在 `S1-W` 暂无眼格时直接读取 `<= 120 ms` 新鲜的双 `v4` 骨架眼坐标（`bird_last_eye_xy` / `ppl_last_eye_xy`）。
 * **双 `v4` 硬件 NeuPro-S NPU 全身解剖骨架模型（RepVGG 重参数化 + 教师蒸馏 + YUV420 增强，INT16 真机硅片 `wraps = 0`）**：
   * **`People v4` (`0x1F`，10 类刚性脊柱中线)**（[docs/benchmarks/people_0x1f_v3_vs_v4_silicon_eval.md](docs/benchmarks/people_0x1f_v3_vs_v4_silicon_eval.md)）：类别升级为 `eye / nose / ear / head_box / neck_base / chest_mid / pelvis_mid / shoulder / elbow / body_box` 并同步更新 EXPEED 7 ELF3 `ANI_CVIDX_NEW` 映射表；新增 **Tier 3s 刚性 3 点脊柱中线外推**（纯移位无除法，仅出头框不造假眼）；COCO 500 侧脸眼召回 **`45.78% → 57.83%`（`+12.05 pp`）**，背身头心中位误差 `64.72 → 51.04 px`，树干遮挡误眼 **`12.00% → 0.00%`**，纯树影误报 `0.0% / 0.0%`。
@@ -590,3 +590,9 @@ aarch64-linux-gnu-gcc -O3 -static -I firmware/src \
 qemu-aarch64 -cpu max /tmp/test_npd_parity_a64 neural_pdaf/parity/parity_vectors.bin
 # 期望输出: RESULT: PASS  max_abs_diff = 0  total_mismatches = 0
 ```
+
+---
+
+## 致谢与参考项目 / Acknowledgements & References
+
+* **[Tony-Liu217/Nikon-Z8-Expeed7-AF-Research-and-Optimization](https://github.com/Tony-Liu217/Nikon-Z8-Expeed7-AF-Research-and-Optimization)**：`S1-W` Eye（Hook #16，`0x40E15FBC`）的挂钩点、未池化 `29×17` Grid A 眼心选格分析（`Shadow-S1`）以及原厂 `0x40E0A2C0` 横向 `2.74×` 扩窗 + 无权重 `MIN` 抢焦机理研究参考自该仓库；本仓在此基础上扩展实现了覆盖人眼/鸟眼/动物眼的纯整数 GPR 眼心距离加权 `3×3` 多格融合并与 `Z8-NPDNet-v4.1` 联动。
